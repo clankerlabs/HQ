@@ -734,9 +734,7 @@ by default, so a host needs it unless you made the packages public.
 The registry namespace the host's images come from, such as `ghcr.io/acme`: the
 one your own image pipeline pushes to. `gateway.image` defaults to
 `<namespace>/factory-gateway` and `image.netImage` to
-`<namespace>/factory-base:<float>`. Unset, this replica's namespace
-(`imageNamespace` of `replica.json`) is used for one more release, and
-`doctor` warns while a host relies on it. How to build the images first:
+`<namespace>/factory-base:<float>`. Required, unless the host names both images in full. How to build the images first:
 [quickstart](quickstart.md#build-your-images-first); moving an existing host: the "Your HQ now builds its images" section of
 `UPGRADING.md`.
 
@@ -759,13 +757,11 @@ gateway, and the `image.base` of every pod member and single container that runs
 repo names its own `image.ref` runs its repo's own build, which your image pipeline does not sign, so that
 image is not checked). An image with no signature, or with one from another repository's, workflow's or
 branch's pipeline, is refused: the pod is not provisioned and the gateway keeps the release it runs. A pod's
-compose names each checked image by its digest (`ghcr.io/acme/factory-base:4@sha256:…`), so a tag moved later
+compose names each checked image by its digest (`ghcr.io/acme/factory-base:5@sha256:…`), so a tag moved later
 changes nothing until the next check.
 The check reads Sigstore's trust root from `tuf-repo-cdn.sigstore.dev` (it is in `hq egress hosts`).
 A host that cannot pull the cosign image refuses the same way, and says that the checker could not be
 pulled rather than that the image is unsigned. Images built on the machine (`localhost/…`) are never pulled, so they are not checked.
-A host that names no registry image at all pulls this replica's, and the replica's own pipeline on its trunk (`main`)
-is the signer.
 
 ### `image.baseRegistry`
 

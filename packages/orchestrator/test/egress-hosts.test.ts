@@ -1,38 +1,43 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run } from "../src/cli.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
 import {
   EGRESS_BASELINE_ALLOW,
   EGRESS_DNS_PASSTHROUGH,
   EGRESS_IMAGE,
-} from "../src/container/egress.js";
+} from "../src/container/egress.ts";
 import {
   dockerfileBaseImages,
   egressHosts,
   readDockerfiles,
   readProviderPlugins,
   type EgressInput,
-} from "../src/egress/hosts.js";
-import { readImageSources } from "../src/egress/sources.js";
-import { baseImageRef, gatewayImageRepository } from "../src/replica.js";
+} from "../src/egress/hosts.ts";
+import { readImageSources } from "../src/egress/sources.ts";
+import {
+  baseImageRef,
+  gatewayImageRepository,
+} from "../src/replica/replica.ts";
 import {
   CADDY_IMAGE_PINNED,
   CLOUDFLARED_IMAGE_PINNED,
   TRAEFIK_IMAGE_PINNED,
-} from "../src/host/layout.js";
-import { initHost } from "../src/init-host.js";
+} from "../src/host/layout.ts";
+import { initHost } from "../src/init/init-host.ts";
 import {
   REDIS_IMAGE,
   REDIS_REST_IMAGE,
   S3_IMAGE,
   S3_INIT_IMAGE,
-} from "../src/pod/build.js";
-import { accessProvider } from "../src/providers/access/index.js";
-import type { HostSpec } from "../src/schema/host.js";
-import { registryHost } from "../src/schema/safe.js";
-import { freshSpec, loadSpec, REPO_ROOT } from "./helpers/specs.js";
+} from "../src/pod/build.ts";
+import { accessProvider } from "../src/providers/access/index.ts";
+import type { HostSpec } from "../src/schema/host.ts";
+import { registryHost } from "../src/schema/safe.ts";
+import { freshSpec, loadSpec, REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * `egress hosts`: the hosts a host needs, computed from the pin file, the images, the fleet and the
@@ -40,13 +45,13 @@ import { freshSpec, loadSpec, REPO_ROOT } from "./helpers/specs.js";
  * built on the machine) holds `cdn.playwright.dev`, the host the live run found by failing.
  */
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "egress-hosts-"));
+const tmp = () => tempDir("egress-hosts-");
 
 /** The live run's host: what `init host --profile docker` writes. */
 function liveRunHost(): { spec: HostSpec; file: string; dir: string } {
   const dir = tmp();
   const r = initHost({ dir, profile: "docker", id: "local" });
-  expect(r.ok).toBe(true);
+  assert.equal(r.ok, true);
   const file = path.join(dir, r.written[0]!);
   return { spec: r.spec!, file, dir };
 }
@@ -70,8 +75,8 @@ describe("the engine's plugins", () => {
       (h) => h.host === "get.pulumi.com",
     )!.why;
     for (const name of ["cloudflare", "command", "docker", "hcloud", "random"])
-      expect(why).toContain(
-        `the engine: the provider plugin of @pulumi/${name}`,
+      assert.ok(
+        why.includes(`the engine: the provider plugin of @pulumi/${name}`),
       );
   });
 });
@@ -82,11 +87,15 @@ describe("the engine's infrastructure program", () => {
       egressHosts(input(liveRunHost().spec, { plugins: [] })).find(
         (h) => h.host === host,
       )?.why;
-    expect(why("github.com")).toContain(
-      "the engine: the infrastructure program it runs",
+    assert.ok(
+      why("github.com")?.includes(
+        "the engine: the infrastructure program it runs",
+      ),
     );
-    expect(why("release-assets.githubusercontent.com")).toContain(
-      "where that release is served",
+    assert.ok(
+      why("release-assets.githubusercontent.com")?.includes(
+        "where that release is served",
+      ),
     );
   });
 });
@@ -114,31 +123,42 @@ describe("egress hosts", () => {
       // The engine's provider plugins.
       "get.pulumi.com",
     ])
-      expect({ host, listed: list.includes(host) }).toEqual({
-        host,
-        listed: true,
-      });
+      assert.deepEqual(
+        { host, listed: list.includes(host) },
+        {
+          host,
+          listed: true,
+        },
+      );
     // Names that are this machine are never listed: the gateway answers on gateway.localhost.
-    expect(list.filter((h) => /localhost|^127\./.test(h))).toEqual([]);
+    assert.deepEqual(
+      list.filter((h) => /localhost|^127\./.test(h)),
+      [],
+    );
     // One host per line: sorted, no repeats, nothing that is not a name.
-    expect([...list].sort()).toEqual(list);
-    expect(new Set(list).size).toBe(list.length);
-    for (const h of list) expect(h).toMatch(/^(\*\.)?[a-z0-9.-]+\.[a-z]+$/);
+    assert.deepEqual([...list].sort(), list);
+    assert.equal(new Set(list).size, list.length);
+    for (const h of list) assert.match(h, /^(\*\.)?[a-z0-9.-]+\.[a-z]+$/);
   });
 
   it("says why each host is listed", () => {
     const hosts = egressHosts(input(liveRunHost().spec));
     const why = (h: string) => hosts.find((x) => x.host === h)?.why ?? [];
-    expect(why("cdn.playwright.dev").join("\n")).toMatch(
+    assert.match(
+      why("cdn.playwright.dev").join("\n"),
       /images\/sources\.json: Playwright's Chromium download/,
     );
-    expect(why("registry-1.docker.io").join("\n")).toContain(
-      "images/base/Dockerfile, which builds the pods' image",
+    assert.ok(
+      why("registry-1.docker.io")
+        .join("\n")
+        .includes("images/base/Dockerfile, which builds the pods' image"),
     );
-    expect(why("get.pulumi.com").join("\n")).toContain(
-      "the provider plugin of @pulumi/cloudflare",
+    assert.ok(
+      why("get.pulumi.com")
+        .join("\n")
+        .includes("the provider plugin of @pulumi/cloudflare"),
     );
-    for (const h of hosts) expect(h.why.length).toBeGreaterThan(0);
+    for (const h of hosts) assert.ok(h.why.length > 0);
   });
 
   it("a host that pulls its images from a registry reaches the registry, not the downloads of a build", () => {
@@ -147,28 +167,33 @@ describe("egress hosts", () => {
     } as Parameters<typeof freshSpec>[0]);
     const hosts = egressHosts(input(spec));
     const list = hosts.map((h) => h.host);
-    expect(list).toEqual(
-      expect.arrayContaining([
+    assert.deepEqual(
+      [
         "ghcr.io",
         "pkg-containers.githubusercontent.com",
         "registry-1.docker.io",
-      ]),
+      ].filter((x) => !list.includes(x)),
+      [],
     );
     for (const built of ["cdn.playwright.dev", "storage.googleapis.com"])
-      expect(list).not.toContain(built);
+      assert.ok(!list.includes(built));
     const why = (h: string) =>
       hosts.find((x) => x.host === h)?.why.join("\n") ?? "";
     // The apt repositories are the server's (the engine installs Docker and Tailscale on a server it
     // owns), not the image build's.
-    expect(why("download.docker.com")).toContain("the server's docker's apt");
-    expect(why("download.docker.com")).not.toContain("(amd64)");
-    expect(why("pkgs.tailscale.com")).toContain("the server's tailscale's apt");
+    assert.ok(why("download.docker.com").includes("the server's docker's apt"));
+    assert.ok(!why("download.docker.com").includes("(amd64)"));
+    assert.ok(
+      why("pkgs.tailscale.com").includes("the server's tailscale's apt"),
+    );
     // The tunnel's client comes from Docker Hub (the ingress names its image).
-    expect(why("registry-1.docker.io")).toContain("cloudflare/cloudflared");
-    expect(why("ghcr.io")).toContain("(the gateway)");
+    assert.ok(why("registry-1.docker.io").includes("cloudflare/cloudflared"));
+    assert.ok(why("ghcr.io").includes("(the gateway)"));
     // Its gateway's public name is reached by pods and people, and the gateway calls GitHub.
-    expect(why("gateway.acme.example")).toContain("the gateway");
-    expect(why("token.actions.githubusercontent.com")).toContain("the gateway");
+    assert.ok(why("gateway.acme.example").includes("the gateway"));
+    assert.ok(
+      why("token.actions.githubusercontent.com").includes("the gateway"),
+    );
   });
 
   it("the services HQ offers by their own sign-in are listed only for a host that runs the tools server", () => {
@@ -181,20 +206,20 @@ describe("egress hosts", () => {
         },
       } as Parameters<typeof freshSpec>[0]);
     const offered = Object.keys(readImageSources(REPO_ROOT).runtime.tools);
-    expect(offered).toContain("mcp.stripe.com");
-    expect(names(input(host({ host: "tools.acme.example" })))).toEqual(
-      expect.arrayContaining(offered),
-    );
+    assert.ok(offered.includes("mcp.stripe.com"));
+    const got = names(input(host({ host: "tools.acme.example" })));
+    for (const x of offered) assert.ok(got.includes(x));
     // By the reason, not the name: a host may be needed for something else too (npm's registry is).
     const reasons = Object.values(readImageSources(REPO_ROOT).runtime.tools);
     const said = (i: ReturnType<typeof input>) =>
       egressHosts(i).filter((h) =>
         h.why.some((w) => reasons.some((r) => w.includes(r))),
       );
-    expect(said(input(host({ host: "tools.acme.example" })))).toHaveLength(
+    assert.equal(
+      said(input(host({ host: "tools.acme.example" }))).length,
       offered.length,
     );
-    expect(said(input(host()))).toEqual([]);
+    assert.deepEqual(said(input(host())), []);
   });
 
   it("each seam states what it reaches: the tunnel's edge, the tailnet, the server's apt repositories", () => {
@@ -205,33 +230,33 @@ describe("egress hosts", () => {
     const hosts = egressHosts(input(spec));
     const why = (h: string) =>
       hosts.find((x) => x.host === h)?.why.join("\n") ?? "";
-    expect(why("region1.v2.argotunnel.com")).toMatch(
+    assert.match(
+      why("region1.v2.argotunnel.com"),
       /the ingress: .*tunnel edge \(port 7844/,
     );
-    expect(why("region2.v2.argotunnel.com")).toContain("the ingress");
+    assert.ok(why("region2.v2.argotunnel.com").includes("the ingress"));
     for (const h of [
       "controlplane.tailscale.com",
       "login.tailscale.com",
       "log.tailscale.com",
       "*.tailscale.com",
     ])
-      expect({ h, why: why(h) }).toEqual({
-        h,
-        why: expect.stringContaining("the private network"),
-      });
+      assert.ok(why(h).includes("the private network"), why(h));
     // A server the engine owns: Docker and Tailscale from their apt repositories, sysbox from its
     // release (followed to where GitHub serves release assets).
-    expect(why("download.docker.com")).toContain(
-      "the server's docker's apt key",
+    assert.ok(
+      why("download.docker.com").includes("the server's docker's apt key"),
     );
-    expect(why("pkgs.tailscale.com")).toContain(
-      "the server's tailscale's apt repository",
+    assert.ok(
+      why("pkgs.tailscale.com").includes(
+        "the server's tailscale's apt repository",
+      ),
     );
-    expect(why("github.com")).toContain("only with `host converge --sysbox`");
-    expect(why("release-assets.githubusercontent.com")).toContain("sysbox");
+    assert.ok(why("github.com").includes("only with `host converge --sysbox`"));
+    assert.ok(why("release-assets.githubusercontent.com").includes("sysbox"));
     // No ACME authority: the tunnel carries the certificates.
-    expect(hosts.map((h) => h.host)).not.toContain(
-      "acme-v02.api.letsencrypt.org",
+    assert.ok(
+      !hosts.map((h) => h.host).includes("acme-v02.api.letsencrypt.org"),
     );
   });
 
@@ -241,13 +266,13 @@ describe("egress hosts", () => {
       path.join(REPO_ROOT, "examples/.hq/hosts/caddy-direct.yml"),
     );
     const list = (s: HostSpec) => names(input(s));
-    expect(list(direct)).toContain("acme-v02.api.letsencrypt.org");
-    expect(list(direct)).not.toContain("acme.zerossl.com");
-    expect(list(caddy)).toEqual(
-      expect.arrayContaining([
-        "acme-v02.api.letsencrypt.org",
-        "acme.zerossl.com",
-      ]),
+    assert.ok(list(direct).includes("acme-v02.api.letsencrypt.org"));
+    assert.ok(!list(direct).includes("acme.zerossl.com"));
+    assert.deepEqual(
+      ["acme-v02.api.letsencrypt.org", "acme.zerossl.com"].filter(
+        (x) => !list(caddy).includes(x),
+      ),
+      [],
     );
     const staged: HostSpec = {
       ...direct,
@@ -259,11 +284,11 @@ describe("egress hosts", () => {
         },
       },
     };
-    expect(list(staged)).toContain("acme-staging-v02.api.letsencrypt.org");
-    expect(list(staged)).not.toContain("acme-v02.api.letsencrypt.org");
+    assert.ok(list(staged).includes("acme-staging-v02.api.letsencrypt.org"));
+    assert.ok(!list(staged).includes("acme-v02.api.letsencrypt.org"));
     // No private network here, so no tailnet names (its apt repository is the converge's).
-    expect(list(direct)).not.toContain("controlplane.tailscale.com");
-    expect(list(direct)).not.toContain("*.tailscale.com");
+    assert.ok(!list(direct).includes("controlplane.tailscale.com"));
+    assert.ok(!list(direct).includes("*.tailscale.com"));
   });
 
   it("every name the private network reaches is one a pod's egress proxy resolves through", () => {
@@ -276,9 +301,12 @@ describe("egress hosts", () => {
     const reaches = Object.keys(
       accessProvider({ access: { provider: "tailscale" } }).reaches,
     );
-    expect(reaches.length).toBeGreaterThan(0);
+    assert.ok(reaches.length > 0);
     for (const host of reaches)
-      expect({ host, covered: covered(host) }).toEqual({ host, covered: true });
+      assert.deepEqual(
+        { host, covered: covered(host) },
+        { host, covered: true },
+      );
   });
 
   it("the repositories of the fleet, and discovery, are reached through GitHub", () => {
@@ -291,12 +319,14 @@ describe("egress hosts", () => {
     );
     const why = (h: string) =>
       hosts.find((x) => x.host === h)?.why.join("\n") ?? "";
-    expect(why("github.com")).toContain("the pods clone acme/web");
-    expect(why("github.com")).toContain("the pods clone acme/api");
-    expect(why("api.github.com")).toContain(
-      "the engine reads acme/api's dev-container file",
+    assert.ok(why("github.com").includes("the pods clone acme/web"));
+    assert.ok(why("github.com").includes("the pods clone acme/api"));
+    assert.ok(
+      why("api.github.com").includes(
+        "the engine reads acme/api's dev-container file",
+      ),
     );
-    expect(why("api.github.com")).toContain("discovers repositories");
+    assert.ok(why("api.github.com").includes("discovers repositories"));
   });
 
   it("lists the pods' egress baseline and every provider plugin's own server", () => {
@@ -312,18 +342,17 @@ describe("egress hosts", () => {
         ],
       }),
     );
-    for (const host of EGRESS_BASELINE_ALLOW) expect(list).toContain(host);
-    expect(list).toEqual(
-      expect.arrayContaining([
-        "get.pulumi.com",
-        "api.github.com",
-        "plugins.other.dev",
-      ]),
+    for (const host of EGRESS_BASELINE_ALLOW) assert.ok(list.includes(host));
+    assert.deepEqual(
+      ["get.pulumi.com", "api.github.com", "plugins.other.dev"].filter(
+        (x) => !list.includes(x),
+      ),
+      [],
     );
   });
 
   it("reads a Dockerfile's base images, not its stages", () => {
-    expect(
+    assert.deepEqual(
       dockerfileBaseImages(
         [
           "FROM node:22@sha256:aa AS app",
@@ -332,15 +361,17 @@ describe("egress hosts", () => {
           "FROM node:22@sha256:aa",
         ].join("\n"),
       ),
-    ).toEqual(["node:22@sha256:aa", "ghcr.io/x/y:1"]);
-    expect(
+      ["node:22@sha256:aa", "ghcr.io/x/y:1"],
+    );
+    assert.deepEqual(
       dockerfileBaseImages(
         fs.readFileSync(
           path.join(REPO_ROOT, "apps/gateway/Dockerfile"),
           "utf8",
         ),
       ).map(registryHost),
-    ).toEqual(["docker.io"]);
+      ["docker.io"],
+    );
   });
 
   it("refuses a pin file that is not one", () => {
@@ -363,9 +394,9 @@ describe("egress hosts", () => {
       path.join(dir, "images", "features", "src", "overmind", "sources.json"),
       JSON.stringify(sources),
     );
-    expect(() => readImageSources(dir)).toThrow(
-      /files\.overmind\.amd64: an asset carries exactly one checksum/,
-    );
+    assert.throws(() => readImageSources(dir), {
+      message: /files\.overmind\.amd64: an asset carries exactly one checksum/,
+    });
   });
 
   it("`egress hosts --host` prints one host per line, and --json says why", async () => {
@@ -380,30 +411,35 @@ describe("egress hosts", () => {
     const cwd = process.cwd();
     process.chdir(dir);
     try {
-      expect(await run(["egress", "hosts", "--host", file], io)).toBe(0);
-      expect(out).toContain("cdn.playwright.dev");
-      expect(out.every((l) => !l.includes(" "))).toBe(true);
-      expect(err.join("\n")).toMatch(/no fleet file at .*pass --fleet/);
+      assert.equal(await run(["egress", "hosts", "--host", file], io), 0);
+      assert.ok(out.includes("cdn.playwright.dev"));
+      assert.equal(
+        out.every((l) => !l.includes(" ")),
+        true,
+      );
+      assert.match(err.join("\n"), /no fleet file at .*pass --fleet/);
 
       out.length = 0;
-      expect(await run(["egress", "hosts", "--host", file, "--json"], io)).toBe(
+      assert.equal(
+        await run(["egress", "hosts", "--host", file, "--json"], io),
         0,
       );
       const parsed = JSON.parse(out.join("\n")) as {
         host: string;
         hosts: { host: string; why: string[] }[];
       };
-      expect(parsed.host).toBe("local");
-      expect(parsed.hosts.map((h) => h.host)).toContain("cdn.playwright.dev");
+      assert.equal(parsed.host, "local");
+      assert.ok(parsed.hosts.map((h) => h.host).includes("cdn.playwright.dev"));
 
       err.length = 0;
-      expect(
+      assert.equal(
         await run(
           ["egress", "hosts", "--host", file, "--fleet", "missing.yml"],
           io,
         ),
-      ).toBe(1);
-      expect(err.join("\n")).toMatch(/missing\.yml does not exist/);
+        1,
+      );
+      assert.match(err.join("\n"), /missing\.yml does not exist/);
     } finally {
       process.chdir(cwd);
     }
@@ -432,13 +468,16 @@ describe("the registries' layer hosts", () => {
 
   it("every registry the engine pulls from names where it serves its layers (not its API host alone)", () => {
     const registries = [...new Set(PULLED.map(registryHost))].sort();
-    expect(registries.length).toBeGreaterThan(2);
+    assert.ok(registries.length > 2);
     for (const registry of registries) {
       const served = Object.keys(sources.registries[registry] ?? {});
-      expect({ registry, layers: served.length > 1 }).toEqual({
-        registry,
-        layers: true,
-      });
+      assert.deepEqual(
+        { registry, layers: served.length > 1 },
+        {
+          registry,
+          layers: true,
+        },
+      );
     }
   });
 
@@ -449,27 +488,30 @@ describe("the registries' layer hosts", () => {
    * host fails here, before an allowlist pasted from `egress hosts` fails a pull.
    */
   const live = process.env.HQ_LIVE_REGISTRIES === "1";
-  (live ? it : it.skip).each(
-    Object.keys(readImageSources(REPO_ROOT).registries).map((registry) => {
-      const ref = PULLED.find(
-        (r) => registryHost(r) === registry && r.includes("@sha256:"),
-      );
-      return [registry, ref] as const;
-    }),
-  )(
-    "%s redirects a layer to a host the pin file lists",
-    (registry, ref) => {
-      expect(ref).toBeDefined();
-      const host = new URL(layerRedirect(ref!)).hostname;
-      const listed = Object.keys(sources.registries[registry]!);
-      expect({ registry, host, listed: listed.includes(host) }).toEqual({
-        registry,
-        host,
-        listed: true,
-      });
-    },
-    60_000,
-  );
+  for (const [registry, ref] of Object.keys(
+    readImageSources(REPO_ROOT).registries,
+  ).map((registry) => {
+    const ref = PULLED.find(
+      (r) => registryHost(r) === registry && r.includes("@sha256:"),
+    );
+    return [registry, ref] as const;
+  }))
+    (live ? it : it.skip)(
+      `${registry} redirects a layer to a host the pin file lists`,
+      () => {
+        assert.notEqual(ref, undefined);
+        const host = new URL(layerRedirect(ref!)).hostname;
+        const listed = Object.keys(sources.registries[registry]!);
+        assert.deepEqual(
+          { registry, host, listed: listed.includes(host) },
+          {
+            registry,
+            host,
+            listed: true,
+          },
+        );
+      },
+    );
 });
 
 /** curl, through whatever proxy the environment names; stops the test on a transport error. */

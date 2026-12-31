@@ -1,5 +1,9 @@
-import { createPublicKey, createHash } from "node:crypto";
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import { createPublicKey } from "node:crypto";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
+import { sha256 } from "../shared/values.ts";
 
 /**
  * Setting up one GitHub App (a release purpose's, or the host's own sign-in App) as one lifecycle.
@@ -26,7 +30,7 @@ import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
  * sign-in App's client secret, then the key), then the id (the sign-in App's client id, then its id).
  * The id is written last, so a stored id that equals the record's means the run finished.
  */
-export const appSetup = defineLifecycle({
+export const appSetupLifecycle = defineLifecycle({
   name: "app_setup",
   initial: "idle",
   events: [
@@ -103,8 +107,8 @@ export const appSetup = defineLifecycle({
   },
 });
 
-export type AppSetupState = (typeof appSetup.stateNames)[number];
-export type AppSetupEvent = (typeof appSetup.events)[number];
+export type AppSetupState = (typeof appSetupLifecycle.stateNames)[number];
+export type AppSetupEvent = (typeof appSetupLifecycle.events)[number];
 
 /** What a guard reads: does the store hold a whole App, and did this accept begin in `exchanging`. */
 export interface AppSetupContext {
@@ -118,7 +122,7 @@ export function appSetupEffects(
   event: AppSetupEvent,
   ctx: AppSetupContext = {},
 ): readonly string[] {
-  const r = transition(appSetup, state, event, ctx);
+  const r = transition(appSetupLifecycle, state, event, ctx);
   if (!r.ok)
     throw new Error(
       `app setup: ${event} is not a move from ${state} (${r.reason})`,
@@ -195,7 +199,7 @@ export function keyFingerprint(pem: string | undefined): string | undefined {
       type: "spki",
       format: "der",
     });
-    return createHash("sha256").update(der).digest("hex");
+    return sha256(der);
   } catch {
     return undefined;
   }

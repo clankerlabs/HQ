@@ -18,26 +18,28 @@
  *
  * The seed and the values are never printed, logged or put in an error.
  */
-import { createHash, randomBytes } from "node:crypto";
-import { ActionNeededError } from "../action-needed.js";
-import { open, seedFrom, sealingKeyFromSeed } from "../mail/crypto.js";
-import { sharedMasker } from "../providers/secrets/mask.js";
+import { randomBytes } from "node:crypto";
+import { isObject } from "@clankerlabs/common/core/values";
+import { sha256 } from "../shared/values.ts";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { open, seedFrom, sealingKeyFromSeed } from "../mail/crypto.ts";
+import { sharedMasker } from "../providers/secrets/mask.ts";
 import {
   MissingSecretsError,
   type SecretsProvider,
-} from "../providers/secrets/types.js";
-import type { HostSpec } from "../schema/host.js";
+} from "../providers/secrets/types.ts";
+import type { HostSpec } from "../schema/host.ts";
 import {
   hostSecretNames,
-  openState,
   storableOptionalSecretNames,
   secretsProvider,
-  secretsSet,
-  type HostEngineDeps,
-} from "./engine.js";
-import { githubAppSecretNames } from "./github-app-purposes.js";
-import { inboxKey } from "./inbox-lifecycle.js";
-import { phase } from "./phase.js";
+} from "./secrets.ts";
+import { openState } from "./state.ts";
+import { secretsSet } from "./stored-secrets.ts";
+import type { HostEngineDeps } from "./deps.ts";
+import { githubAppSecretNames } from "./github-app-purposes.ts";
+import { inboxKeyLifecycle } from "./inbox-lifecycle.ts";
+import { phase } from "./phase.ts";
 
 /** The stored name of the one-time key. */
 export const INBOX_SEED = "secretInboxSeed";
@@ -77,7 +79,7 @@ export function inboxKeyFingerprint(publicKey: string): string {
     throw new Error("an inbox public key is 43 base64url characters");
   const raw = Buffer.from(publicKey, "base64url");
   if (raw.length !== 32) throw new Error("an inbox public key is 32 bytes");
-  const hex = createHash("sha256").update(raw).digest("hex").slice(0, 20);
+  const hex = sha256(raw).slice(0, 20);
   return hex.match(/.{4}/g)!.join("-");
 }
 
@@ -229,7 +231,7 @@ export async function openInbox(
   scope: InboxScope,
 ): Promise<{ publicKey: string; fingerprint: string }> {
   // The key's life is the lifecycle's (`inbox-lifecycle.ts`): a link replaces any earlier key.
-  phase(inboxKey).fire("make_key");
+  phase(inboxKeyLifecycle).fire("make_key");
   const seed = freshSeed();
   sharedMasker.add([seed]);
   const { publicKey } = await keypairOf(seed);
@@ -335,10 +337,7 @@ export async function inboxAccept(
   } catch {
     parsed = undefined;
   }
-  const entries =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? Object.entries(parsed as Record<string, unknown>)
-      : [];
+  const entries = isObject(parsed) ? Object.entries(parsed) : [];
   if (
     !entries.length ||
     !entries.every(([, v]) => typeof v === "string" && v.length > 0)
@@ -422,7 +421,7 @@ export async function readSealed(
       `secrets inbox ${verb}: the sealed text is empty`,
     );
   // The key's life is the lifecycle's (`inbox-lifecycle.ts`).
-  const key = phase(inboxKey);
+  const key = phase(inboxKeyLifecycle);
   const { provider, seed, binding: bindingText } = await readSeed(spec, deps);
   if (seed === undefined) {
     key.fire("observe_none");
@@ -454,7 +453,7 @@ export async function readSealed(
   const binding = readBinding(bindingText);
   if (!binding || binding.publicKey !== publicKey)
     return refuse(
-      `secrets inbox ${verb}: this inbox has no record of what it was opened for (it was opened by an older engine, or its record is damaged): nothing was stored. Open the inbox again and use the new link`,
+      `secrets inbox ${verb}: this inbox has no record of what it was opened for (its record is missing or damaged): nothing was stored. Open the inbox again and use the new link`,
     );
   const age = deps.now().getTime() - Date.parse(binding.createdAt);
   if (!Number.isFinite(age) || age > INBOX_MAX_AGE_MS)

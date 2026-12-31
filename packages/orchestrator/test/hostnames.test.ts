@@ -1,19 +1,22 @@
-import { orchestrator } from "../src/index.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { orchestrator } from "../src/index.ts";
 
 describe("hostnames", () => {
   it("production owns the apex and plain subdomains", () => {
     const h = orchestrator.hostnames("example.com", "production");
-    expect(h()).toBe("example.com");
-    expect(h("api")).toBe("api.example.com");
+    assert.equal(h(), "example.com");
+    assert.equal(h("api"), "api.example.com");
   });
 
   it("every other stage is flat-dash, with a label of its own when mapped", () => {
     const h = orchestrator.hostnames("example.com", "staging", {
       labels: { staging: "next" },
     });
-    expect(h()).toBe("next.example.com");
-    expect(h("api")).toBe("api-next.example.com");
-    expect(orchestrator.hostnames("example.com", "pod-alice")("app")).toBe(
+    assert.equal(h(), "next.example.com");
+    assert.equal(h("api"), "api-next.example.com");
+    assert.equal(
+      orchestrator.hostnames("example.com", "pod-alice")("app"),
       "app-pod-alice.example.com",
     );
   });
@@ -22,15 +25,16 @@ describe("hostnames", () => {
     const h = orchestrator.hostnames("example.com", "live", {
       production: "live",
     });
-    expect(h("api")).toBe("api.example.com");
+    assert.equal(h("api"), "api.example.com");
   });
 
   it("refuses a bad zone and a sub that is not one label", () => {
-    expect(() => orchestrator.hostnames("nope", "production")).toThrow(
-      /not a DNS zone/,
+    assert.throws(() => orchestrator.hostnames("nope", "production"), {
+      message: /not a DNS zone/,
+    });
+    assert.throws(
+      () => orchestrator.hostnames("example.com", "production")("a.b"),
+      { message: /one DNS label/ },
     );
-    expect(() =>
-      orchestrator.hostnames("example.com", "production")("a.b"),
-    ).toThrow(/one DNS label/);
   });
 });

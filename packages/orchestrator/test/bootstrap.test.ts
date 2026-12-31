@@ -1,20 +1,22 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   BootstrapError,
   readRecord,
   recordPath,
   runBootstrap,
   type BootstrapDeps,
-} from "../src/setup/bootstrap.js";
-import type { SetupPlanReport } from "../src/setup/plan.js";
-import { run, type Io } from "../src/cli.js";
+} from "../src/setup/bootstrap.ts";
+import type { SetupPlanReport } from "../src/setup/plan.ts";
+import { run, type Io } from "../src/cli.ts";
 
 const HOST = "acme-host";
 
 function home(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "bootstrap-"));
+  return tempDir("bootstrap-");
 }
 
 const row = (name: string, state: "stored" | "missing") => ({
@@ -69,12 +71,15 @@ describe("orchestrator bootstrap", () => {
 
     // 1. Nothing is there: the first run says what, and remembers it.
     let r = await runBootstrap(deps());
-    expect([r.state, r.ok, r.problems]).toEqual([
-      "planned",
-      false,
-      [`hosts/${HOST}.yml is missing`, "factory.yml is missing"],
-    ]);
-    expect(readRecord(recordPath(root, HOST), HOST)?.state).toBe("planned");
+    assert.deepEqual(
+      [r.state, r.ok, r.problems],
+      [
+        "planned",
+        false,
+        [`hosts/${HOST}.yml is missing`, "factory.yml is missing"],
+      ],
+    );
+    assert.equal(readRecord(recordPath(root, HOST), HOST)?.state, "planned");
 
     // 2. The flags that write them: `init` runs for each missing file, never over a present one.
     const wrote: string[] = [];
@@ -93,59 +98,62 @@ describe("orchestrator bootstrap", () => {
         },
       }),
     );
-    expect(wrote).toEqual(["host", "fleet"]);
-    expect(r.written).toEqual([`hosts/${HOST}.yml`, "factory.yml"]);
+    assert.deepEqual(wrote, ["host", "fleet"]);
+    assert.deepEqual(r.written, [`hosts/${HOST}.yml`, "factory.yml"]);
     // Files good, credentials missing: stopped at the grants, names and who acts, no value.
-    expect([r.previous, r.state]).toEqual(["planned", "awaiting_grants"]);
-    expect(r.grants.map((g) => [g.name, g.method])).toEqual([
-      ["cloudToken", "console"],
-      ["dnsToken", "console"],
-    ]);
+    assert.deepEqual([r.previous, r.state], ["planned", "awaiting_grants"]);
+    assert.deepEqual(
+      r.grants.map((g) => [g.name, g.method]),
+      [
+        ["cloudToken", "console"],
+        ["dnsToken", "console"],
+      ],
+    );
 
     // 3. Grants given: the run goes on to the preview in the same breath, and stops at its digest.
     w.held.add("cloudToken").add("dnsToken");
     r = await runBootstrap(deps());
-    expect([r.previous, r.state]).toEqual(["awaiting_grants", "previewed"]);
+    assert.deepEqual([r.previous, r.state], ["awaiting_grants", "previewed"]);
     const digest = r.digest!;
-    expect(digest).toMatch(/^[0-9a-f]{16}$/);
-    expect(r.ok).toBe(false);
+    assert.match(digest, /^[0-9a-f]{16}$/);
+    assert.equal(r.ok, false);
 
     // 4. An approval of anything else is refused, and changes nothing.
     r = await runBootstrap(deps({ approve: "0000000000000000" }));
-    expect(r.state).toBe("previewed");
-    expect(r.effects).toContain("refuse-approval");
+    assert.equal(r.state, "previewed");
+    assert.ok(r.effects.includes("refuse-approval"));
 
     // 5. The right digest approves; the host is the owner's to create.
     r = await runBootstrap(deps({ approve: digest }));
-    expect(r.state).toBe("approved");
-    expect(r.effects).toContain("print-dispatch");
-    expect(r.next.join("\n")).toMatch(/host up --host acme-host/);
+    assert.equal(r.state, "approved");
+    assert.ok(r.effects.includes("print-dispatch"));
+    assert.match(r.next.join("\n"), /host up --host acme-host/);
 
     // 6. Waiting changes nothing: the record is not even rewritten.
     const file = recordPath(root, HOST);
     const before = fs.statSync(file).mtimeMs;
     await new Promise((res) => setTimeout(res, 15));
     r = await runBootstrap(deps());
-    expect(r.state).toBe("approved");
-    expect(fs.statSync(file).mtimeMs).toBe(before);
+    assert.equal(r.state, "approved");
+    assert.equal(fs.statSync(file).mtimeMs, before);
 
     // 7. A plan that changed since is not what was approved.
     w.plan = "a different plan";
     r = await runBootstrap(deps());
-    expect(r.state).toBe("previewed");
-    expect(r.effects).toContain("withdraw-approval");
-    expect(r.digest).not.toBe(digest);
+    assert.equal(r.state, "previewed");
+    assert.ok(r.effects.includes("withdraw-approval"));
+    assert.notEqual(r.digest, digest);
     r = await runBootstrap(deps({ approve: r.digest }));
-    expect(r.state).toBe("approved");
+    assert.equal(r.state, "approved");
 
     // 8. The owner's run made the host: this one sees it, and the end stays the end.
     w.up = true;
     r = await runBootstrap(deps());
-    expect([r.state, r.ok]).toEqual(["up", true]);
+    assert.deepEqual([r.state, r.ok], ["up", true]);
     const mtime = fs.statSync(file).mtimeMs;
     r = await runBootstrap(deps({ approve: "ignored" }));
-    expect([r.state, r.ok]).toEqual(["up", true]);
-    expect(fs.statSync(file).mtimeMs).toBe(mtime);
+    assert.deepEqual([r.state, r.ok], ["up", true]);
+    assert.equal(fs.statSync(file).mtimeMs, mtime);
   });
 
   it("takes a credential back: a held approval is withdrawn when the store no longer holds one", async () => {
@@ -155,12 +163,12 @@ describe("orchestrator bootstrap", () => {
     w.held.add("cloudToken").add("dnsToken");
     let r = await runBootstrap(deps());
     r = await runBootstrap(deps({ approve: r.digest }));
-    expect(r.state).toBe("approved");
+    assert.equal(r.state, "approved");
     w.held.delete("dnsToken");
     r = await runBootstrap(deps());
-    expect(r.state).toBe("awaiting_grants");
-    expect(r.digest).toBeUndefined();
-    expect(readRecord(recordPath(root, HOST), HOST)).toEqual({
+    assert.equal(r.state, "awaiting_grants");
+    assert.equal(r.digest, undefined);
+    assert.deepEqual(readRecord(recordPath(root, HOST), HOST), {
       version: 1,
       host: HOST,
       state: "awaiting_grants",
@@ -173,9 +181,9 @@ describe("orchestrator bootstrap", () => {
     const { w, deps } = world(root);
     w.problems = ["host spec hosts/acme-host.yml is invalid: zone is required"];
     const r = await runBootstrap(deps());
-    expect(r.state).toBe("planned");
-    expect(r.problems).toEqual(w.problems);
-    expect(r.grants).toEqual([]);
+    assert.equal(r.state, "planned");
+    assert.deepEqual(r.problems, w.problems);
+    assert.deepEqual(r.grants, []);
   });
 
   it("holds nothing but a state and a digest, in a folder that ignores itself, and no value reaches its output", async () => {
@@ -185,14 +193,16 @@ describe("orchestrator bootstrap", () => {
     w.held.add("cloudToken").add("dnsToken");
     const r = await runBootstrap(deps());
     const file = recordPath(root, HOST);
-    expect(
+    assert.deepEqual(
       Object.keys(JSON.parse(fs.readFileSync(file, "utf8"))).sort(),
-    ).toEqual(["digest", "host", "state", "version"]);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    expect(
+      ["digest", "host", "state", "version"],
+    );
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(
       fs.readFileSync(path.join(root, ".orchestrator", ".gitignore"), "utf8"),
-    ).toBe("*\n");
-    expect(JSON.stringify(r)).not.toMatch(/token\s*[:=]\s*\S{12,}/i);
+      "*\n",
+    );
+    assert.doesNotMatch(JSON.stringify(r), /token\s*[:=]\s*\S{12,}/i);
   });
 
   it("refuses a record another run moved, a record it cannot read, and a host that is a path", async () => {
@@ -203,10 +213,10 @@ describe("orchestrator bootstrap", () => {
     const file = recordPath(root, HOST);
     // The first run's own write.
     await runBootstrap(deps());
-    expect(readRecord(file, HOST)?.state).toBe("awaiting_grants");
+    assert.equal(readRecord(file, HOST)?.state, "awaiting_grants");
     // Another run moves the record while this one works.
     w.held.add("dnsToken");
-    await expect(
+    await assert.rejects(
       runBootstrap(
         deps({
           validate: async () => {
@@ -218,19 +228,20 @@ describe("orchestrator bootstrap", () => {
           },
         }),
       ),
-    ).rejects.toThrow(/changed while this run was working/);
+      { message: /changed while this run was working/ },
+    );
     fs.writeFileSync(file, "not json");
-    await expect(runBootstrap(deps())).rejects.toThrow(BootstrapError);
+    await assert.rejects(runBootstrap(deps()), BootstrapError);
     fs.writeFileSync(
       file,
       JSON.stringify({ version: 1, host: "someone-else", state: "ready" }),
     );
-    await expect(runBootstrap(deps())).rejects.toThrow(
-      /not this host's record/,
-    );
-    await expect(runBootstrap(deps({ host: "../escape" }))).rejects.toThrow(
-      /not `\.\.\/escape`|takes a host id/,
-    );
+    await assert.rejects(runBootstrap(deps()), {
+      message: /not this host's record/,
+    });
+    await assert.rejects(runBootstrap(deps({ host: "../escape" })), {
+      message: /not `\.\.\/escape`|takes a host id/,
+    });
   });
 });
 
@@ -248,12 +259,13 @@ describe("the bootstrap verb", () => {
   it("needs a host, and the usage text names it", async () => {
     // An HQ of its own with nothing in it: this repository's fleet names a host.
     const a = { ...io(), env: { FACTORY_ROOT: home() } as NodeJS.ProcessEnv };
-    expect(await run(["bootstrap"], a)).toBe(2);
-    expect(a.lines.join("\n")).toMatch(
+    assert.equal(await run(["bootstrap"], a), 2);
+    assert.match(
+      a.lines.join("\n"),
       /say what kind of server: --profile <name>/,
     );
     const b = io();
     await run(["help"], b);
-    expect(b.lines.join("\n")).toMatch(/^ {2}bootstrap --host <id>/m);
+    assert.match(b.lines.join("\n"), /^ {2}bootstrap --host <id>/m);
   });
 });

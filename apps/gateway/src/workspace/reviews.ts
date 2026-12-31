@@ -22,6 +22,7 @@
 //
 // A guest's token reaches no workspace route (src/board/guests.ts): a review is the workspace's, not a board's. A review
 // stays until it is removed; what bounds it is `REVIEW_MAX`.
+import { isSameName } from "@clankerlabs/common/core/values";
 import { transition } from "@clankerlabs/common/core/lifecycle";
 import { type AskBoard, askBoardAs } from "../board/call.ts";
 import { profileOf } from "../board/caller.ts";
@@ -120,12 +121,10 @@ const totals = (
 });
 const sizeOf = (files: readonly ChangedFile[]): string =>
   `${files.length} files, +${totals(files).added} -${totals(files).removed}`;
-const isSame = (a: string, b: string): boolean =>
-  a.toLowerCase() === b.toLowerCase();
 const mentions = (logins: readonly string[]): string =>
   [...new Set(logins)].map((login) => `@${login}`).join(" ");
 
-/** The board's channel an agent is written to in: `agents/<login>/<profile>` (`agentChannel`, apps/client/src/chat-store.ts). */
+/** The board's channel an agent is written to in: `agents/<login>/<profile>` (`agentChannel`, apps/client/src/chat/chat-store.ts). */
 const agentChannel = (login: string, label: string): string =>
   `agents/${login.toLowerCase()}/${profileOf(label).toLowerCase()}`;
 
@@ -174,10 +173,10 @@ function isWaitingOn(review: ReviewRow, me: Reviewer): boolean {
       review.state === "changes_requested" && review.author_agent === me.id
     );
   const reviewers = loginsOf(review);
-  const isAuthor = isSame(review.author, me.login);
+  const isAuthor = isSameName(review.author, me.login);
   if (review.state === "open")
     return (
-      reviewers.some((login) => isSame(login, me.login)) ||
+      reviewers.some((login) => isSameName(login, me.login)) ||
       (!reviewers.length && !!review.author_agent && isAuthor)
     );
   return (
@@ -339,7 +338,7 @@ export class Reviews {
     if (!review.thread) return;
     const to = mentions(
       [review.author, ...loginsOf(review)].filter(
-        (login) => !isSame(login, me.login),
+        (login) => !isSameName(login, me.login),
       ),
     );
     await this.#post(me, {
@@ -394,7 +393,7 @@ export class Reviews {
     // The thread first, so that the row is written once, whole. Who is asked is mentioned: their inbox shows it.
     const asked = reviewers.length || isPerson ? reviewers : [me.login];
     const to = mentions(
-      asked.filter((login) => !isPerson || !isSame(login, me.login)),
+      asked.filter((login) => !isPerson || !isSameName(login, me.login)),
     );
     const heading = `Review: ${title} (${repo} ${revision.base}..${short(revision.head)}, ${sizeOf(revision.files)})`;
     const thread = await this.#post(me, {

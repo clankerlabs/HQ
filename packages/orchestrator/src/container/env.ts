@@ -1,12 +1,12 @@
-import { cacheEnv } from "../schema/cache.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { RESERVED_ENV, S3_PORT } from "../schema/container-config.js";
-import type { BrokerEnv } from "./broker.js";
-import { ENV_NAME_PATTERN } from "../schema/refs.js";
-import { CREDENTIAL_NAME } from "../schema/allow.js";
-import type { ContainerPlan } from "../plan.js";
-import type { ActorIdentity } from "./identity.js";
-import { EGRESS_MANAGEMENT_KEY_ENV, egressTrustEnv } from "./egress.js";
+import { cacheEnv } from "../schema/cache.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { RESERVED_ENV, S3_PORT } from "../schema/container-config.ts";
+import type { BrokerEnv } from "./broker.ts";
+import { ENV_NAME_PATTERN } from "../schema/refs.ts";
+import { CREDENTIAL_NAME } from "../schema/allow.ts";
+import type { ContainerPlan } from "../plan/plan.ts";
+import type { ActorIdentity } from "./identity.ts";
+import { EGRESS_MANAGEMENT_KEY_ENV, egressTrustEnv } from "./egress.ts";
 
 /**
  * The container's environment, resolved ON THE RUNNER from the manifest's
@@ -657,7 +657,7 @@ export function renderRedisEnvFile(token: string): string {
  * and the one-shot's AWS CLI reads `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
  * A second file per sidecar would be a second thing to keep in step for no
  * boundary: both sidecars already hold the same root credential.
- * `lifecycle.ts`'s read-back greps `ROOT_SECRET_ACCESS_KEY=`, the name that
+ * `pod-state.ts`'s read-back greps `ROOT_SECRET_ACCESS_KEY=`, the name that
  * appears exactly once.
  */
 export function renderS3EnvFile(secretAccessKey: string): string {

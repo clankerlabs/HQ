@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The expiry of a host that should not outlive its run (an `ephemeral` state, `host up --ttl`) as ONE lifecycle.

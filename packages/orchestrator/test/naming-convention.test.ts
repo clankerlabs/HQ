@@ -1,4 +1,5 @@
-import { describe, it, expect } from "@jest/globals";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
@@ -9,9 +10,9 @@ import {
   TRANSPORTS,
   STATE_BACKENDS,
   ACCESS_PROVIDERS,
-} from "../src/schema/host.js";
-import { HOST_PROFILES } from "../src/init-host.js";
-import { PROFILES as PROFILE_TABLE } from "../src/profiles.js";
+} from "../src/schema/host.ts";
+import { HOST_PROFILES } from "../src/init/init-host.ts";
+import { PROFILES as PROFILE_TABLE } from "../src/host/profiles.ts";
 
 /**
  * THE NAMING CONVENTION of the host spec:
@@ -113,7 +114,7 @@ function proseViolations(name: string, text: string): string[] {
   return out;
 }
 
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 
 function files(dir: string, ext: RegExp, skip: RegExp = /$^/): string[] {
   if (!fs.existsSync(dir)) return [];
@@ -130,11 +131,11 @@ describe("the naming convention of hosts", () => {
   it("the profiles are exactly the four, and the check refuses any other name", () => {
     // The table is where every reader takes them from (`profiles --json`, `init host`, the schema).
     const ids = PROFILE_TABLE.map((p) => p.id);
-    expect(ids).toEqual([...PROFILES]);
-    expect([...HOST_PROFILES]).toEqual(ids);
-    expect(profileViolations(ids)).toEqual([]);
-    for (const p of ids) expect(p).toMatch(/^[a-z]+$/);
-    expect(
+    assert.deepEqual(ids, [...PROFILES]);
+    assert.deepEqual([...HOST_PROFILES], ids);
+    assert.deepEqual(profileViolations(ids), []);
+    for (const p of ids) assert.match(p, /^[a-z]+$/);
+    assert.equal(
       profileViolations([
         ...PROFILES,
         "this-machine",
@@ -144,9 +145,10 @@ describe("the naming convention of hosts", () => {
         "remote",
         "cluster",
         "compose",
-      ]),
-    ).toHaveLength(7);
-    expect(profileViolations(PROFILES.filter((p) => p !== "ssh"))).toEqual([
+      ]).length,
+      7,
+    );
+    assert.deepEqual(profileViolations(PROFILES.filter((p) => p !== "ssh")), [
       "profile `ssh` is missing",
     ]);
   });
@@ -154,46 +156,47 @@ describe("the naming convention of hosts", () => {
   it("a profile HQ makes the machine for is a machine provider, and the table says so: the vendors", () => {
     const making: readonly string[] = VENDOR_PROFILES;
     for (const p of making) {
-      expect(MACHINE_PROVIDERS as readonly string[]).toContain(p);
-      expect(PROFILE_TABLE.find((r) => r.id === p)?.machine).toEqual([p]);
+      assert.ok((MACHINE_PROVIDERS as readonly string[]).includes(p));
+      assert.deepEqual(PROFILE_TABLE.find((r) => r.id === p)?.machine, [p]);
     }
     // Every other profile creates nothing of its own: `existing` first.
     for (const r of PROFILE_TABLE)
-      if (!making.includes(r.id)) expect(r.machine[0]).toBe("existing");
+      if (!making.includes(r.id)) assert.equal(r.machine[0], "existing");
   });
 
   it("every enum of the host spec is lowercase kebab, and only the transport says `local`", () => {
     const enums = specEnums();
-    expect(enums["machine.provider"]).toEqual([...MACHINE_PROVIDERS]);
-    expect(enums["runtime"]).toEqual([...RUNTIMES]);
-    expect(enums["transport.provider"]).toEqual([...TRANSPORTS]);
-    expect(enums["state.backend"]).toEqual([...STATE_BACKENDS]);
-    expect(enums["access.provider"]).toEqual([...ACCESS_PROVIDERS]);
-    expect(enumViolations(enums)).toEqual([]);
+    assert.deepEqual(enums["machine.provider"], [...MACHINE_PROVIDERS]);
+    assert.deepEqual(enums["runtime"], [...RUNTIMES]);
+    assert.deepEqual(enums["transport.provider"], [...TRANSPORTS]);
+    assert.deepEqual(enums["state.backend"], [...STATE_BACKENDS]);
+    assert.deepEqual(enums["access.provider"], [...ACCESS_PROVIDERS]);
+    assert.deepEqual(enumViolations(enums), []);
   });
 
   it("the enum check refuses a value outside the convention", () => {
-    expect(
+    assert.deepEqual(
       enumViolations({
         "machine.provider": ["existing", "Existing_Host"],
         "state.backend": ["local"],
         "access.provider": ["local"],
         "transport.provider": ["local"],
       }),
-    ).toEqual([
-      "machine.provider: `Existing_Host` is not lowercase kebab",
-      "state.backend: `local` is a value of the transport only",
-      "access.provider: `local` is a value of the transport only",
-    ]);
+      [
+        "machine.provider: `Existing_Host` is not lowercase kebab",
+        "state.backend: `local` is a value of the transport only",
+        "access.provider: `local` is a value of the transport only",
+      ],
+    );
   });
 
   it("no value an old spec used survives in the enums", () => {
     const all = Object.values(specEnums()).flat();
     for (const gone of ["existing-host", "ssh-direct", "own-server"])
-      expect(all).not.toContain(gone);
+      assert.ok(!all.includes(gone));
     const enums = specEnums();
     for (const gone of ["cloudflare", "aws", "local"])
-      expect(enums["state.backend"]).not.toContain(gone);
+      assert.ok(!enums["state.backend"]?.includes(gone));
   });
 
   it("no printed line of the engine and no doc calls a host local or a profile a mode", () => {
@@ -210,22 +213,20 @@ describe("the naming convention of hosts", () => {
       ...files(path.join(ROOT, "replicas"), /\.md$/),
       path.join(ROOT, "README.md"),
     ].filter((f) => fs.existsSync(f));
-    expect(sources.length).toBeGreaterThan(50);
+    assert.ok(sources.length > 50);
     const hits = sources.flatMap((f) =>
       proseViolations(path.relative(ROOT, f), fs.readFileSync(f, "utf8")),
     );
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("the prose check refuses a line that calls a host local", () => {
-    expect(
+    assert.deepEqual(
       proseViolations(
         "x.md",
         "Run it in local mode.\nThe local host has no zone.\nUse this machine.",
       ),
-    ).toEqual([
-      "x.md:1  Run it in local mode.",
-      "x.md:2  The local host has no zone.",
-    ]);
+      ["x.md:1  Run it in local mode.", "x.md:2  The local host has no zone."],
+    );
   });
 });

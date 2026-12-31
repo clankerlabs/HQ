@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { memberName, normaliseRepoUrl } from "../schema/fleet.js";
-import { FLEET_DIR } from "./fleet-file.js";
-import { defaultLayout, resolvedPath, type Layout } from "./layout.js";
+import { memberName, normaliseRepoUrl } from "../schema/fleet.ts";
+import { FLEET_DIR } from "./fleet-file.ts";
+import { defaultLayout, resolvedPath, type Layout } from "./layout.ts";
 
 /**
  * The HQ and its checkouts.
@@ -103,7 +103,7 @@ export function hqRemotes(root: string, git: GitRead = gitRead): string[] {
   return slugs;
 }
 
-export { isCheckout } from "./fleet-file.js";
+export { isCheckout } from "./fleet-file.ts";
 
 /** The commit a checkout is at, or `""` when it has none yet. */
 export function headSha(dir: string, git: GitRead = gitRead): string {

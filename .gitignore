@@ -51,9 +51,6 @@ orchestrator-key*
 # What `orchestrator fleet run` keeps for each run (prompts, logs): local, never committed.
 .orchestrator/
 
-# Expo local state (caches, device lists): never part of the source
-.expo/
-
 # The siblings' skills, linked into the HQ's skills folder by `hq skills sync` as <repo>--<skill>:
 # generated from the checkouts next to this one, never committed.
 .agents/skills/*--*

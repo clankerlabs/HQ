@@ -1,10 +1,10 @@
-import type { HostSpec } from "../../schema/host.js";
-import type { ExecContext, ExecIdentity, ExecMachine } from "./exec.js";
+import type { HostSpec } from "../../schema/host.ts";
+import type { ExecContext, ExecIdentity, ExecMachine } from "./exec.ts";
 
 /**
  * A machine that something other than the engine's own stack holds: a program of the owner's
  * (`machine.provider: exec`) or a Terraform folder (`machine.provider: terraform`). The engine asks it for the
- * machine and its address before every verb that reaches the machine (host/engine.ts), and these are the
+ * machine and its address before every verb that reaches the machine (host/stack.ts), and these are the
  * questions. Each provider's module answers them; nothing else knows which one it is.
  */
 export interface HandOver {

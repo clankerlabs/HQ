@@ -17,27 +17,22 @@
  *    markers, and `bootstrap.ready` is kept for an engine of the old reading;
  *  - the window machine is a table: every (state, event) pair is decided here.
  */
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterEach,
-  jest,
-} from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fakeLog, fakeWindows, installFakeTmux } from "./helpers/fake-tmux.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { fakeLog, fakeWindows, installFakeTmux } from "./helpers/fake-tmux.ts";
 
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const BIN = path.join(ROOT, "images", "bin");
 const ENTRYPOINT = path.join(ROOT, "images", "entrypoint.sh");
 const STATE_LIB = path.join(ROOT, "images", "lib", "state.sh");
 const PATH_ = process.env.PATH ?? "/usr/bin:/bin";
 // These suites run real shells, locks and sleeps; a loaded full run needs room.
-jest.setTimeout(60_000);
 
 const haveTools = ["bash", "jq", "flock", "git"].every(
   (t) => spawnSync("sh", ["-c", `command -v ${t}`]).status === 0,
@@ -67,7 +62,7 @@ function rig(
     agents?: object;
   } = {},
 ): Rig {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-supervision-"));
+  const dir = tempDir("pod-supervision-");
   dirs.push(dir);
   const repo = path.join(dir, "repo");
   const bin = path.join(dir, "bin");
@@ -153,26 +148,30 @@ maybe("two creators of one window make ONE window", () => {
       runAsync("factory-start", [], env),
       runAsync("factory-start", [], env),
     ]);
-    expect({ a: a.code, aerr: a.err, b: b.code, berr: b.err }).toEqual({
-      a: 0,
-      aerr: "",
-      b: 0,
-      berr: "",
-    });
+    assert.deepEqual(
+      { a: a.code, aerr: a.err, b: b.code, berr: b.err },
+      {
+        a: 0,
+        aerr: "",
+        b: 0,
+        berr: "",
+      },
+    );
     const w = r.windows();
-    expect(count(w, "web")).toBe(1);
-    expect(count(w, "worker")).toBe(1);
-    expect(count(w, "watchdog")).toBe(1);
-    expect(count(w, "shell")).toBe(1);
+    assert.equal(count(w, "web"), 1);
+    assert.equal(count(w, "worker"), 1);
+    assert.equal(count(w, "watchdog"), 1);
+    assert.equal(count(w, "shell"), 1);
   });
 
   it("factory-start and a restart of the same missing window (the watchdog's) make one window", async () => {
     const r = rig();
     // a session must exist for the restart primitive
-    expect(
+    assert.equal(
       spawnSync("bash", [path.join(BIN, "factory-start")], { env: r.env() })
         .status,
-    ).toBe(0);
+      0,
+    );
     // take `web` away from the fake: the window is gone
     fs.writeFileSync(
       path.join(r.tmux, "windows", "dev"),
@@ -186,8 +185,8 @@ maybe("two creators of one window make ONE window", () => {
       runAsync("factory-start", [], env),
       runAsync("factory-restart-window", ["web"], env),
     ]);
-    expect({ a: a.code, b: b.code }).toEqual({ a: 0, b: 0 });
-    expect(count(r.windows(), "web")).toBe(1);
+    assert.deepEqual({ a: a.code, b: b.code }, { a: 0, b: 0 });
+    assert.equal(count(r.windows(), "web"), 1);
   });
 
   it("a creator that finds the window already made says so and does not send the command again", async () => {
@@ -200,8 +199,8 @@ maybe("two creators of one window make ONE window", () => {
     const sends = fakeLog(r.tmux).filter((l) =>
       l.startsWith("send-keys -t dev:web "),
     );
-    expect(sends).toHaveLength(1);
-    expect(a.out + b.out).toContain("started: web");
+    assert.equal(sends.length, 1);
+    assert.ok((a.out + b.out).includes("started: web"));
   });
 });
 
@@ -218,30 +217,31 @@ maybe(
 
     it("off by default: the boot pass, and any start without FACTORY_CLAUDE_CHANNEL=1, open no claude window", () => {
       const r = rig({ coordination: { space: "hello" } });
-      expect(start(r).status).toBe(0);
-      expect(r.windows()).not.toContain("claude");
-      expect(fakeLog(r.tmux).join("\n")).not.toContain("development-channels");
+      assert.equal(start(r).status, 0);
+      assert.ok(!r.windows().includes("claude"));
+      assert.ok(!fakeLog(r.tmux).join("\n").includes("development-channels"));
     });
 
     it("FACTORY_CLAUDE_CHANNEL=1 under coordination: one claude window with the flag for the gateway entry and the channel turned on in its environment only", () => {
       const r = rig({ coordination: { space: "hello" } });
       const first = start(r, { FACTORY_CLAUDE_CHANNEL: "1" });
-      expect(first.status).toBe(0);
-      expect(first.stdout).toContain("started: claude");
-      expect(count(r.windows(), "claude")).toBe(1);
+      assert.equal(first.status, 0);
+      assert.ok(first.stdout.includes("started: claude"), first.stdout);
+      assert.equal(count(r.windows(), "claude"), 1);
       const sends = fakeLog(r.tmux).filter((l) =>
         l.startsWith("send-keys -t dev:claude "),
       );
-      expect(sends).toHaveLength(1);
-      expect(sends[0]).toContain(`set +a && ${CHANNEL_CMD} Enter`);
+      assert.equal(sends.length, 1);
+      assert.ok(sends[0]?.includes(`set +a && ${CHANNEL_CMD} Enter`));
       // No other window carries the channel: the chat agents keep their own command.
-      expect(
-        fakeLog(r.tmux).filter((l) => l.includes("GATEWAY_MCP_CHANNEL")),
-      ).toHaveLength(1);
+      assert.equal(
+        fakeLog(r.tmux).filter((l) => l.includes("GATEWAY_MCP_CHANNEL")).length,
+        1,
+      );
       const again = start(r, { FACTORY_CLAUDE_CHANNEL: "1" });
-      expect(again.status).toBe(0);
-      expect(again.stdout).toContain("already up: claude");
-      expect(count(r.windows(), "claude")).toBe(1);
+      assert.equal(again.status, 0);
+      assert.ok(again.stdout.includes("already up: claude"), again.stdout);
+      assert.equal(count(r.windows(), "claude"), 1);
     });
 
     // The agent label each window runs as: the one its line sets, else the env file's (the pod's
@@ -258,48 +258,48 @@ maybe(
           ]),
       );
 
-    it.each([
+    for (const [_, harnesses, chatWindows] of [
       ["one chat agent", ["claude"], ["chat"]],
       [
         "several chat agents",
         ["claude", "codex", "antigravity"],
         ["chat", "chat-codex", "chat-antigravity"],
       ],
-    ])(
-      "the session is an agent of its own, never a chat agent (%s): a message to a chat agent is not pushed into it",
-      (_, harnesses, chatWindows) => {
+    ] as [string, string[], string[]][])
+      it(`the session is an agent of its own, never a chat agent (${_}): a message to a chat agent is not pushed into it`, () => {
         const r = rig({
           coordination: { space: "hello", actorLabel: "pod" },
           agents: { chat: { harnesses } },
         });
-        expect(start(r, { FACTORY_CLAUDE_CHANNEL: "1" }).status).toBe(0);
+        assert.equal(start(r, { FACTORY_CLAUDE_CHANNEL: "1" }).status, 0);
         const byWindow = labels(r, "pod");
         for (const w of [...chatWindows, "claude"])
-          expect(byWindow.has(w)).toBe(true);
-        expect(byWindow.get("claude")).toBe("pod-session");
+          assert.equal(byWindow.has(w), true);
+        assert.equal(byWindow.get("claude"), "pod-session");
         for (const w of chatWindows)
-          expect(byWindow.get(w)).not.toBe(byWindow.get("claude"));
-      },
-    );
+          assert.notEqual(byWindow.get(w), byWindow.get("claude"));
+      });
 
     it("FACTORY_CLAUDE_CHANNEL=1 without coordination: no window, and the reason", () => {
       const r = rig();
       const out = start(r, { FACTORY_CLAUDE_CHANNEL: "1" });
-      expect(out.status).toBe(0);
-      expect(out.stderr).toContain(
-        "FACTORY_CLAUDE_CHANNEL=1 needs coordination:",
+      assert.equal(out.status, 0);
+      assert.ok(
+        out.stderr.includes("FACTORY_CLAUDE_CHANNEL=1 needs coordination:"),
+        out.stderr,
       );
-      expect(r.windows()).not.toContain("claude");
+      assert.ok(!r.windows().includes("claude"));
     });
   },
 );
 
 maybe("a restart waits for the old process to exit", () => {
   const session = (r: Rig) => {
-    expect(
+    assert.equal(
       spawnSync("bash", [path.join(BIN, "factory-start")], { env: r.env() })
         .status,
-    ).toBe(0);
+      0,
+    );
   };
 
   it("the command is sent after the old process is gone, however long it takes (not after a fixed second)", () => {
@@ -318,15 +318,18 @@ maybe("a restart waits for the old process to exit", () => {
         encoding: "utf8",
       },
     );
-    expect({ code: out.status, err: out.stderr }).toEqual({ code: 0, err: "" });
-    expect(out.stdout).toBe("restarted: web\n");
+    assert.deepEqual(
+      { code: out.status, err: out.stderr },
+      { code: 0, err: "" },
+    );
+    assert.equal(out.stdout, "restarted: web\n");
     const log = fakeLog(r.tmux);
     const kinds = log
       .filter((l) => /^send-keys -t dev:web |^EXIT dev:web/.test(l))
       .map((l) =>
         l.startsWith("EXIT") ? "exit" : l.includes("C-c") ? "C-c" : "command",
       );
-    expect(kinds).toEqual(["C-c", "exit", "command"]);
+    assert.deepEqual(kinds, ["C-c", "exit", "command"]);
   });
 
   it("a process that never exits is NOT sent a second command: the restart fails, naming the window and the wait", () => {
@@ -345,15 +348,17 @@ maybe("a restart waits for the old process to exit", () => {
         encoding: "utf8",
       },
     );
-    expect(out.status).toBe(1);
-    expect(out.stderr).toContain(
-      "factory-restart-window: web did not exit within 1s",
+    assert.equal(out.status, 1);
+    assert.ok(
+      out.stderr.includes("factory-restart-window: web did not exit within 1s"),
+      out.stderr,
     );
-    expect(
+    assert.deepEqual(
       fakeLog(r.tmux).filter(
         (l) => /^send-keys -t dev:web /.test(l) && !l.includes("C-c"),
       ),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("a window whose process is already a shell restarts at once", () => {
@@ -369,8 +374,8 @@ maybe("a restart waits for the old process to exit", () => {
         encoding: "utf8",
       },
     );
-    expect(out.status).toBe(0);
-    expect(Date.now() - t).toBeLessThan(4000);
+    assert.equal(out.status, 0);
+    assert.ok(Date.now() - t < 4000);
   });
 
   it("a dead pane is not waited for", () => {
@@ -389,8 +394,8 @@ maybe("a restart waits for the old process to exit", () => {
         encoding: "utf8",
       },
     );
-    expect(out.status).toBe(0);
-    expect(Date.now() - t).toBeLessThan(5000);
+    assert.equal(out.status, 0);
+    assert.ok(Date.now() - t < 5000);
   });
 });
 
@@ -438,20 +443,20 @@ maybe("the watchdog's miss counters pause during BACKOFF", () => {
     const counters = () => read(path.join(state, "web")).trim().split(" ");
     pass();
     pass(); // two consecutive misses: the restart
-    expect(read(restarts)).toBe("web\n");
+    assert.equal(read(restarts), "web\n");
     // The build that follows: the port stays closed through the backoff.
     for (let i = 0; i < 4; i++) pass();
-    expect(counters()[0]).toBe("0"); // paused, not accumulating
-    expect(read(restarts)).toBe("web\n");
+    assert.equal(counters()[0], "0"); // paused, not accumulating
+    assert.equal(read(restarts), "web\n");
     // The backoff ends (the restart epoch moves into the past): ONE miss is not enough.
     const f = path.join(state, "web");
     const [pm, bm, src, out] = counters();
     fs.writeFileSync(f, `${pm} ${bm} ${src} ${out} 1\n`);
     pass();
-    expect(read(restarts)).toBe("web\n");
-    expect(counters()[0]).toBe("1");
+    assert.equal(read(restarts), "web\n");
+    assert.equal(counters()[0], "1");
     pass();
-    expect(read(restarts)).toBe("web\nweb\n");
+    assert.equal(read(restarts), "web\nweb\n");
   });
 
   it("the stale-output counter pauses too", () => {
@@ -459,8 +464,8 @@ maybe("the watchdog's miss counters pause during BACKOFF", () => {
     void port;
     // covered by the same branch: both counters are zeroed while in backoff
     const src = read(path.join(BIN, "factory-watchdog"));
-    expect(src).toContain("window_backoff_active");
-    expect(src).toMatch(/S_PMISS=0 S_BMISS=0/);
+    assert.ok(src.includes("window_backoff_active"), src);
+    assert.match(src, /S_PMISS=0 S_BMISS=0/);
   });
 });
 
@@ -515,24 +520,24 @@ maybe(
           encoding: "utf8",
         });
       const first = sync();
-      expect(first.status).toBe(1);
-      expect(first.stderr).toContain("hook 'gate' failed");
-      expect(read(path.join(r.repo, "hook.log"))).toBe("ran\n");
+      assert.equal(first.status, 1);
+      assert.ok(first.stderr.includes("hook 'gate' failed"), first.stderr);
+      assert.equal(read(path.join(r.repo, "hook.log")), "ran\n");
       const pending = path.join(r.repo, ".git", "factory-sync.pending");
-      expect(read(pending).trim()).toBe("PENDING");
+      assert.equal(read(pending).trim(), "PENDING");
       // HEAD == origin now: that must not hide the half-applied sync.
       const again = sync();
-      expect(again.status).toBe(1);
-      expect(read(path.join(r.repo, "hook.log"))).toBe("ran\nran\n");
+      assert.equal(again.status, 1);
+      assert.equal(read(path.join(r.repo, "hook.log")), "ran\nran\n");
       // the cause is fixed: the retry runs the hook, it passes, the debt is cleared
       fs.writeFileSync(path.join(r.repo, "ok-flag"), "");
       const third = sync();
-      expect(third.status).toBe(0);
-      expect(read(path.join(r.repo, "hook.log"))).toBe("ran\nran\nran\n");
-      expect(fs.existsSync(pending)).toBe(false);
+      assert.equal(third.status, 0);
+      assert.equal(read(path.join(r.repo, "hook.log")), "ran\nran\nran\n");
+      assert.equal(fs.existsSync(pending), false);
       // and with nothing owed and nothing new it runs nothing
-      expect(sync().status).toBe(0);
-      expect(read(path.join(r.repo, "hook.log"))).toBe("ran\nran\nran\n");
+      assert.equal(sync().status, 0);
+      assert.equal(read(path.join(r.repo, "hook.log")), "ran\nran\nran\n");
     });
 
     it("a retried sync restarts the windows the failed one never reached", () => {
@@ -552,11 +557,11 @@ maybe(
           env: r.env(),
           encoding: "utf8",
         });
-      expect(sync().status).toBe(1);
-      expect(fs.existsSync(log)).toBe(false);
+      assert.equal(sync().status, 1);
+      assert.equal(fs.existsSync(log), false);
       fs.writeFileSync(path.join(r.repo, "ok-flag"), "");
-      expect(sync().status).toBe(0);
-      expect(read(log)).toBe("web\n");
+      assert.equal(sync().status, 0);
+      assert.equal(read(log), "web\n");
     });
 
     it("factory-auto-sync retries a sync that owes its hooks even though origin has nothing new", () => {
@@ -579,7 +584,7 @@ maybe(
         timeout: 3500,
         killSignal: "SIGKILL",
       });
-      expect(read(calls)).toContain("main");
+      assert.ok(read(calls).includes("main"));
     });
 
     it("with nothing owed and nothing new auto-sync does not sync", () => {
@@ -598,7 +603,7 @@ maybe(
         timeout: 2500,
         killSignal: "SIGKILL",
       });
-      expect(fs.existsSync(calls)).toBe(false);
+      assert.equal(fs.existsSync(calls), false);
     });
   },
 );
@@ -624,33 +629,31 @@ maybe(
         .sort();
 
     it("factory-start ok: healthy, booted and bootstrap.ready", () => {
-      const d = fs.mkdtempSync(path.join(os.tmpdir(), "boot-"));
+      const d = tempDir("boot-");
       dirs.push(d);
       const r = mark(d, "ok");
-      expect(r.status).toBe(0);
-      expect(markers(d)).toEqual(["booted", "bootstrap.ready", "healthy"]);
+      assert.equal(r.status, 0);
+      assert.deepEqual(markers(d), ["booted", "bootstrap.ready", "healthy"]);
     });
 
     it("factory-start failed: booted and bootstrap.ready, NEVER healthy", () => {
-      const d = fs.mkdtempSync(path.join(os.tmpdir(), "boot-"));
+      const d = tempDir("boot-");
       dirs.push(d);
       const r = mark(d, "failed");
-      expect(r.status).toBe(0);
-      expect(markers(d)).toEqual(["booted", "bootstrap.ready"]);
+      assert.equal(r.status, 0);
+      assert.deepEqual(markers(d), ["booted", "bootstrap.ready"]);
     });
 
     it("healthy is written BEFORE booted, and booted before bootstrap.ready (a reader that sees one sees the earlier ones)", () => {
       const src = read(ENTRYPOINT);
       const fn = src.slice(src.indexOf("mark_bootstrap() {"));
       const body = fn.slice(0, fn.indexOf("\n}\n"));
-      expect(body.indexOf("healthy")).toBeLessThan(body.indexOf("booted"));
-      expect(body.indexOf("booted")).toBeLessThan(
-        body.indexOf("bootstrap.ready"),
-      );
+      assert.ok(body.indexOf("healthy") < body.indexOf("booted"));
+      assert.ok(body.indexOf("booted") < body.indexOf("bootstrap.ready"));
     });
 
     it("marking twice in one boot is refused by the state library, not silently repeated", () => {
-      const d = fs.mkdtempSync(path.join(os.tmpdir(), "boot-"));
+      const d = tempDir("boot-");
       dirs.push(d);
       const r = spawnSync(
         "bash",
@@ -668,7 +671,7 @@ maybe(
           encoding: "utf8",
         },
       );
-      expect(r.stdout).toContain("refused");
+      assert.ok(r.stdout.includes("refused"), r.stdout);
     });
   },
 );
@@ -735,13 +738,16 @@ maybe("window machine: every (state, event) pair is decided", () => {
           },
         );
         if (TABLE[s]![e] === R) {
-          expect(r.status).toBe(1);
-          expect(r.stdout).toBe("");
+          assert.equal(r.status, 1);
+          assert.equal(r.stdout, "");
         } else {
-          expect({ status: r.status, out: r.stdout.trim() }).toEqual({
-            status: 0,
-            out: TABLE[s]![e],
-          });
+          assert.deepEqual(
+            { status: r.status, out: r.stdout.trim() },
+            {
+              status: 0,
+              out: TABLE[s]![e],
+            },
+          );
         }
       });
     }
@@ -751,8 +757,8 @@ maybe("window machine: every (state, event) pair is decided", () => {
     const head = read(path.join(BIN, "factory-start")).split(
       "\nset -euo pipefail",
     )[0]!;
-    for (const s of STATES) expect(head).toContain(s);
-    for (const e of EVENTS) expect(head).toContain(e);
+    for (const s of STATES) assert.ok(head.includes(s), head);
+    for (const e of EVENTS) assert.ok(head.includes(e), head);
   });
 
   it("every state has a way out (liveness)", () => {
@@ -760,7 +766,7 @@ maybe("window machine: every (state, event) pair is decided", () => {
       const exits = EVENTS.filter(
         (e) => TABLE[s]![e] !== R && TABLE[s]![e] !== s,
       );
-      expect({ s, exits: exits.length > 0 }).toEqual({ s, exits: true });
+      assert.deepEqual({ s, exits: exits.length > 0 }, { s, exits: true });
     }
   });
 });

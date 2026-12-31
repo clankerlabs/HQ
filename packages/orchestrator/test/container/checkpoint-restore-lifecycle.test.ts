@@ -1,10 +1,12 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   CheckpointRestoreRefused,
   checkpointRestoreLifecycle,
   newRestoreTrack,
   restoreAdvance,
-} from "../../src/container/checkpoint-restore-lifecycle.js";
+} from "../../src/container/checkpoint-restore-lifecycle.ts";
 
 describe("the checkpoint restore lifecycle: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -65,7 +67,7 @@ describe("the checkpoint restore lifecycle: every (state, event) pair is decided
       kept: settled,
       stuck: settled,
     });
-    expect(pairs).toBe(70);
+    assert.equal(pairs, 70);
   });
 });
 
@@ -73,10 +75,10 @@ describe("one provision's restore", () => {
   it("a restore this run made is taken back when the provision fails", () => {
     const t = newRestoreTrack();
     restoreAdvance(t, "restore_made");
-    expect(restoreAdvance(t, "provision_failed")).toEqual(["discard"]);
-    expect(t.state).toBe("discarding");
+    assert.deepEqual(restoreAdvance(t, "provision_failed"), ["discard"]);
+    assert.equal(t.state, "discarding");
     restoreAdvance(t, "discard_removed");
-    expect(t.state).toBe("removed");
+    assert.equal(t.state, "removed");
   });
 
   it("a container that was created keeps what the restore made", () => {
@@ -84,7 +86,7 @@ describe("one provision's restore", () => {
     restoreAdvance(t, "restore_made");
     restoreAdvance(t, "provision_failed");
     restoreAdvance(t, "discard_kept");
-    expect(t.state).toBe("kept");
+    assert.equal(t.state, "kept");
   });
 
   it("what could not be removed is its own end", () => {
@@ -92,36 +94,37 @@ describe("one provision's restore", () => {
     restoreAdvance(t, "restore_made");
     restoreAdvance(t, "provision_failed");
     restoreAdvance(t, "discard_failed");
-    expect(t.state).toBe("stuck");
+    assert.equal(t.state, "stuck");
   });
 
   it("an earlier run's restore is never taken back by this one", () => {
     const t = newRestoreTrack();
     restoreAdvance(t, "restore_reused");
-    expect(restoreAdvance(t, "provision_failed")).toEqual([]);
-    expect(t.state).toBe("left");
+    assert.deepEqual(restoreAdvance(t, "provision_failed"), []);
+    assert.equal(t.state, "left");
   });
 
   it("a failure before any restore owes nothing, and a success ends it", () => {
     const failed = newRestoreTrack();
-    expect(restoreAdvance(failed, "provision_failed")).toEqual([]);
-    expect(failed.state).toBe("unrestored");
+    assert.deepEqual(restoreAdvance(failed, "provision_failed"), []);
+    assert.equal(failed.state, "unrestored");
     const ok = newRestoreTrack();
     restoreAdvance(ok, "restore_made");
     restoreAdvance(ok, "provision_ok");
-    expect(ok.state).toBe("done");
+    assert.equal(ok.state, "done");
   });
 
   it("refuses a pair the table does not allow and names the state, changing nothing", () => {
     const t = newRestoreTrack();
     restoreAdvance(t, "restore_made");
     restoreAdvance(t, "provision_ok");
-    expect(() => restoreAdvance(t, "provision_failed")).toThrow(
+    assert.throws(
+      () => restoreAdvance(t, "provision_failed"),
       CheckpointRestoreRefused,
     );
-    expect(() => restoreAdvance(t, "provision_failed")).toThrow(
-      /provision_failed is not allowed while done/,
-    );
-    expect(t.state).toBe("done");
+    assert.throws(() => restoreAdvance(t, "provision_failed"), {
+      message: /provision_failed is not allowed while done/,
+    });
+    assert.equal(t.state, "done");
   });
 });

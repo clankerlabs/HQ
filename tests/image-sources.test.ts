@@ -19,22 +19,22 @@
  * is not a download of the image; names reserved for examples and tests (RFC 2606, RFC 6761) and
  * for private use (`.internal`, such as the gateway's in-process `board.internal`) are never real hosts.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ROOT, read } from "./helpers/repository.ts";
 import {
   DOCKER_APT_KEY_FINGERPRINT,
   TAILSCALE_APT_KEY_FINGERPRINT,
-} from "../packages/orchestrator/src/host/apt-sources.js";
+} from "../packages/orchestrator/src/host/apt-sources.ts";
 import {
   ENGINE_SOURCES,
   readImageSources,
   serverSourceUrls,
   sourceUrls,
-} from "../packages/orchestrator/src/egress/sources.js";
+} from "../packages/orchestrator/src/egress/sources.ts";
 
-const ROOT = path.resolve(__dirname, "..");
-const read = (rel: string): string =>
-  fs.readFileSync(path.join(ROOT, rel), "utf8");
 const SOURCES = readImageSources(ROOT);
 const PINNED = new Set(
   [...sourceUrls(SOURCES), ...serverSourceUrls(SOURCES)].map((s) => s.url),
@@ -164,11 +164,11 @@ describe("images/sources.json is the one place a download is named", () => {
   const found = dockerfiles();
 
   it("finds the Dockerfiles (not vacuous)", () => {
-    expect(found).toEqual(
-      expect.arrayContaining([
-        "apps/gateway/Dockerfile",
-        "images/base/Dockerfile",
-      ]),
+    assert.deepEqual(
+      ["apps/gateway/Dockerfile", "images/base/Dockerfile"].filter(
+        (x) => !found.includes(x),
+      ),
+      [],
     );
   });
 
@@ -176,7 +176,7 @@ describe("images/sources.json is the one place a download is named", () => {
     const bad = found.flatMap((file) =>
       unpinned(read(file)).map((u) => `${file}:${u}`),
     );
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("refuses a new URL in a Dockerfile, and only that one (the check is not vacuous)", () => {
@@ -187,7 +187,7 @@ describe("images/sources.json is the one place a download is named", () => {
       "RUN curl -fsSL https://downloads.vendor.io/tool-1.0.tgz | tar -xz",
       "HEALTHCHECK CMD node -e \"fetch('http://127.0.0.1:8787/healthz')\"",
     ].join("\n");
-    expect(unpinned(dockerfile)).toEqual([
+    assert.deepEqual(unpinned(dockerfile), [
       "3  https://downloads.vendor.io/tool-1.0.tgz",
     ]);
   });
@@ -202,28 +202,33 @@ describe("images/sources.json is the one place a download is named", () => {
     const bad = scripts.flatMap((file) =>
       unpinned(read(file)).map((u) => `${file}:${u}`),
     );
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
     // The apt repositories' script reads every URL from the pin file.
-    expect(read(scripts[0]!).match(URL_PATTERN) ?? []).toEqual([]);
+    assert.deepEqual(read(scripts[0]!).match(URL_PATTERN) ?? [], []);
   });
 
   it("the server's downloads are the pin file's: the apt repositories and sysbox", () => {
     // The host scripts read the file the engine is built with: this one.
-    expect(ENGINE_SOURCES.server).toEqual(SOURCES.server);
+    assert.deepEqual(ENGINE_SOURCES.server, SOURCES.server);
     // The engine's own table holds the base's pins; each Feature's are its own (images/features/src).
-    expect(ENGINE_SOURCES.files).toEqual({});
-    expect(serverSourceUrls(SOURCES).map((s) => s.url)).toEqual([
-      "https://download.docker.com/linux/ubuntu/gpg",
-      "https://download.docker.com/linux/ubuntu",
-      "https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg",
-      "https://pkgs.tailscale.com/stable/ubuntu",
-      `https://github.com/nestybox/sysbox/releases/download/v${SOURCES.server.files.sysbox.version}/sysbox-ce_${SOURCES.server.files.sysbox.version}.linux_amd64.deb`,
-    ]);
+    assert.deepEqual(ENGINE_SOURCES.files, {});
+    assert.deepEqual(
+      serverSourceUrls(SOURCES).map((s) => s.url),
+      [
+        "https://download.docker.com/linux/ubuntu/gpg",
+        "https://download.docker.com/linux/ubuntu",
+        "https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg",
+        "https://pkgs.tailscale.com/stable/ubuntu",
+        `https://github.com/nestybox/sysbox/releases/download/v${SOURCES.server.files.sysbox.version}/sysbox-ce_${SOURCES.server.files.sysbox.version}.linux_amd64.deb`,
+      ],
+    );
     // One vendor key on both: the image's (Debian) and the server's (Ubuntu) repositories.
-    expect(SOURCES.server.apt.docker.fingerprint).toBe(
+    assert.equal(
+      SOURCES.server.apt.docker.fingerprint,
       SOURCES.apt.docker!.fingerprint,
     );
-    expect(SOURCES.server.apt.tailscale.fingerprint).toBe(
+    assert.equal(
+      SOURCES.server.apt.tailscale.fingerprint,
       SOURCES.apt.tailscale!.fingerprint,
     );
   });
@@ -237,7 +242,7 @@ describe("images/sources.json is the one place a download is named", () => {
     const bad = scripts.flatMap((file) =>
       unpinnedDownloads(read(file)).map((u) => `${file}:${u}`),
     );
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("refuses a new download in a script, and only that (the check is not vacuous)", () => {
@@ -254,7 +259,7 @@ describe("images/sources.json is the one place a download is named", () => {
       'curl -sS -m 30 --config - -o "$2" "$1"',
       "curl -s -o /dev/null http://127.0.0.1:8080/healthz",
     ].join("\n");
-    expect(unpinnedDownloads(script)).toEqual([
+    assert.deepEqual(unpinnedDownloads(script), [
       "4  https://github.com/foo/tool/releases/download/v1/tool.tgz",
       "5  https://get.vendor.io/install.sh",
       "6  https://downloads.vendor.io/tool-1.0.tgz",
@@ -263,45 +268,48 @@ describe("images/sources.json is the one place a download is named", () => {
 
   it("the base image and every Feature read every URL from a pin file and spell none themselves", () => {
     const base = read("images/base/Dockerfile");
-    expect(base.match(URL_PATTERN) ?? []).toEqual([]);
+    assert.deepEqual(base.match(URL_PATTERN) ?? [], []);
     // The base image carries no download of the Features' (they are installed from their folders).
     const scripts = files("images/features/src").filter((f) =>
       f.endsWith("/install.sh"),
     );
-    expect(scripts.length).toBeGreaterThan(10);
+    assert.ok(scripts.length > 10);
     for (const file of scripts) {
       const text = read(file);
-      expect({ file, urls: text.match(URL_PATTERN) ?? [] }).toEqual({
-        file,
-        urls: [],
-      });
-      expect({
-        file,
-        pins: /sources\.json/.test(text) || !/curl|wget/.test(text),
-      }).toEqual({
-        file,
-        pins: true,
-      });
+      assert.deepEqual(
+        { file, urls: text.match(URL_PATTERN) ?? [] },
+        {
+          file,
+          urls: [],
+        },
+      );
+      assert.deepEqual(
+        {
+          file,
+          pins: /sources\.json/.test(text) || !/curl|wget/.test(text),
+        },
+        {
+          file,
+          pins: true,
+        },
+      );
     }
     const text = scripts.map(read).join("\n");
     // Each file entry and each apt repository is read by its name.
     for (const name of Object.keys(SOURCES.files))
-      expect(text).toContain(`.files.${name}[$a].url`);
+      assert.ok(text.includes(`.files.${name}[$a].url`), text);
     for (const name of Object.keys(SOURCES.apt)) {
-      expect(text).toContain(`'.apt.${name}.key'`);
-      expect(text).toContain(`'.apt.${name}.fingerprint'`);
-      expect(text).toContain(`'.apt.${name}.source'`);
+      assert.ok(text.includes(`'.apt.${name}.key'`), text);
+      assert.ok(text.includes(`'.apt.${name}.fingerprint'`), text);
+      assert.ok(text.includes(`'.apt.${name}.source'`), text);
     }
   });
 
   it("every server file names a checksum, and its URL is the version's", () => {
-    for (const [name, file] of Object.entries(SOURCES.server.files)) {
+    for (const file of Object.values(SOURCES.server.files)) {
       const asset = file.amd64!;
-      expect({ name, url: asset.url }).toEqual({
-        name,
-        url: expect.stringContaining(file.version),
-      });
-      expect(asset.sha256 ?? asset.sha512).toMatch(/^[0-9a-f]+$/);
+      assert.ok(asset.url.includes(file.version), asset.url);
+      assert.match((asset.sha256 ?? asset.sha512)!, /^[0-9a-f]+$/);
     }
   });
 
@@ -309,22 +317,26 @@ describe("images/sources.json is the one place a download is named", () => {
     for (const [name, file] of Object.entries(SOURCES.files))
       for (const arch of ["amd64", "arm64"] as const) {
         const asset = file[arch];
-        expect({ name, arch, has: asset !== undefined }).toEqual({
-          name,
-          arch,
-          has: true,
-        });
-        expect(asset!.url).toMatch(/^https:\/\//);
-        expect(asset!.url).toContain(file.version);
-        expect(asset!.sha256 ?? asset!.sha512).toMatch(/^[0-9a-f]+$/);
+        assert.deepEqual(
+          { name, arch, has: asset !== undefined },
+          {
+            name,
+            arch,
+            has: true,
+          },
+        );
+        assert.match(asset!.url, /^https:\/\//);
+        assert.ok(asset!.url.includes(file.version), asset!.url);
+        assert.match((asset!.sha256 ?? asset!.sha512)!, /^[0-9a-f]+$/);
       }
   });
 
   it("each apt key is checked against the fingerprint the engine checks on a server", () => {
-    expect(SOURCES.apt.tailscale!.fingerprint).toBe(
+    assert.equal(
+      SOURCES.apt.tailscale!.fingerprint,
       TAILSCALE_APT_KEY_FINGERPRINT,
     );
-    expect(SOURCES.apt.docker!.fingerprint).toBe(DOCKER_APT_KEY_FINGERPRINT);
+    assert.equal(SOURCES.apt.docker!.fingerprint, DOCKER_APT_KEY_FINGERPRINT);
   });
 
   it("the images' scripts call only the hosts runtime.base lists, and each listed host is called", () => {
@@ -333,11 +345,11 @@ describe("images/sources.json is the one place a download is named", () => {
       ...files("images/lib"),
       "images/entrypoint.sh",
     ];
-    expect(scripts.length).toBeGreaterThan(10);
+    assert.ok(scripts.length > 10);
     const called = [
       ...new Set(scripts.flatMap((f) => literalHosts(read(f)))),
     ].sort();
-    expect(called).toEqual(Object.keys(SOURCES.runtime.base).sort());
+    assert.deepEqual(called, Object.keys(SOURCES.runtime.base).sort());
   });
 
   it("the gateway's code names only the hosts runtime.gateway, runtime.tools and runtime.pages list, and each listed host is named", () => {
@@ -362,7 +374,8 @@ describe("images/sources.json is the one place a download is named", () => {
       ...new Set([...code.flatMap(literalHosts), ...pushHosts]),
     ].sort();
     // The services it offers by address (SIGN_IN_SERVERS): the tools server beside it is what reaches them.
-    expect(called).toEqual(
+    assert.deepEqual(
+      called,
       [
         ...Object.keys(SOURCES.runtime.gateway),
         ...Object.keys(SOURCES.runtime.tools),
@@ -372,7 +385,7 @@ describe("images/sources.json is the one place a download is named", () => {
   });
 
   it("reads hosts the way it says (literal names only)", () => {
-    expect(
+    assert.deepEqual(
       literalHosts(
         [
           "curl https://github.com/x.keys",
@@ -384,6 +397,7 @@ describe("images/sources.json is the one place a download is named", () => {
           "https://auth/verify",
         ].join("\n"),
       ),
-    ).toEqual(["github.com"]);
+      ["github.com"],
+    );
   });
 });

@@ -31,7 +31,7 @@ import {
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { messageOf } from "../shared/http.ts";
+import { messageOf } from "@clankerlabs/common/core/values";
 
 /** The name of the pipe in the volume the two containers share. */
 const DOOR = "open";

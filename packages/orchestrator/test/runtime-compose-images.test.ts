@@ -1,6 +1,10 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { declareMachineImages } from "../src/runtime/compose/images.js";
-import { installMocks, runProgram } from "./helpers/host-pulumi-mock.js";
+import { assertParts } from "@clankerlabs/common/testing";
+import { runProgram } from "./helpers/pulumi-monitor.ts";
+import { declareMachineImages } from "../src/runtime/compose/images.ts";
+import { installMocks } from "./helpers/host-pulumi-mock.ts";
 
 /**
  * THE IMAGES STAGE UNDER PULUMI'S MOCKS: what `host images` declares. An image is a Docker image resource
@@ -8,7 +12,7 @@ import { installMocks, runProgram } from "./helpers/host-pulumi-mock.js";
  * machine's proxy the build gets it as the standard build arguments, the address as a secret; behind its
  * CA, the one thing a declared image cannot carry, the build is the script run as a command.
  */
-beforeAll(() => installMocks());
+before(() => installMocks());
 
 /** The value of a mocked input, secrets unwrapped (Pulumi's marker is a key beside `value`). */
 const plain = (v: unknown): unknown =>
@@ -21,7 +25,7 @@ const plain = (v: unknown): unknown =>
       : v;
 
 const IMAGES = [
-  { ref: "localhost/hq/factory-base:4", dockerfile: "images/base/Dockerfile" },
+  { ref: "localhost/hq/factory-base:5", dockerfile: "images/base/Dockerfile" },
 ];
 const input = {
   context: "/src/engine",
@@ -34,11 +38,11 @@ describe("the images stage", () => {
     const { run } = await runProgram(async () => ({
       images: declareMachineImages(input),
     }));
-    const image = run.byName("localhost-hq-factory-base-4");
-    expect(image.type).toBe("docker:index/image:Image");
-    expect(image.retainOnDelete).toBe(true);
-    expect(image.inputs).toMatchObject({
-      imageName: "localhost/hq/factory-base:4",
+    const image = run.byName("localhost-hq-factory-base-5");
+    assert.equal(image.type, "docker:index/image:Image");
+    assert.equal(image.retainOnDelete, true);
+    assertParts(image.inputs, {
+      imageName: "localhost/hq/factory-base:5",
       skipPush: true,
       build: {
         context: "/src/engine",
@@ -46,8 +50,8 @@ describe("the images stage", () => {
         args: { REVISION: "0123abc" },
       },
     });
-    expect(run.resources.map((r) => r.type)).not.toContain(
-      "command:local:Command",
+    assert.ok(
+      !run.resources.map((r) => r.type).includes("command:local:Command"),
     );
   });
 
@@ -58,13 +62,14 @@ describe("the images stage", () => {
         args: { BASE_REGISTRY: "mirror.gcr.io/library" },
       }),
     }));
-    expect(
+    assert.deepEqual(
       (
-        run.byName("localhost-hq-factory-base-4").inputs as never as {
+        run.byName("localhost-hq-factory-base-5").inputs as never as {
           build: { args: Record<string, string> };
         }
       ).build.args,
-    ).toEqual({ BASE_REGISTRY: "mirror.gcr.io/library", REVISION: "0123abc" });
+      { BASE_REGISTRY: "mirror.gcr.io/library", REVISION: "0123abc" },
+    );
   });
 
   it("gives the build the machine's proxy as build arguments, over the machine's network when it is on loopback", async () => {
@@ -78,10 +83,10 @@ describe("the images stage", () => {
       ),
     }));
     const { build } = plain(
-      run.byName("localhost-hq-factory-base-4").inputs,
+      run.byName("localhost-hq-factory-base-5").inputs,
     ) as { build: { args: Record<string, string>; network?: string } };
-    expect(build.network).toBe("host");
-    expect(build.args).toMatchObject({
+    assert.equal(build.network, "host");
+    assertParts(build.args, {
       HTTPS_PROXY: "http://127.0.0.1:3128",
       https_proxy: "http://127.0.0.1:3128",
       NO_PROXY: "localhost",
@@ -90,14 +95,15 @@ describe("the images stage", () => {
   });
 
   it("refuses a proxy with no address: the engine never builds around it", async () => {
-    await expect(
+    await assert.rejects(
       runProgram(async () => ({
         images: declareMachineImages({
           ...input,
           egress: { proxy: true, machineNetwork: false },
         }),
       })),
-    ).rejects.toThrow(/no address for it/);
+      { message: /no address for it/ },
+    );
   });
 
   it("builds behind the machine's CA with the script, as a command that runs on every apply", async () => {
@@ -116,31 +122,35 @@ describe("the images stage", () => {
       ),
     }));
     const types = run.resources.map((r) => r.type);
-    expect(types).toContain("command:local:Command");
-    expect(types).not.toContain("docker:index/image:Image");
+    assert.ok(types.includes("command:local:Command"));
+    assert.ok(!types.includes("docker:index/image:Image"));
     const command = plain(run.byName("images").inputs) as {
       create: string;
       update: string;
       stdin: string;
       triggers: string[];
     };
-    expect(command.stdin).toContain("--build-context egress=");
-    expect(command.stdin).toContain("/etc/corp/ca.pem");
-    expect(command.stdin).toContain(
-      "export HTTPS_PROXY='http://proxy.corp:3128'",
+    assert.ok(command.stdin.includes("--build-context egress="), command.stdin);
+    assert.ok(command.stdin.includes("/etc/corp/ca.pem"), command.stdin);
+    assert.ok(
+      command.stdin.includes("export HTTPS_PROXY='http://proxy.corp:3128'"),
+      command.stdin,
     );
-    expect(command.triggers).toEqual(["0123abc", "7"]);
+    assert.deepEqual(command.triggers, ["0123abc", "7"]);
     // The provider runs the command with /bin/sh, which is dash on Debian and Ubuntu and has no
     // `pipefail`: the script has to reach a bash, with the proxy's address on no command line.
-    expect(command.update).toBe(command.create);
-    expect(command.create).not.toContain("proxy.corp");
+    assert.equal(command.update, command.create);
+    assert.ok(!command.create.includes("proxy.corp"), command.create);
     const ran = spawnSync("/bin/sh", ["-c", command.create], {
       input: 'set -euo pipefail\n[ -n "$BASH_VERSION" ] && echo in bash\n',
       encoding: "utf8",
     });
-    expect({ status: ran.status, out: ran.stdout }).toEqual({
-      status: 0,
-      out: "in bash\n",
-    });
+    assert.deepEqual(
+      { status: ran.status, out: ran.stdout },
+      {
+        status: 0,
+        out: "in bash\n",
+      },
+    );
   });
 });

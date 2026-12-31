@@ -1,4 +1,6 @@
-import { planPod, type PodPlan } from "../../src/plan.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { planPod, type PodPlan } from "../../src/plan/plan.ts";
 import {
   renderPodOnboarding,
   renderSelection,
@@ -6,18 +8,16 @@ import {
   sshLines,
   switchLines,
   type PodSummaryMember,
-} from "../../src/container/summary.js";
-import type {
-  PodVerifyResult,
-  SelectVerifyResult,
-} from "../../src/container/verify.js";
+} from "../../src/container/summary.ts";
+import type { PodVerifyResult } from "../../src/container/verify-result.ts";
+import type { SelectVerifyResult } from "../../src/container/verify.ts";
 import {
   acmeHost,
   memberFile,
   podRead,
   type PodEntry,
-} from "../helpers/pod-read.js";
-import { defaultPodEntries } from "./helpers.js";
+} from "../helpers/pod-read.ts";
+import { defaultPodEntries } from "./helpers.ts";
 
 /**
  * The pod's onboarding card (job summary + stdout
@@ -73,22 +73,28 @@ describe("renderSshConfig — the `~/.ssh/config` block", () => {
       .split("\n\n")
       .map((b) => b.split("\n"));
     const names = stanzas.map((b) => b[0]);
-    expect(names.slice(0, 3)).toEqual([
+    assert.deepEqual(names.slice(0, 3), [
       "Host dev-alice",
       "Host dev-alice-hello",
       "Host dev-alice-other",
     ]);
     for (const b of stanzas) {
-      expect(b).toContain("  HostKeyAlias dev-alice");
-      expect(b).toContain("  ForwardAgent no");
+      assert.ok(b.includes("  HostKeyAlias dev-alice"));
+      assert.ok(b.includes("  ForwardAgent no"));
     }
-    expect(stanzas[1]).toEqual(
-      expect.arrayContaining(["  Port 2201", "  User developer"]),
+    assert.deepEqual(
+      ["  Port 2201", "  User developer"].filter(
+        (x) => !stanzas[1]!.includes(x),
+      ),
+      [],
     );
-    expect(stanzas[2]).toEqual(
-      expect.arrayContaining(["  Port 2202", "  User developer"]),
+    assert.deepEqual(
+      ["  Port 2202", "  User developer"].filter(
+        (x) => !stanzas[2]!.includes(x),
+      ),
+      [],
     );
-    expect(stanzas[0]).not.toContain("  Port 2201");
+    assert.ok(!stanzas[0]?.includes("  Port 2201"));
   });
 
   it("a member that declares ports gets a `-fwd` alias: one LocalForward per port to 127.0.0.1, a failed forward ends it, and no shell", () => {
@@ -99,19 +105,24 @@ describe("renderSshConfig — the `~/.ssh/config` block", () => {
         .split("\n\n")
         .find((b) => b.startsWith(`Host dev-alice-${m.plan.service}-fwd`));
       if (m.manifest.ports.length === 0) {
-        expect(block).toBeUndefined();
+        assert.equal(block, undefined);
         continue;
       }
-      expect(block).toBeDefined();
+      assert.notEqual(block, undefined);
       const lines = block!.split("\n");
-      expect(lines).toContain(`  Port ${m.plan.sshPort}`);
+      assert.ok(lines.includes(`  Port ${m.plan.sshPort}`));
       for (const p of m.manifest.ports)
-        expect(lines).toContain(`  LocalForward ${p.port} 127.0.0.1:${p.port}`);
-      expect(lines).toContain("  ExitOnForwardFailure yes");
-      expect(lines).toContain("  SessionType none");
+        assert.ok(
+          lines.includes(`  LocalForward ${p.port} 127.0.0.1:${p.port}`),
+        );
+      assert.ok(lines.includes("  ExitOnForwardFailure yes"));
+      assert.ok(lines.includes("  SessionType none"));
     }
-    expect(members.some((m) => m.manifest.ports.length > 0)).toBe(true);
-    expect(cfg).toContain("-fwd");
+    assert.equal(
+      members.some((m) => m.manifest.ports.length > 0),
+      true,
+    );
+    assert.ok(cfg.includes("-fwd"), cfg);
   });
 });
 
@@ -120,15 +131,20 @@ describe("sshLines — the access list", () => {
     const { pod, members } = podFor();
     const selected = members.find((m) => m.plan.slug === pod.selected)!;
     const lines = sshLines(pod, members, selected);
-    expect(lines.map((l) => l.replace(/\s+#.*$/, ""))).toEqual([
-      "ssh developer@dev-alice",
-      "ssh -p 2201 developer@dev-alice",
-      "ssh -p 2202 developer@dev-alice",
-      "scp -P 2202 <file> dev-alice:~/other/",
-    ]);
-    expect(lines[0]).toContain("# :22 → the selected repo (other) → its tmux");
-    expect(lines[1]).toContain("# hello, whatever is selected");
-    expect(lines.join("\n")).not.toContain("mosh");
+    assert.deepEqual(
+      lines.map((l) => l.replace(/\s+#.*$/, "")),
+      [
+        "ssh developer@dev-alice",
+        "ssh -p 2201 developer@dev-alice",
+        "ssh -p 2202 developer@dev-alice",
+        "scp -P 2202 <file> dev-alice:~/other/",
+      ],
+    );
+    assert.ok(
+      lines[0]?.includes("# :22 → the selected repo (other) → its tmux"),
+    );
+    assert.ok(lines[1]?.includes("# hello, whatever is selected"));
+    assert.ok(!lines.join("\n").includes("mosh"));
   });
 
   it("with the `mosh` Feature on any member: the mosh line names the selected member and the per-port form", () => {
@@ -142,7 +158,8 @@ describe("sshLines — the access list", () => {
     const { pod, members } = podFor(entries);
     const selected = members.find((m) => m.plan.slug === pod.selected)!;
     const lines = sshLines(pod, members, selected);
-    expect(lines.find((l) => l.startsWith("mosh "))).toMatch(
+    assert.match(
+      lines.find((l) => l.startsWith("mosh "))!,
       /^mosh developer@dev-alice\s+# selected; mosh --ssh='ssh -p 2202' … for a specific one$/,
     );
   });
@@ -158,17 +175,21 @@ describe("renderPodOnboarding — the pod's host key", () => {
       members,
       verify: { ...verified(pod), hostKey: KEY },
     });
-    expect(card).toContain(
-      "`SHA256:IHjGNzePh5NpYMF5nAiEqBMseqObYRSJxV6nrqmRy38`",
+    assert.ok(
+      card.includes("`SHA256:IHjGNzePh5NpYMF5nAiEqBMseqObYRSJxV6nrqmRy38`"),
+      card,
     );
-    expect(card).toContain(
-      "Add it to `~/.ssh/known_hosts` before you first connect",
+    assert.ok(
+      card.includes("Add it to `~/.ssh/known_hosts` before you first connect"),
+      card,
     );
-    expect(card).toContain(`\n\`\`\`\ndev-alice ${KEY}\n\`\`\`\n`);
+    assert.ok(card.includes(`\n\`\`\`\ndev-alice ${KEY}\n\`\`\`\n`), card);
     // Nothing printed when the key could not be read.
-    expect(
-      renderPodOnboarding({ pod, members, verify: verified(pod) }),
-    ).not.toContain("known_hosts");
+    assert.ok(
+      !renderPodOnboarding({ pod, members, verify: verified(pod) }).includes(
+        "known_hosts",
+      ),
+    );
   });
 });
 
@@ -180,55 +201,86 @@ describe("renderPodOnboarding — the card", () => {
       members,
       verify: verified(pod),
     });
-    expect(card.startsWith("## Dev pod ready\n")).toBe(true);
-    expect(card).toContain("**Developer:** alice");
-    expect(card).toContain(
-      "**Web preview:** https://dev-alice.acme.example → acme/other (selected)",
+    assert.equal(card.startsWith("## Dev pod ready\n"), true);
+    assert.ok(card.includes("**Developer:** alice"), card);
+    assert.ok(
+      card.includes(
+        "**Web preview:** https://dev-alice.acme.example → acme/other (selected)",
+      ),
+      card,
     );
-    expect(card).toContain(
-      "**Tailnet device:** `dev-alice` (one for every repo)",
+    assert.ok(
+      card.includes("**Tailnet device:** `dev-alice` (one for every repo)"),
+      card,
     );
     // The port table: every member with its port, its preview, the selection mark; the workspace row.
-    expect(card).toContain(
-      "| Repo | Service | ssh | Preview when selected | Selected |",
+    assert.ok(
+      card.includes(
+        "| Repo | Service | ssh | Preview when selected | Selected |",
+      ),
+      card,
     );
-    expect(card).toContain(
-      "| acme/hello | `hello` | `ssh -p 2201 developer@dev-alice` | https://dev-alice.acme.example |  |",
+    assert.ok(
+      card.includes(
+        "| acme/hello | `hello` | `ssh -p 2201 developer@dev-alice` | https://dev-alice.acme.example |  |",
+      ),
+      card,
     );
-    expect(card).toContain(
-      "| acme/other | `other` | `ssh -p 2202 developer@dev-alice` | https://dev-alice.acme.example, https://docs-dev-alice.acme.example | **yes** |",
+    assert.ok(
+      card.includes(
+        "| acme/other | `other` | `ssh -p 2202 developer@dev-alice` | https://dev-alice.acme.example, https://docs-dev-alice.acme.example | **yes** |",
+      ),
+      card,
     );
-    expect(card).toContain(
-      "| acme/notes | workspace | — | `/workspace/notes` in every member | |",
+    assert.ok(
+      card.includes(
+        "| acme/notes | workspace | — | `/workspace/notes` in every member | |",
+      ),
+      card,
     );
     // The ssh block is `sshLines` verbatim, then the config block verbatim.
     const selected = members.find((m) => m.plan.slug === pod.selected)!;
-    expect(card).toContain(
-      `### SSH access\n\n\`\`\`bash\n${sshLines(pod, members, selected).join("\n")}\n\`\`\``,
+    assert.ok(
+      card.includes(
+        `### SSH access\n\n\`\`\`bash\n${sshLines(pod, members, selected).join("\n")}\n\`\`\``,
+      ),
+      card,
     );
-    expect(card).toContain(
-      `Add to \`~/.ssh/config\`:\n\n\`\`\`\n${renderSshConfig(pod, members)}\`\`\``,
+    assert.ok(
+      card.includes(
+        `Add to \`~/.ssh/config\`:\n\n\`\`\`\n${renderSshConfig(pod, members)}\`\`\``,
+      ),
+      card,
     );
     // Each member's key source, by service.
-    expect(card).toContain(
-      "hello: https://github.com/alice.keys; other: https://github.com/alice.keys",
+    assert.ok(
+      card.includes(
+        "hello: https://github.com/alice.keys; other: https://github.com/alice.keys",
+      ),
+      card,
     );
     // The selection and the two switch lines — for the member that is NOT selected only.
-    expect(card).toContain(
-      "`dev-alice.acme.example` and `:22` reach **acme/other**. Every member keeps running; a switch moves only the route:",
+    assert.ok(
+      card.includes(
+        "`dev-alice.acme.example` and `:22` reach **acme/other**. Every member keeps running; a switch moves only the route:",
+      ),
+      card,
     );
     const hello = pod.members.find((m) => m.slug === "acme/hello")!;
-    expect(card).toContain(
-      `\`\`\`bash\n${switchLines(pod, hello).join("\n")}\n\`\`\``,
+    assert.ok(
+      card.includes(
+        `\`\`\`bash\n${switchLines(pod, hello).join("\n")}\n\`\`\``,
+      ),
+      card,
     );
-    expect(switchLines(pod, hello)).toEqual([
+    assert.deepEqual(switchLines(pod, hello), [
       "factory select hello        # from inside any member of the pod",
       "gh workflow run orchestrator-pod.yml -f action=select -f entry=acme/hello   # from the workflow",
     ]);
-    expect(card).not.toContain("factory select other ");
-    expect(card).toContain("tmux attach -t dev");
-    expect(card).not.toContain("### Warnings");
-    expect(card).not.toContain("Mosh");
+    assert.ok(!card.includes("factory select other "), card);
+    assert.ok(card.includes("tmux attach -t dev"), card);
+    assert.ok(!card.includes("### Warnings"), card);
+    assert.ok(!card.includes("Mosh"), card);
   });
 
   it("a one-member pod still prints a switch line (to itself) and says the member keeps running; mosh gets its note", () => {
@@ -243,12 +295,13 @@ describe("renderPodOnboarding — the card", () => {
     ];
     const { pod, members } = podFor(entries, { default: "acme/solo" });
     const card = renderPodOnboarding({ pod, members, verify: verified(pod) });
-    expect(card).toContain(
-      "The member keeps running; a switch moves only the route:",
+    assert.ok(
+      card.includes("The member keeps running; a switch moves only the route:"),
+      card,
     );
-    expect(card).toContain("factory select solo ");
-    expect(card).toContain("Mosh (recommended for mobile)");
-    expect(card).toContain("mosh developer@dev-alice");
+    assert.ok(card.includes("factory select solo "), card);
+    assert.ok(card.includes("Mosh (recommended for mobile)"), card);
+    assert.ok(card.includes("mosh developer@dev-alice"), card);
   });
 });
 
@@ -264,16 +317,22 @@ describe("renderSelection — the card after a switch", () => {
       warnings: [],
     };
     const card = renderSelection({ pod, member: hello, verify });
-    expect(card).toContain("## Dev pod switched — alice");
-    expect(card).toContain("| **Selected** | acme/hello (`hello`) |");
-    expect(card).toContain(
-      "| **Preview** | https://dev-alice.acme.example/healthz → HTTP 200 |",
+    assert.ok(card.includes("## Dev pod switched — alice"), card);
+    assert.ok(card.includes("| **Selected** | acme/hello (`hello`) |"), card);
+    assert.ok(
+      card.includes(
+        "| **Preview** | https://dev-alice.acme.example/healthz → HTTP 200 |",
+      ),
+      card,
     );
-    expect(card).toContain(
-      "| **ssh** | `ssh developer@dev-alice` → :2201 (`hello`) |",
+    assert.ok(
+      card.includes(
+        "| **ssh** | `ssh developer@dev-alice` → :2201 (`hello`) |",
+      ),
+      card,
     );
-    expect(card).toContain("factory select other ");
-    expect(card).toContain("-f entry=acme/other");
-    expect(card).not.toContain("-f entry=acme/hello");
+    assert.ok(card.includes("factory select other "), card);
+    assert.ok(card.includes("-f entry=acme/other"), card);
+    assert.ok(!card.includes("-f entry=acme/hello"), card);
   });
 });

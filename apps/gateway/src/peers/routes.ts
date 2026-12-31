@@ -19,6 +19,7 @@
 //
 // Refusals are recorded: one log line `peer.refused { peer, reason, kid, route }` and a counter per peer in the sign-in
 // store (shown by `GET /peers`). The token, the key and any body are never logged.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { teamStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import { AuthError } from "../auth/errors.ts";
@@ -30,10 +31,10 @@ import {
   CAN_HEADER,
   PROFILE_HEADER,
 } from "../board/caller.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { inBatches } from "../shared/batches.ts";
 import { boundedBody } from "../shared/body.ts";
-import { canonicalPath, json, messageOf, refusal } from "../shared/http.ts";
+import { canonicalPath, json, refusal } from "../shared/http.ts";
 import { readObject, string } from "../shared/json.ts";
 import { LOGIN_RE } from "../shared/names.ts";
 import { type PeerSettings, peerSettings } from "./config.ts";

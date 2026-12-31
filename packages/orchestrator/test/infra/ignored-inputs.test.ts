@@ -1,9 +1,11 @@
-import { ignoredInputs } from "../../src/providers/ignored-inputs.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { ignoredInputs } from "../../src/providers/ignored-inputs.ts";
 
 describe("ignoredInputs", () => {
   it("ignores, for good, what the cloud never returns on a server read", () => {
-    expect(ignoredInputs("hcloud:index/server:Server")).toEqual(
-      expect.arrayContaining([
+    assert.deepEqual(
+      [
         "userData",
         "sshKeys",
         "image",
@@ -11,18 +13,20 @@ describe("ignoredInputs", () => {
         "ignoreRemoteFirewallIds",
         "keepDisk",
         "shutdownBeforeDeletion",
-      ]),
+      ].filter((x) => !ignoredInputs("hcloud:index/server:Server").includes(x)),
+      [],
     );
   });
   it("ignores the tunnel's write-only secret", () => {
-    expect(
+    assert.deepEqual(
       ignoredInputs(
         "cloudflare:index/zeroTrustTunnelCloudflared:ZeroTrustTunnelCloudflared",
       ),
-    ).toEqual(["tunnelSecret"]);
+      ["tunnelSecret"],
+    );
   });
   it("ignores nothing on any other type (a firewall or a record still diffs)", () => {
-    expect(ignoredInputs("hcloud:index/firewall:Firewall")).toEqual([]);
-    expect(ignoredInputs("cloudflare:index/dnsRecord:DnsRecord")).toEqual([]);
+    assert.deepEqual(ignoredInputs("hcloud:index/firewall:Firewall"), []);
+    assert.deepEqual(ignoredInputs("cloudflare:index/dnsRecord:DnsRecord"), []);
   });
 });

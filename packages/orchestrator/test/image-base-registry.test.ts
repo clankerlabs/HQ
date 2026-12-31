@@ -1,28 +1,30 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import YAML from "yaml";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   dockerfileBaseImages,
   egressHosts,
   readDockerfiles,
   readProviderPlugins,
-} from "../src/egress/hosts.js";
-import { readImageSources } from "../src/egress/sources.js";
-import { initHost } from "../src/init-host.js";
+} from "../src/egress/hosts.ts";
+import { readImageSources } from "../src/egress/sources.ts";
+import { initHost } from "../src/init/init-host.ts";
 import {
   hostImages,
   machineBuildArgs,
   machineImages,
   renderMachineImageBuild,
-} from "../src/host/images.js";
-import type { OpenStackArgs, StackHandle } from "../src/host/engine.js";
+} from "../src/host/images.ts";
+import type { OpenStackArgs, StackHandle } from "../src/host/deps.ts";
 import {
   HostSpecSchema,
   type HostSpec,
   type HostSpecInput,
-} from "../src/schema/host.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+} from "../src/schema/host.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * Where the pinned base image of a build comes from (`image.baseRegistry`),
@@ -41,9 +43,9 @@ const read = (rel: string) =>
 
 /** What `init host --profile docker` writes (both images built on the machine), with `image` added to. */
 const machine = (image: Record<string, unknown> = {}): HostSpec => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-registry-"));
+  const dir = tempDir("base-registry-");
   const r = initHost({ dir, profile: "docker", id: "here", gateway: true });
-  expect(r.ok).toBe(true);
+  assert.equal(r.ok, true);
   const raw = YAML.parse(
     fs.readFileSync(path.join(dir, r.written[0]!), "utf8"),
   ) as Record<string, unknown> & { image?: Record<string, unknown> };
@@ -76,26 +78,31 @@ describe("the Dockerfiles: one pinned base, from a registry the build names", ()
       const text = read(file);
       // Declared before the first FROM, so every stage's FROM can use it.
       const firstFrom = text.search(/^FROM /m);
-      expect(text.slice(0, firstFrom)).toMatch(
+      assert.match(
+        text.slice(0, firstFrom),
         /^ARG BASE_REGISTRY=docker\.io\/library$/m,
       );
       const bases = dockerfileBaseImages(text);
-      expect(bases.length).toBe(1);
+      assert.equal(bases.length, 1);
       const m = PINNED.exec(bases[0]!);
-      expect({ file, base: bases[0], pinned: m !== null }).toEqual({
-        file,
-        base: bases[0],
-        pinned: true,
-      });
-      expect(m!.groups!.registry).toBe("docker.io/library");
+      assert.deepEqual(
+        { file, base: bases[0], pinned: m !== null },
+        {
+          file,
+          base: bases[0],
+          pinned: true,
+        },
+      );
+      assert.equal(m!.groups!.registry, "docker.io/library");
       digests.add(m!.groups!.digest!);
       // No FROM names an image any other way (a stage name is not an image).
       for (const line of text.split("\n").filter((l) => /^FROM /.test(l)))
-        expect(line).toMatch(
+        assert.match(
+          line,
           /^(FROM scratch AS egress|FROM os AS (?:engine|slim|factory-base)|FROM \$\{BASE_REGISTRY\}\/node:22-bookworm-slim@sha256:[0-9a-f]{64}( AS [a-z]+)?)$/,
         );
     }
-    expect(digests.size).toBe(1);
+    assert.equal(digests.size, 1);
   });
 
   it("a mirror changes where the digest comes from, never the digest", () => {
@@ -109,30 +116,35 @@ describe("the Dockerfiles: one pinned base, from a registry the build names", ()
         const got = PINNED.exec(
           dockerfileBaseImages(text, { BASE_REGISTRY: mirror })[0]!,
         )!.groups!;
-        expect(got.registry).toBe(mirror);
-        expect(got.digest).toBe(hub.digest);
+        assert.equal(got.registry, mirror);
+        assert.equal(got.digest, hub.digest);
       }
     }
   });
 
   it("a FROM that names a variable no ARG declares is an error, not an empty registry", () => {
-    expect(() =>
-      dockerfileBaseImages("FROM ${NOWHERE}/node:22@sha256:aa\n"),
-    ).toThrow(/names `NOWHERE`, which no ARG before the first FROM declares/);
+    assert.throws(
+      () => dockerfileBaseImages("FROM ${NOWHERE}/node:22@sha256:aa\n"),
+      {
+        message: /names `NOWHERE`, which no ARG before the first FROM declares/,
+      },
+    );
     // An ARG after the first FROM belongs to a stage, not to the FROM lines.
-    expect(() =>
-      dockerfileBaseImages(
-        "FROM busybox AS a\nARG LATE=x\nFROM ${LATE}/node:22\n",
-      ),
-    ).toThrow(/`LATE`/);
+    assert.throws(
+      () =>
+        dockerfileBaseImages(
+          "FROM busybox AS a\nARG LATE=x\nFROM ${LATE}/node:22\n",
+        ),
+      { message: /`LATE`/ },
+    );
   });
 });
 
 describe("image.baseRegistry", () => {
   it("is a build argument of `hq host images`, and absent is no argument at all", () => {
-    expect(machineBuildArgs(machine())).toEqual({});
+    assert.deepEqual(machineBuildArgs(machine()), {});
     const spec = machine({ baseRegistry: "mirror.gcr.io/library" });
-    expect(machineBuildArgs(spec)).toEqual({
+    assert.deepEqual(machineBuildArgs(spec), {
       BASE_REGISTRY: "mirror.gcr.io/library",
     });
     const script = renderMachineImageBuild(
@@ -145,14 +157,17 @@ describe("image.baseRegistry", () => {
       .replace(/\\\n/g, " ")
       .split("\n")
       .filter((l) => /^docker build /.test(l));
-    expect(builds.length).toBe(2);
+    assert.equal(builds.length, 2);
     for (const line of builds)
-      expect(line).toContain(
-        " --build-arg 'BASE_REGISTRY=mirror.gcr.io/library'",
+      assert.ok(
+        line.includes(" --build-arg 'BASE_REGISTRY=mirror.gcr.io/library'"),
+        line,
       );
-    expect(
-      renderMachineImageBuild(machineImages(machine()), "/opt/hq"),
-    ).not.toContain("--build-arg");
+    assert.ok(
+      !renderMachineImageBuild(machineImages(machine()), "/opt/hq").includes(
+        "--build-arg",
+      ),
+    );
   });
 
   it("reaches the machine's build", async () => {
@@ -179,39 +194,44 @@ describe("image.baseRegistry", () => {
       engineRoot: REPO_ROOT,
       revision: () => "r",
     });
-    expect(opened[0]!.entry.input).toMatchObject({
+    assertParts(opened[0]!.entry.input, {
       args: { BASE_REGISTRY: "mirror.gcr.io/library" },
     });
   });
 
   it("belongs to a host that builds its images, and is a registry path", () => {
-    expect(
+    assert.deepEqual(
       issues({
         namespace: "localhost/hq",
         baseRegistry: "mirror.gcr.io/library",
       }),
-    ).toEqual([]);
-    expect(
+      [],
+    );
+    assert.match(
       issues({
         namespace: "ghcr.io/acme",
         signedBy: "acme/hq@main",
         baseRegistry: "mirror.gcr.io/library",
       }).join("\n"),
-    ).toMatch(/^image\.baseRegistry: .*this host builds none/m);
+      /^image\.baseRegistry: .*this host builds none/m,
+    );
     for (const bad of [
       "mirror.gcr.io/library/",
       "https://mirror.gcr.io/library",
       "mirror.gcr.io/library/node:22",
       "Mirror.gcr.io",
     ])
-      expect({
-        bad,
-        issues:
-          issues({ namespace: "localhost/hq", baseRegistry: bad }).length > 0,
-      }).toEqual({
-        bad,
-        issues: true,
-      });
+      assert.deepEqual(
+        {
+          bad,
+          issues:
+            issues({ namespace: "localhost/hq", baseRegistry: bad }).length > 0,
+        },
+        {
+          bad,
+          issues: true,
+        },
+      );
   });
 
   it("is what `egress hosts` lists for the build: the mirror, not Docker Hub", () => {
@@ -227,56 +247,64 @@ describe("image.baseRegistry", () => {
         .find((h) => h.host === host)
         ?.why.join("\n") ?? "";
     const hub = machine();
-    expect(why(hub, "registry-1.docker.io")).toContain(
-      "images/base/Dockerfile",
+    assert.ok(
+      why(hub, "registry-1.docker.io").includes("images/base/Dockerfile"),
     );
     const mirrored = machine({ baseRegistry: "mirror.gcr.io/library" });
-    expect(why(mirrored, "mirror.gcr.io")).toContain("images/base/Dockerfile");
-    expect(why(mirrored, "mirror.gcr.io")).toContain("apps/gateway/Dockerfile");
+    assert.ok(
+      why(mirrored, "mirror.gcr.io").includes("images/base/Dockerfile"),
+    );
+    assert.ok(
+      why(mirrored, "mirror.gcr.io").includes("apps/gateway/Dockerfile"),
+    );
     // Docker Hub may still be listed for another image (the web proxy's), never for the build.
-    expect(why(mirrored, "registry-1.docker.io")).not.toContain("Dockerfile");
+    assert.ok(!why(mirrored, "registry-1.docker.io").includes("Dockerfile"));
   });
 });
 
 describe("image.signedBy", () => {
   it("is required where the namespace is a registry, and is a GitHub repository", () => {
-    expect(issues({ namespace: "ghcr.io/acme" }).join("\n")).toMatch(
+    assert.match(
+      issues({ namespace: "ghcr.io/acme" }).join("\n"),
       /^image\.signedBy: `image\.namespace` names a registry image \(ghcr\.io\/acme\).*set `image\.signedBy`/m,
     );
-    expect(
+    assert.deepEqual(
       issues({ namespace: "ghcr.io/acme", signedBy: "acme/hq@main" }),
-    ).toEqual([]);
-    expect(
+      [],
+    );
+    assert.match(
       issues({
         namespace: "ghcr.io/acme",
         signedBy: "https://github.com/acme/hq",
       }).join("\n"),
-    ).toMatch(/^image\.signedBy: a GitHub repository and the branch/m);
-    // The branch is part of the identity: a repository alone is not a signer.
-    expect(
-      issues({ namespace: "ghcr.io/acme", signedBy: "acme/hq" }).join("\n"),
-    ).toMatch(/^image\.signedBy: a GitHub repository and the branch/m);
-    // A net image or a gateway image from a registry names its signer too: the replica's is never assumed.
-    expect(
-      issues({ netImage: "registry.example/acme/factory-base:4" }).join("\n"),
-    ).toMatch(
-      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:4\)/m,
+      /^image\.signedBy: a GitHub repository and the branch/m,
     );
-    expect(
+    // The branch is part of the identity: a repository alone is not a signer.
+    assert.match(
+      issues({ namespace: "ghcr.io/acme", signedBy: "acme/hq" }).join("\n"),
+      /^image\.signedBy: a GitHub repository and the branch/m,
+    );
+    // A net image or a gateway image from a registry names its signer too: the replica's is never assumed.
+    assert.match(
+      issues({ netImage: "registry.example/acme/factory-base:5" }).join("\n"),
+      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:5\)/m,
+    );
+    assert.deepEqual(
       issues({
-        netImage: "registry.example/acme/factory-base:4",
+        netImage: "registry.example/acme/factory-base:5",
         signedBy: "acme/hq@main",
       }),
-    ).toEqual([]);
+      [],
+    );
     // Images built on the machine are never pulled, so nobody signs them.
-    expect(issues({ namespace: "localhost/hq" })).toEqual([]);
+    assert.deepEqual(issues({ namespace: "localhost/hq" }), []);
   });
 });
 
 describe("images/sources.json: every download of an image build has both architectures", () => {
   // The downloads are a Feature's pins (images/features/src/<name>/sources.json), beside its install.sh.
   const withPins = (files: unknown) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pins-"));
+    const dir = tempDir("pins-");
     // The downloads are the Features': one Feature folder holds the pins under test.
     fs.mkdirSync(path.join(dir, "images", "features", "src", "tool"), {
       recursive: true,
@@ -297,10 +325,12 @@ describe("images/sources.json: every download of an image build has both archite
   };
 
   it("refuses a pin with one architecture: the other platform's build would have nothing to fetch", () => {
-    expect(() =>
-      readImageSources(withPins({ tool: { version: "1.0", amd64: asset } })),
-    ).toThrow(/files\.tool\.arm64/);
-    expect(() =>
+    assert.throws(
+      () =>
+        readImageSources(withPins({ tool: { version: "1.0", amd64: asset } })),
+      { message: /files\.tool\.arm64/ },
+    );
+    assert.doesNotThrow(() =>
       readImageSources(
         withPins({
           tool: {
@@ -310,17 +340,20 @@ describe("images/sources.json: every download of an image build has both archite
           },
         }),
       ),
-    ).not.toThrow();
+    );
   });
 
   it("the engine's own pin file holds both for every download", () => {
     for (const [name, file] of Object.entries(
       readImageSources(REPO_ROOT).files,
     ))
-      expect({ name, amd64: !!file.amd64, arm64: !!file.arm64 }).toEqual({
-        name,
-        amd64: true,
-        arm64: true,
-      });
+      assert.deepEqual(
+        { name, amd64: !!file.amd64, arm64: !!file.arm64 },
+        {
+          name,
+          amd64: true,
+          arm64: true,
+        },
+      );
   });
 });

@@ -1,28 +1,31 @@
-import { planContainer, planPod } from "../../src/plan.js";
-import { podPaths } from "../../src/container/layout.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { planContainer, planPod } from "../../src/plan/plan.ts";
+import { podPaths } from "../../src/container/layout.ts";
 import {
   envFileNames,
   renderManagementEnvFile,
   renderNetEnvFile,
   renderRedisEnvFile,
   renderS3EnvFile,
-} from "../../src/container/env.js";
-import { podEgress } from "../../src/container/egress.js";
+} from "../../src/container/env.ts";
+import { podEgress } from "../../src/container/egress.ts";
 import {
   buildContainerModel,
   buildPodModel,
   type PodModelInput,
-} from "../../src/pod/build.js";
-import type { PodContainer } from "../../src/pod/model.js";
-import { byteSize, composeDocument } from "../../src/runtime/compose/render.js";
+} from "../../src/pod/build.ts";
+import type { PodContainer } from "../../src/pod/model.ts";
+import { byteSize, composeDocument } from "../../src/runtime/compose/render.ts";
 import {
   acmeHost,
   memberFile,
   podRead,
   type PodEntry,
   type PodReadOptions,
-} from "../helpers/pod-read.js";
-import { loadInput } from "../container/helpers.js";
+} from "../helpers/pod-read.ts";
+import { loadInput } from "../container/helpers.ts";
 
 /**
  * The portable pod model, read as a runtime would read it: who owns the network namespace,
@@ -73,41 +76,48 @@ describe("the pod model", () => {
   it("a pod: net owns the namespace, the member joins it and waits for net to be healthy", () => {
     const input = onePod();
     const model = buildPodModel(input);
-    expect(model.kind).toBe("pod");
-    expect(model.name).toBe(input.pod.project);
-    expect(model.containers.map((c) => [c.name, c.role])).toEqual([
-      ["net", "net"],
-      [input.pod.members[0]!.service, "member"],
-    ]);
+    assert.equal(model.kind, "pod");
+    assert.equal(model.name, input.pod.project);
+    assert.deepEqual(
+      model.containers.map((c) => [c.name, c.role]),
+      [
+        ["net", "net"],
+        [input.pod.members[0]!.service, "member"],
+      ],
+    );
     const net = byName(model.containers, "net");
-    expect(net.network).toEqual({
+    assert.deepEqual(net.network, {
       mode: "own",
       attach: [{ network: "front" }],
     });
-    expect(net.health?.command).toContain("front-door.applied");
+    assert.ok(
+      net.health?.command?.includes("front-door.applied"),
+      net.health?.command,
+    );
     const member = byName(model.containers, input.pod.members[0]!.service);
-    expect(member.network).toEqual({ mode: "join", owner: "net" });
-    expect(member.dependsOn).toEqual([{ name: "net", until: "healthy" }]);
+    assert.deepEqual(member.network, { mode: "join", owner: "net" });
+    assert.deepEqual(member.dependsOn, [{ name: "net", until: "healthy" }]);
     // What a dev container is, beyond how it runs.
-    expect(member.dev).toMatchObject({
+    assertParts(member.dev, {
       slug: "acme/hello",
       ports: [3000],
       sshPort: input.pod.members[0]!.sshPort,
       postgres: false,
     });
-    expect(member.dev!.hooks).toEqual(input.members[0]!.manifest.hooks);
+    assert.equal(member.dev!.ports.length, 1);
+    assert.deepEqual(member.dev!.hooks, input.members[0]!.manifest.hooks);
     // The front network is the one the host's front door joins.
-    expect(model.networks).toEqual([
+    assert.deepEqual(model.networks, [
       { key: "front", ingress: true, internal: false },
     ]);
-    expect(model.volumes).toEqual(input.pod.volumes);
+    assert.deepEqual(model.volumes, input.pod.volumes);
   });
 
   it("routes are hostname, port and who may reach it, per dev container", () => {
     const input = onePod();
     const model = buildPodModel(input);
     const svc = input.pod.members[0]!.service;
-    expect(model.routes).toEqual([
+    assert.deepEqual(model.routes, [
       {
         container: svc,
         name: "web",
@@ -130,26 +140,28 @@ describe("the pod model", () => {
       reservedNames: ["FACTORY_USER", "FACTORY_BROKER_SECRET"],
     });
     const app = byName(model.containers, "app");
-    expect(app.env.FACTORY_BROKER_SECRET).toEqual({
+    assert.deepEqual(app.env.FACTORY_BROKER_SECRET, {
       secret: "FACTORY_BROKER_SECRET",
     });
     // The compose renderer says a reference its own way.
     const doc = composeDocument(model) as {
       services: Record<string, { environment: Record<string, string> }>;
     };
-    expect(doc.services.app!.environment.FACTORY_BROKER_SECRET).toBe(
+    assert.equal(
+      doc.services.app!.environment.FACTORY_BROKER_SECRET,
       "${FACTORY_BROKER_SECRET:-}",
     );
     // A pod member's secrets are its env files.
     const pod = buildPodModel(onePod());
     const member = pod.containers.find((c) => c.role === "member")!;
-    expect(member.envFiles).toEqual([
+    assert.deepEqual(member.envFiles, [
       {
         path: onePod().members[0]!.paths.composeEnv,
         names: ["FACTORY_USER"],
       },
     ]);
-    expect(Object.values(member.env).every((v) => typeof v === "string")).toBe(
+    assert.equal(
+      Object.values(member.env).every((v) => typeof v === "string"),
       true,
     );
   });
@@ -167,7 +179,7 @@ describe("the pod model", () => {
     const doc = composeDocument(withDollar) as {
       services: Record<string, { environment: Record<string, string> }>;
     };
-    expect(doc.services.net!.environment.PRICE).toBe("$$5");
+    assert.equal(doc.services.net!.environment.PRICE, "$$5");
     const odd = {
       ...model,
       containers: [
@@ -181,9 +193,9 @@ describe("the pod model", () => {
         },
       ],
     };
-    expect(() => composeDocument(odd)).toThrow(
-      "compose: the cache container `odd` carries",
-    );
+    assert.throws(() => composeDocument(odd), {
+      message: /compose: the cache container `odd` carries/,
+    });
   });
 
   it("every env file names what it holds, the same names the engine writes into it", () => {
@@ -209,10 +221,13 @@ describe("the pod model", () => {
       input.pod.project,
       input.members.map((m) => m.manifest),
     );
-    expect(egress).toBeDefined();
+    assert.notEqual(egress, undefined);
     const netEnvNames = envFileNames(renderNetEnvFile("alice", egress));
-    expect(netEnvNames).toEqual(
-      expect.arrayContaining(["FACTORY_USER", "FACTORY_EGRESS_PROXY_IP"]),
+    assert.deepEqual(
+      ["FACTORY_USER", "FACTORY_EGRESS_PROXY_IP"].filter(
+        (x) => !netEnvNames.includes(x),
+      ),
+      [],
     );
     const model = buildPodModel({ ...input, egress, netEnvNames });
     const svc = input.pod.members[0]!.service;
@@ -221,7 +236,7 @@ describe("the pod model", () => {
       model.containers.map((c) => [c.name, c.envFiles]),
     );
     const s3Names = envFileNames(renderS3EnvFile("secret"));
-    expect(files).toEqual({
+    assert.deepEqual(files, {
       net: [{ path: input.paths.netEnv, names: netEnvNames }],
       [svc]: [{ path: mp.composeEnv, names: ["FACTORY_USER"] }],
       [`${svc}-redis`]: [],
@@ -238,10 +253,9 @@ describe("the pod model", () => {
       ],
     });
     // Not one file is a bare path: a runtime that cannot mount it knows what to make a secret of.
-    for (const f of Object.values(files).flat())
-      expect(f.names.length).toBeGreaterThan(0);
+    for (const f of Object.values(files).flat()) assert.ok(f.names.length > 0);
     // The reader sees every name of a file the engine renders, and nothing of its comments.
-    expect(envFileNames("# FACTORY_X=1\nA='1'\nB_2=\"x=y\"\n")).toEqual([
+    assert.deepEqual(envFileNames("# FACTORY_X=1\nA='1'\nB_2=\"x=y\"\n"), [
       "A",
       "B_2",
     ]);
@@ -264,12 +278,12 @@ describe("the pod model", () => {
       reservedNames,
     });
     const app = byName(without.containers, "app");
-    expect(app.dev!.innerDocker).toBe(true);
-    expect(app.innerDocker).toBeUndefined();
+    assert.equal(app.dev!.innerDocker, true);
+    assert.equal(app.innerDocker, undefined);
     const doc = composeDocument(without) as {
       services: Record<string, Record<string, unknown>>;
     };
-    expect(doc.services.app!.runtime).toBeUndefined();
+    assert.equal(doc.services.app!.runtime, undefined);
     // Wanted, and the host was probed to have one.
     const answered = byName(
       buildContainerModel({
@@ -281,16 +295,17 @@ describe("the pod model", () => {
       }).containers,
       "app",
     );
-    expect(answered.dev!.innerDocker).toBe(true);
-    expect(answered.innerDocker).toEqual({ runtime: "sysbox-runc" });
+    assert.equal(answered.dev!.innerDocker, true);
+    assert.deepEqual(answered.innerDocker, { runtime: "sysbox-runc" });
     // Not wanted; and `net` is no dev container at all.
-    expect(
+    assert.equal(
       byName(buildPodModel(onePod()).containers, "net").dev,
-    ).toBeUndefined();
+      undefined,
+    );
     const plain = buildPodModel(onePod()).containers.find(
       (c) => c.role === "member",
     )!;
-    expect(plain.dev!.innerDocker).toBe(false);
+    assert.equal(plain.dev!.innerDocker, false);
     // A member of the shared namespace that asks for it: the need is kept, no runtime answers it.
     const dind = podInput([
       {
@@ -305,8 +320,8 @@ describe("the pod model", () => {
     const member = buildPodModel(dind).containers.find(
       (c) => c.role === "member",
     )!;
-    expect(member.dev!.innerDocker).toBe(true);
-    expect(member.innerDocker).toBeUndefined();
+    assert.equal(member.dev!.innerDocker, true);
+    assert.equal(member.innerDocker, undefined);
   });
 
   it("memory is a number of MiB in the model; compose writes it in the largest exact unit", () => {
@@ -323,18 +338,18 @@ describe("the pod model", () => {
     ] as const) {
       const model = limited(memory);
       const member = model.containers.find((c) => c.role === "member")!;
-      expect(member.limits.memoryMib).toBe(mib);
+      assert.equal(member.limits.memoryMib, mib);
       const doc = composeDocument(model) as {
         services: Record<string, Record<string, unknown>>;
       };
-      expect(doc.services[member.name]!.mem_limit).toBe(compose);
-      expect(doc.services[member.name]!.memswap_limit).toBe(compose);
+      assert.equal(doc.services[member.name]!.mem_limit, compose);
+      assert.equal(doc.services[member.name]!.memswap_limit, compose);
     }
     const net = byName(limited("3g").containers, "net");
-    expect(net.limits.memoryMib).toBe(256);
-    expect(byteSize(256)).toBe("256m");
-    expect(byteSize(1024)).toBe("1g");
-    expect(() => byteSize(0)).toThrow("not a memory size");
-    expect(() => byteSize(1.5)).toThrow("not a memory size");
+    assert.equal(net.limits.memoryMib, 256);
+    assert.equal(byteSize(256), "256m");
+    assert.equal(byteSize(1024), "1g");
+    assert.throws(() => byteSize(0), { message: /not a memory size/ });
+    assert.throws(() => byteSize(1.5), { message: /not a memory size/ });
   });
 });

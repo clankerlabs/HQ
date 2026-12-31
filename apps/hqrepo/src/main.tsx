@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
-import HqRepo from "./HqRepo";
-import "./base.css";
-import "./hq.css";
+import HqRepo from "./page/hq-repo.tsx";
+import "./page/base.css";
+import "./page/hq.css";
 
 createRoot(document.getElementById("root")!).render(<HqRepo />);

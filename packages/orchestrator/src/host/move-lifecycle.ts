@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * `hq host move --from <id> --to <id>`: how far a move of a host and its pods is, as one lifecycle.
@@ -25,7 +25,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  * `unfroze` (`--unfreeze`: the source's containers started again) leave the state where it is, or
  * return it to `target_up` before anything runs on the target.
  */
-export const hostMove = defineLifecycle({
+export const hostMoveLifecycle = defineLifecycle({
   name: "host_move",
   initial: "planned",
   events: [
@@ -91,5 +91,5 @@ export const hostMove = defineLifecycle({
   },
 });
 
-export type MoveState = (typeof hostMove.stateNames)[number];
-export type MoveEvent = (typeof hostMove.events)[number];
+export type MoveState = (typeof hostMoveLifecycle.stateNames)[number];
+export type MoveEvent = (typeof hostMoveLifecycle.events)[number];

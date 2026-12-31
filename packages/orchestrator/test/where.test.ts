@@ -1,15 +1,17 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { initHost, type InitHostOptions } from "../src/init-host.js";
-import { VERBS } from "../src/verbs.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { initHost, type InitHostOptions } from "../src/init/init-host.ts";
+import { VERBS } from "../src/commands/table.ts";
 import {
   gatherWhere,
   homeOf,
   renderWhere,
   type WhereInput,
-} from "../src/where.js";
+} from "../src/where/where.ts";
 import {
   DOCKER_RUNS,
   fail,
@@ -21,15 +23,15 @@ import {
   SLOW,
   UBUNTU,
   type FakeWorld,
-} from "./helpers/where-fakes.js";
+} from "./helpers/where-fakes.ts";
 
 /**
  * `where`: the facts of a place, and the recommendation they give. The four reports below are GOLDENS, one
  * place each (Docker, no runtime, a Mac with no engine, a proxy with its CA): a change to a word of one is a
- * deliberate fixture update, UPDATE_GOLDEN=1 pnpm exec jest where. The rest are one behaviour each.
+ * deliberate fixture update, UPDATE_GOLDEN=1 node --test packages/orchestrator/test/where.test.ts. The rest are one behaviour each.
  */
 
-const GOLDEN_DIR = path.join(__dirname, "fixtures", "golden");
+const GOLDEN_DIR = path.join(import.meta.dirname, "fixtures", "golden");
 
 const HOSTS = [
   { host: "registry-1.docker.io", why: ["the base image's registry"] },
@@ -110,43 +112,44 @@ describe("the four places, as golden reports", () => {
     ],
   ];
 
-  it.each(places)("%s", async (name, world, hosts) => {
-    const report = await gather(world, hosts);
-    const json = `${JSON.stringify(report, null, 2)}\n`;
-    const text = `${renderWhere(report)}\n`;
-    const files = [
-      [path.join(GOLDEN_DIR, `where.${name}.json`), json],
-      [path.join(GOLDEN_DIR, `where.${name}.txt`), text],
-    ] as const;
-    for (const [file, body] of files) {
-      if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, body);
-      expect(body).toBe(fs.readFileSync(file, "utf8"));
-    }
-    // No credential of a proxy or a CA reaches a report.
-    for (const canary of [PROXY_CANARY, "CA-BODY-LEAK-CANARY"]) {
-      expect(json).not.toContain(canary);
-      expect(text).not.toContain(canary);
-    }
-  });
+  for (const [name, world, hosts] of places)
+    it(`${name}`, async () => {
+      const report = await gather(world, hosts);
+      const json = `${JSON.stringify(report, null, 2)}\n`;
+      const text = `${renderWhere(report)}\n`;
+      const files = [
+        [path.join(GOLDEN_DIR, `where.${name}.json`), json],
+        [path.join(GOLDEN_DIR, `where.${name}.txt`), text],
+      ] as const;
+      for (const [file, body] of files) {
+        if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, body);
+        assert.equal(body, fs.readFileSync(file, "utf8"));
+      }
+      // No credential of a proxy or a CA reaches a report.
+      for (const canary of [PROXY_CANARY, "CA-BODY-LEAK-CANARY"]) {
+        assert.ok(!json.includes(canary), json);
+        assert.ok(!text.includes(canary), text);
+      }
+    });
 
   it("recommends the sandbox's setup in a cloud sandbox whose Docker answers, and names the proxy and Docker", async () => {
     const r = await gather(places[3]![1], places[3]![2]);
-    expect(r.recommendation.place).toBe("in-place");
+    assert.equal(r.recommendation.place, "in-place");
     const said = [r.recommendation.why, ...r.recommendation.notes].join("\n");
-    expect(said).toContain("http://127.0.0.1:34127");
-    expect(said).toContain("HTTPS_PROXY");
-    expect(said).toContain("/root/.ccr/ca-bundle.crt");
-    expect(said).toContain("host.docker.internal");
-    expect(said).toContain("--profile docker --state ephemeral");
+    assert.ok(said.includes("http://127.0.0.1:34127"), said);
+    assert.ok(said.includes("HTTPS_PROXY"), said);
+    assert.ok(said.includes("/root/.ccr/ca-bundle.crt"), said);
+    assert.ok(said.includes("host.docker.internal"), said);
+    assert.ok(said.includes("--profile docker --state ephemeral"), said);
   });
 
   it("recommends the sandbox's own setup where there is no runtime, and Docker nowhere", async () => {
     const r = await gather(places[1]![1], places[1]![2]);
-    expect(r.recommendation).toMatchObject({
+    assertParts(r.recommendation, {
       place: "in-place",
       profile: null,
     });
-    expect(r.recommendation.next.join("\n")).toContain("hq sandbox setup");
+    assert.ok(r.recommendation.next.join("\n").includes("hq sandbox setup"));
   });
 });
 
@@ -165,7 +168,7 @@ describe("the container engines", () => {
         ),
       },
     });
-    expect(r.engines).toEqual([
+    assert.deepEqual(r.engines, [
       {
         engine: "docker",
         status: "down",
@@ -174,17 +177,16 @@ describe("the container engines", () => {
       },
       { engine: "podman", status: "absent" },
     ]);
-    expect((await placeOf({ script: {} })).place).toBe("in-place");
+    assert.equal((await placeOf({ script: {} })).place, "in-place");
   });
 
   it("calls an engine that does not answer in time down, and never falls back to the next", async () => {
     const r = await gather({
       script: { "docker info --format {{json .}}": SLOW },
     });
-    expect(r.engines[0]).toMatchObject({
-      status: "down",
-      reason: expect.stringContaining("did not answer"),
-    });
+    const [engine] = r.engines;
+    assert.ok(engine?.status === "down");
+    assert.match(engine.reason, /did not answer/);
   });
 
   it("proves containers run by starting one from an image already here: the smallest first, nothing pulled", async () => {
@@ -194,14 +196,15 @@ describe("the container engines", () => {
     });
     await gatherWhere({ probes: w, hosts: { skipped: "test" } });
     const run = w.calls.find((c) => c.startsWith("docker run"))!;
-    expect(run).toContain("--pull=never");
-    expect(run).toContain("--network none");
-    expect(run).toContain("--rm");
-    expect(run).toContain("busybox:1.37");
+    assert.ok(run.includes("--pull=never"), run);
+    assert.ok(run.includes("--network none"), run);
+    assert.ok(run.includes("--rm"), run);
+    assert.ok(run.includes("busybox:1.37"), run);
     const verbs = w.calls.map((c) => c.split(" ")[1]);
-    expect(
+    assert.deepEqual(
       verbs.filter((v) => ["pull", "build", "create", "start"].includes(v!)),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("does not recommend Docker where a container did not start, and says why", async () => {
@@ -215,15 +218,13 @@ describe("the container engines", () => {
       },
     };
     const r = await gather({ files: { "/etc/os-release": UBUNTU }, ...world });
-    expect(r.engines[0]).toMatchObject({
-      status: "answers",
-      run: { state: "failed", reason: expect.stringContaining("cgroup mount") },
-    });
-    expect(r.recommendation.place).toBe("in-place");
-    expect(await optionOf(world, "docker")).toMatchObject({
-      status: "not-here",
-      reason: expect.stringContaining("did not start"),
-    });
+    const [engine] = r.engines;
+    assert.ok(engine?.status === "answers" && engine.run.state === "failed");
+    assert.match(engine.run.reason, /cgroup mount/);
+    assert.equal(r.recommendation.place, "in-place");
+    const got = await optionOf(world, "docker");
+    assertParts(got, { status: "not-here" });
+    assert.ok(got.reason.includes("did not start"), got.reason);
   });
 
   it("counts a missing command in the image as a started container, and a refused one as a failure", async () => {
@@ -251,7 +252,7 @@ describe("the container engines", () => {
         script: { ...DOCKER_RUNS, "docker run": fail(code, err) },
       });
       const docker = r.engines[0]!;
-      expect(docker.status === "answers" && docker.run.state).toBe(state);
+      assert.equal(docker.status === "answers" && docker.run.state, state);
     }
   });
 
@@ -267,7 +268,7 @@ describe("the container engines", () => {
       },
     });
     await gatherWhere({ probes: w, hosts: { skipped: "test" } });
-    expect(w.calls.filter((c) => c.startsWith("docker run"))).toHaveLength(3);
+    assert.equal(w.calls.filter((c) => c.startsWith("docker run")).length, 3);
   });
 
   it("says a container was not tried where no image is here, and still recommends Docker, saying so", async () => {
@@ -278,9 +279,9 @@ describe("the container engines", () => {
       },
     };
     const rec = await placeOf(world);
-    expect(rec.place).toBe("docker");
-    expect(rec.why).toContain("a container was not tried");
-    expect(rec.why).toContain("pulls nothing");
+    assert.equal(rec.place, "docker");
+    assert.ok(rec.why.includes("a container was not tried"), rec.why);
+    assert.ok(rec.why.includes("pulls nothing"), rec.why);
   });
 
   it("refuses Docker without compose", async () => {
@@ -290,10 +291,9 @@ describe("the container engines", () => {
         "docker compose version --short": fail(1, "x"),
       },
     };
-    expect(await optionOf(world, "docker")).toMatchObject({
-      status: "not-here",
-      reason: expect.stringContaining("no compose plugin"),
-    });
+    const got = await optionOf(world, "docker");
+    assertParts(got, { status: "not-here" });
+    assert.ok(got.reason.includes("no compose plugin"), got.reason);
   });
 
   it("reads rootless and cgroup from Docker's own answer, and names the port a rootless Docker cannot publish", async () => {
@@ -310,10 +310,13 @@ describe("the container engines", () => {
       },
     };
     const r = await gather(world);
-    expect(r.engines[0]).toMatchObject({ rootless: true, cgroup: "2" });
-    expect(r.machine.unprivilegedPortStart).toBe(1024);
-    expect(r.recommendation.notes.join("\n")).toContain("rootless");
-    expect(r.recommendation.notes.join("\n")).toContain("--port <port>");
+    assertParts(r.engines[0], {
+      rootless: true,
+      cgroup: "2",
+    });
+    assert.equal(r.machine.unprivilegedPortStart, 1024);
+    assert.ok(r.recommendation.notes.join("\n").includes("rootless"));
+    assert.ok(r.recommendation.notes.join("\n").includes("--port <port>"));
     // The same machine with a lowered sysctl, or a rootful Docker, has no such note.
     for (const w of [
       {
@@ -325,8 +328,8 @@ describe("the container engines", () => {
       },
       { ...world, script: DOCKER_RUNS },
     ])
-      expect((await gather(w)).recommendation.notes.join("\n")).not.toContain(
-        "rootless",
+      assert.ok(
+        !(await gather(w)).recommendation.notes.join("\n").includes("rootless"),
       );
   });
 
@@ -344,7 +347,7 @@ describe("the container engines", () => {
       },
     };
     const r = await gather({ files: { "/etc/os-release": UBUNTU }, ...world });
-    expect(r.engines[1]).toEqual({
+    assert.deepEqual(r.engines[1], {
       engine: "podman",
       status: "answers",
       version: "4.9.3",
@@ -353,31 +356,32 @@ describe("the container engines", () => {
       compose: "podman-compose 1.5.0",
       run: { state: "ran", image: "alpine:3.20" },
     });
-    expect(await optionOf(world, "docker")).toMatchObject({
-      status: "not-here",
-      reason: expect.stringContaining("Podman 4.9.3 answers"),
-    });
-    expect((await placeOf(world)).place).toBe("in-place");
+    const got = await optionOf(world, "docker");
+    assertParts(got, { status: "not-here" });
+    assert.ok(got.reason.includes("Podman 4.9.3 answers"), got.reason);
+    assert.equal((await placeOf(world)).place, "in-place");
   });
 });
 
 describe("the places", () => {
   it("recommends the sandbox's setup only where apt is", async () => {
     const world: FakeWorld = { files: {} };
-    expect(await optionOf(world, "in-place")).toMatchObject({
+    assertParts(await optionOf(world, "in-place"), {
       status: "not-here",
     });
-    expect((await placeOf(world)).place).toBe("none");
-    expect(
+    assert.equal((await placeOf(world)).place, "none");
+    assert.equal(
       (await placeOf({ files: { "/etc/os-release": "ID=alpine" } })).place,
-    ).toBe("none");
-    expect(
+      "none",
+    );
+    assert.equal(
       (
         await placeOf({
           files: { "/etc/os-release": 'ID=pop\nID_LIKE="ubuntu debian"' },
         })
       ).place,
-    ).toBe("in-place");
+      "in-place",
+    );
   });
 
   it("never recommends a place that is not built, and a recommendation is at most one", async () => {
@@ -388,12 +392,13 @@ describe("the places", () => {
     ] as FakeWorld[]) {
       const rec = await placeOf(world);
       const marked = rec.options.filter((o) => o.status === "recommended");
-      expect(marked.length).toBe(rec.place === "none" ? 0 : 1);
-      expect(
+      assert.equal(marked.length, rec.place === "none" ? 0 : 1);
+      assert.deepEqual(
         rec.options.filter(
           (o) => o.status === "not-built" && o.place === rec.place,
         ),
-      ).toEqual([]);
+        [],
+      );
     }
   });
 });
@@ -408,7 +413,7 @@ describe("the egress", () => {
       },
       files: { "/etc/corp-ca.pem": "pem" },
     });
-    expect(r.egress).toEqual({
+    assert.deepEqual(r.egress, {
       status: "ok",
       proxy: {
         url: "http://proxy.corp:3128",
@@ -422,23 +427,27 @@ describe("the egress", () => {
         status: "readable",
       },
     });
-    expect(JSON.stringify(r)).not.toContain(PROXY_SECRET);
-    expect(renderWhere(r)).not.toContain(PROXY_SECRET);
+    assert.ok(!JSON.stringify(r).includes(PROXY_SECRET));
+    assert.ok(!renderWhere(r).includes(PROXY_SECRET));
   });
 
   it("reports a CA file that is not there, and an environment the engine refuses, by name and never by value", async () => {
     const missing = await gather({ env: { SSL_CERT_FILE: "/gone.pem" } });
-    expect(missing.egress).toMatchObject({ ca: { status: "missing" } });
-    expect(missing.recommendation.notes.join("\n")).toContain(
-      "/gone.pem does not exist",
+    assertParts(missing.egress, {
+      ca: { status: "missing" },
+    });
+    assert.ok(
+      missing.recommendation.notes
+        .join("\n")
+        .includes("/gone.pem does not exist"),
     );
     const bad = await gather(
       { env: { HTTPS_PROXY: "not a url secret-in-here" } },
       withHosts,
     );
-    expect(bad.egress.status).toBe("invalid");
-    expect(bad.hosts).toMatchObject({ status: "skipped" });
-    expect(JSON.stringify(bad)).not.toContain("secret-in-here");
+    assert.equal(bad.egress.status, "invalid");
+    assertParts(bad.hosts, { status: "skipped" });
+    assert.ok(!JSON.stringify(bad).includes("secret-in-here"));
   });
 
   it("asks each name of the list once, through the route, and no wildcard line", async () => {
@@ -446,19 +455,24 @@ describe("the egress", () => {
       env: { HTTPS_PROXY: "http://127.0.0.1:3128", NO_PROXY: "10.0.0.0/8" },
     });
     const r = await gatherWhere({ probes, hosts: withHosts });
-    expect(probes.reached.sort()).toEqual([
+    assert.deepEqual(probes.reached.sort(), [
       "cdn.playwright.dev",
       "registry-1.docker.io",
     ]);
-    expect(probes.routes[0]).toEqual({
+    assert.deepEqual(probes.routes[0], {
       proxy: "http://127.0.0.1:3128",
       noProxy: "10.0.0.0/8",
     });
-    expect(r.hosts).toMatchObject({ status: "probed", asked: 2, answering: 2 });
-    expect(
+    assertParts(r.hosts, {
+      status: "probed",
+      asked: 2,
+      answering: 2,
+    });
+    assertParts(
       r.hosts.status === "probed" &&
         r.hosts.results.find((h) => h.host === "*.github.com")!.answer,
-    ).toMatchObject({ state: "unprobed" });
+      { state: "unprobed" },
+    );
   });
 
   it("names every kind of answer a host can give", async () => {
@@ -486,7 +500,7 @@ describe("the egress", () => {
       },
       { of: "local", from: "host-file", list: hosts },
     );
-    expect(r.hosts).toMatchObject({ answering: 1, asked: 6 });
+    assertParts(r.hosts, { answering: 1, asked: 6 });
     const text = renderWhere(r);
     for (const line of [
       "a.example: the proxy refused it (HTTP 403)",
@@ -495,15 +509,17 @@ describe("the egress", () => {
       "d.example: no answer in 6 s",
       "e.example: its certificate is not trusted (SELF_SIGNED_CERT_IN_CHAIN)",
     ])
-      expect(text).toContain(line);
-    expect(r.recommendation.notes.join("\n")).toContain(
-      "5 of 6 hosts of `local` do not answer",
+      assert.ok(text.includes(line), text);
+    assert.ok(
+      r.recommendation.notes
+        .join("\n")
+        .includes("5 of 6 hosts of `local` do not answer"),
     );
   });
 });
 
 describe("the home folder and a browser", () => {
-  it.each([
+  for (const [env, expected] of [
     [{}, { survives: "yes", marker: null }],
     [
       { CLAUDE_CODE_REMOTE: "true" },
@@ -520,11 +536,12 @@ describe("the home folder and a browser", () => {
     [{ CI: "1" }, { survives: "unknown", marker: "ci" }],
     [{ CI: "false" }, { survives: "yes", marker: null }],
     [{ CLAUDE_CODE_REMOTE: "" }, { survives: "yes", marker: null }],
-  ])("%j reads as %j", (env, expected) => {
-    expect(homeOf(env)).toMatchObject(expected);
-  });
+  ] as const)
+    it(`${JSON.stringify(env)} reads as ${JSON.stringify(expected)}`, () => {
+      assertParts(homeOf(env), expected);
+    });
 
-  it.each([
+  for (const [name, w, status] of [
     ["a desktop", { platform: "darwin" as const }, "here"],
     ["a Linux display", { env: { DISPLAY: ":0" } }, "here"],
     ["a Wayland display", { env: { WAYLAND_DISPLAY: "w0" } }, "here"],
@@ -539,21 +556,22 @@ describe("the home folder and a browser", () => {
       { env: { DISPLAY: ":0", CLAUDE_CODE_REMOTE: "true" } },
       "none",
     ],
-  ])("%s: a browser is %s", async (_name, w, status) => {
-    expect((await gather(w as FakeWorld)).browser.status).toBe(status);
-  });
+  ] as const)
+    it(`${name}: a browser is ${w}`, async () => {
+      assert.equal((await gather(w as FakeWorld)).browser.status, status);
+    });
 
   it("asks the Docker host to keep its state ephemeral only where the home folder goes", async () => {
     const world: FakeWorld = { script: DOCKER_RUNS };
-    expect((await placeOf(world)).next[0]).not.toContain("--state ephemeral");
-    expect(
+    assert.ok(!(await placeOf(world)).next[0]?.includes("--state ephemeral"));
+    assert.ok(
       (
         await placeOf({
           ...world,
           env: { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
         })
-      ).next[0],
-    ).toContain("--state ephemeral");
+      ).next[0]?.includes("--state ephemeral"),
+    );
   });
 });
 
@@ -561,7 +579,7 @@ describe("a cloud sandbox", () => {
   const RECORD = "/var/lib/hq-sandbox/last.json";
   const files = { "/etc/os-release": UBUNTU };
 
-  it.each([
+  for (const [name, world, more] of [
     ["the platform's marker", { env: { CLAUDE_CODE_REMOTE: "true" } }, {}],
     ["the setup script's record", {}, { [RECORD]: "{}" }],
     [
@@ -569,24 +587,22 @@ describe("a cloud sandbox", () => {
       { env: { HQ_SANDBOX_STATE: "/state" } },
       { "/state/last.json": "{}" },
     ],
-  ] as [string, FakeWorld, Record<string, string>][])(
-    "is told by %s, and gets one answer whether or not a daemon is up",
-    async (_name, world, more) => {
+  ] as [string, FakeWorld, Record<string, string>][])
+    it(`is told by ${name}, and gets one answer whether or not a daemon is up`, async () => {
       const w = { ...world, files: { ...files, ...more } };
       const before = await gather({ ...w, script: {} });
       const after = await gather({ ...w, script: DOCKER_RUNS });
-      expect(before.sandbox.is).toBe("yes");
+      assert.equal(before.sandbox.is, "yes");
       for (const r of [before, after])
-        expect(r.recommendation.place).toBe("in-place");
-      expect(after.recommendation.why).toBe(before.recommendation.why);
-      expect(after.recommendation.next).toEqual(before.recommendation.next);
-    },
-  );
+        assert.equal(r.recommendation.place, "in-place");
+      assert.equal(after.recommendation.why, before.recommendation.why);
+      assert.deepEqual(after.recommendation.next, before.recommendation.next);
+    });
 
   it("sends a session where the script has run to the script, not to a new render", async () => {
     const next = (await placeOf({ files: { ...files, [RECORD]: "{}" } })).next;
-    expect(next.join("\n")).toContain("--in <repository> <command>");
-    expect(next.join("\n")).not.toContain("--out");
+    assert.ok(next.join("\n").includes("--in <repository> <command>"));
+    assert.ok(!next.join("\n").includes("--out"));
   });
 
   it("is not a CI runner or a machine with neither, where Docker stays first", async () => {
@@ -597,8 +613,8 @@ describe("a cloud sandbox", () => {
     ];
     for (const env of places) {
       const r = await gather({ env, files, script: DOCKER_RUNS });
-      expect(r.sandbox).toEqual({ is: "no" });
-      expect(r.recommendation.place).toBe("docker");
+      assert.deepEqual(r.sandbox, { is: "no" });
+      assert.equal(r.recommendation.place, "docker");
     }
   });
 
@@ -607,30 +623,32 @@ describe("a cloud sandbox", () => {
       env: { CLAUDE_CODE_REMOTE: "true" },
       script: DOCKER_RUNS,
     });
-    expect(r.recommendation.place).toBe("docker");
+    assert.equal(r.recommendation.place, "docker");
   });
 });
 
 describe("the machine", () => {
   it("names the processor the images are built for, and none for a processor they are not", async () => {
-    expect((await gather({ arch: "x64" })).machine.imageArch).toBe("amd64");
-    expect((await gather({ arch: "arm64" })).machine.imageArch).toBe("arm64");
-    expect((await gather({ arch: "riscv64" })).machine.imageArch).toBeNull();
+    assert.equal((await gather({ arch: "x64" })).machine.imageArch, "amd64");
+    assert.equal((await gather({ arch: "arm64" })).machine.imageArch, "arm64");
+    assert.equal((await gather({ arch: "riscv64" })).machine.imageArch, null);
   });
 
   it("reads the distribution only on Linux", async () => {
-    expect(
+    assert.equal(
       (
         await gather({
           files: { "/etc/os-release": UBUNTU },
           platform: "darwin",
         })
       ).machine.distribution,
-    ).toBeNull();
-    expect(
+      null,
+    );
+    assert.deepEqual(
       (await gather({ files: { "/etc/os-release": UBUNTU } })).machine
         .distribution,
-    ).toEqual({ id: "ubuntu", version: "24.04", debianLike: true });
+      { id: "ubuntu", version: "24.04", debianLike: true },
+    );
   });
 });
 
@@ -649,14 +667,17 @@ describe("it changes nothing", () => {
     await gatherWhere({ probes: w, hosts: { skipped: "t" } });
     for (const call of w.calls) {
       const [engine, verb, ...rest] = call.split(" ");
-      expect(["docker", "podman"]).toContain(engine);
+      assert.ok(["docker", "podman"].includes(engine!));
       if (verb === "run") {
-        expect(rest).toEqual(
-          expect.arrayContaining(["--rm", "--pull=never", "--network", "none"]),
+        assert.deepEqual(
+          ["--rm", "--pull=never", "--network", "none"].filter(
+            (x) => !rest.includes(x),
+          ),
+          [],
         );
-      } else expect(["info", "compose", "image"].includes(verb!)).toBe(true);
+      } else assert.equal(["info", "compose", "image"].includes(verb!), true);
     }
-    expect(GONE.code).toBe(127);
+    assert.equal(GONE.code, 127);
   });
 });
 
@@ -668,22 +689,21 @@ describe("the commands a recommendation prints", () => {
     "<id>": "srv",
   };
 
-  it.each([
+  for (const [place, world] of [
     [
       "docker",
       { script: { ...DOCKER_RUNS }, files: { "/etc/os-release": UBUNTU } },
     ],
     ["none", { platform: "darwin", arch: "arm64" }],
     ["in-place", { script: {}, files: { "/etc/os-release": UBUNTU } }],
-  ] as [string, FakeWorld][])(
-    "every `hq init host` line of the %s case parses against the verb and writes a host spec",
-    async (place, world) => {
+  ] as [string, FakeWorld][])
+    it(`every \`hq init host\` line of the ${place} case parses against the verb and writes a host spec`, async () => {
       const r = await gather(world);
-      expect(r.recommendation.place).toBe(place);
+      assert.equal(r.recommendation.place, place);
       const lines = r.recommendation.next
         .flatMap((l) => [...l.matchAll(/`hq init host ([^`]*)`/g)])
         .map((m) => m[1]!);
-      if (place === "none") expect(lines).not.toHaveLength(0);
+      if (place === "none") assert.notEqual(lines.length, 0);
       for (const line of lines) {
         const argv = line
           .split(/\s+/)
@@ -695,18 +715,17 @@ describe("the commands a recommendation prints", () => {
           ),
           strict: true,
         });
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "where-next-"));
+        const dir = tempDir("where-next-");
         try {
           const done = initHost({
             ...(values as unknown as InitHostOptions),
             dir,
           });
-          expect(done.errors).toEqual([]);
-          expect(done.ok).toBe(true);
+          assert.deepEqual(done.errors, []);
+          assert.equal(done.ok, true);
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
       }
-    },
-  );
+    });
 });

@@ -1,7 +1,7 @@
 // `POST /hooks/:id/:secret`: public, no cookie, no token. The secret's MAC is checked HERE, before any object is named (an
 // address a stranger made up would bring an empty workspace into being), and only its hash goes on to the workspace, which
 // the id names. Every malformed id or secret, every other method and every unknown, revoked or wrong hook is the same 404.
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { readBounded } from "../shared/body.ts";
 import { sha256 } from "../shared/encoding.ts";
 import { refusal } from "../shared/http.ts";

@@ -15,7 +15,7 @@
 // private key is not kept: signing in needs its id and its secret alone.
 import { authStore } from "../auth/client.ts";
 import { githubSettings, podSettings } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { hex, randomBytes, sha256 } from "../shared/encoding.ts";
 import { gateRepos } from "../shared/gate.ts";
 import { at, list, parseJson, readJson, string } from "../shared/json.ts";

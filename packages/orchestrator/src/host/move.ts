@@ -1,21 +1,20 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { messageOf } from "@clankerlabs/common/core/values";
+import { transition } from "@clankerlabs/common/core/lifecycle";
 import {
   discoverScript,
   fetchTextVia,
   parseDiscovery,
   type Discovered,
-} from "../container/fleet-sync.js";
-import { loadContainerInput } from "../container/input.js";
-import {
-  isPodInput,
-  isPodRecord,
-  provisionPod,
-  pullTokenRef,
-  type PodInput,
-} from "../container/lifecycle.js";
-import type { Registry } from "../container/checkpoint.js";
+} from "../container/fleet-sync.ts";
+import { loadContainerInput } from "../container/load-input.ts";
+import { isPodInput, type PodInput } from "../container/container-input.ts";
+import { isPodRecord } from "../container/pod-record.ts";
+import { provisionPod } from "../container/pod-provision.ts";
+import { pullTokenRef } from "../container/secrets.ts";
+import type { Registry } from "../container/checkpoint.ts";
 import {
   ensureReaderImage,
   exportVolume,
@@ -30,33 +29,31 @@ import {
   volumeFate,
   type Observed,
   type ObservedPod,
-} from "../container/volume-copy.js";
-import { podPerDeveloperSecrets } from "../container/egress.js";
-import type { ContainerDeps } from "../container/deps.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
-import { infraForHost, rootOutputs } from "../infra/index.js";
-import { manualDnsRecords } from "../init-host.js";
-import { transition } from "../lifecycle/lifecycle.js";
+} from "../container/volume-copy.ts";
+import { podPerDeveloperSecrets } from "../container/egress.ts";
+import type { ContainerDeps } from "../container/deps.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
+import { infraForHost, rootOutputs } from "../infra/index.ts";
+import { manualDnsRecords } from "../init/init-host.ts";
 import {
   gatewayFieldValue,
   gatewayRefEntriesFor,
-} from "../schema/gateway-config.js";
-import { webOrigin } from "../schema/origin.js";
-import { servesOnTailnet, tailnetGatewayHost } from "../schema/tailnet.js";
-import { secretName } from "../schema/refs.js";
-import { registryHost } from "../schema/safe.js";
-import { requiredSecrets } from "../schema/preflight.js";
-import type { HostSpec } from "../schema/host.js";
-import { appCallbackUrl } from "../setup/github-app.js";
-import { setupPlan } from "../setup/plan.js";
-import {
-  hostUp,
-  openState,
-  secretsProvider,
-  secretStoreOf,
-  withHostShell,
-} from "./engine.js";
-import { readGatewayOptions } from "./gateway-options.js";
+  GATEWAY_DATA_VOLUME,
+  TOOLS_CONTAINER,
+} from "../schema/gateway-config.ts";
+import { webOrigin } from "../schema/origin.ts";
+import { servesOnTailnet, tailnetGatewayHost } from "../schema/tailnet.ts";
+import { secretName } from "../schema/refs.ts";
+import { registryHost } from "../schema/safe.ts";
+import { requiredSecrets } from "../schema/preflight.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { appCallbackUrl } from "../setup/github-app.ts";
+import { setupPlan } from "../setup/plan.ts";
+import { hostUp } from "./up.ts";
+import { openState } from "./state.ts";
+import { secretsProvider, secretStoreOf } from "./secrets.ts";
+import { withHostShell } from "./host-shell.ts";
+import { readGatewayOptions } from "./gateway-options.ts";
 import {
   GATEWAY_DATA_MAX_BYTES,
   backupGatewayData,
@@ -65,13 +62,13 @@ import {
   restoreGatewayData,
   toolsNote,
   type GatewayInventory,
-} from "./gateway-data.js";
+} from "./gateway-data.ts";
 import {
-  GATEWAY_DATA_VOLUME,
-  TOOLS_CONTAINER,
-} from "../schema/gateway-config.js";
-import { hostMove, type MoveEvent, type MoveState } from "./move-lifecycle.js";
-import { UNPACKED_MAX_BYTES, sizeOf } from "./archive-wire.js";
+  hostMoveLifecycle,
+  type MoveEvent,
+  type MoveState,
+} from "./move-lifecycle.ts";
+import { UNPACKED_MAX_BYTES, sizeOf } from "./archive-wire.ts";
 
 /**
  * `hq host move --from <id> --to <id>`: a host's people, their pods and its gateway moved to another
@@ -101,11 +98,13 @@ export class MoveError extends Error {}
  * engine, and the record stays where it is. `kind` names the event the machine takes.
  */
 export class MoveRefusal extends Error {
-  constructor(
-    readonly kind: "refused" | "mismatch",
-    readonly problems: string[],
-  ) {
+  readonly kind: "refused" | "mismatch";
+  readonly problems: string[];
+
+  constructor(kind: "refused" | "mismatch", problems: string[]) {
     super(problems.join("; "));
+    this.kind = kind;
+    this.problems = problems;
   }
 }
 
@@ -164,7 +163,7 @@ export function readRecord(
     r.to !== to ||
     typeof r.id !== "string" ||
     !/^[a-f0-9]{12}$/.test(r.id) ||
-    !hostMove.stateNames.includes(r.state as MoveState) ||
+    !hostMoveLifecycle.stateNames.includes(r.state as MoveState) ||
     typeof r.progress?.volumes !== "object"
   )
     throw new MoveError(
@@ -280,7 +279,7 @@ export async function runMove(deps: MoveRunDeps): Promise<MoveReport> {
     from,
     to,
     id: (deps.newId ?? (() => randomBytes(6).toString("hex")))(),
-    state: hostMove.initial,
+    state: hostMoveLifecycle.initial,
     progress: { volumes: {} },
   };
   let onDisk: string | undefined = held ? serialise(held) : undefined;
@@ -320,7 +319,7 @@ export async function runMove(deps: MoveRunDeps): Promise<MoveReport> {
     onDisk = text;
   };
   const feed = (event: MoveEvent): void => {
-    const r = transition(hostMove, rec.state, event);
+    const r = transition(hostMoveLifecycle, rec.state, event);
     if (!r.ok)
       throw new MoveError(`host move: ${rec.state} cannot take ${event}`);
     rec.state = r.state;
@@ -818,7 +817,7 @@ export function realMoveSteps(o: RealMoveOptions): MoveSteps {
       if (entered) throw e;
       return {
         reached: false,
-        why: (e instanceof Error ? e.message : String(e)).split("\n")[0]!,
+        why: messageOf(e).split("\n")[0]!,
       };
     }
   }

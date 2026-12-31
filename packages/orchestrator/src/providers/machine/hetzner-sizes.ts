@@ -1,4 +1,4 @@
-import type { ServerSize } from "./capacity.js";
+import type { ServerSize } from "./capacity.ts";
 
 /**
  * The server sizes `machine.hetzner.serverType` can name. Data, and allowed to

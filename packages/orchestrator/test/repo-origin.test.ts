@@ -14,14 +14,16 @@
  *  - the machine (`repo_origin_classify`) is a table: every pair of reads is
  *    decided here.
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { SUDO_SHIM } from "./helpers/sudo-shim.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { SUDO_SHIM } from "./helpers/sudo-shim.ts";
 
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const ENTRYPOINT = path.join(ROOT, "images", "entrypoint.sh");
 
 const haveGit = spawnSync("git", ["--version"]).status === 0;
@@ -35,7 +37,7 @@ let repo: string;
 let log: string;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-origin-"));
+  dir = tempDir("repo-origin-");
   repo = path.join(dir, "repo");
   log = path.join(dir, "log");
   fs.mkdirSync(repo);
@@ -107,9 +109,9 @@ maybe("a repo volume is never wiped on an unreadable origin", () => {
   it("a checkout whose origin matches is refreshed, never replaced", () => {
     checkout(WANT);
     const r = boot();
-    expect(r.code).toBe(0);
-    expect(r.effects).toEqual(["REFRESH", "SET_CREDENTIAL"]);
-    expect(tracked()).toBe(true);
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.effects, ["REFRESH", "SET_CREDENTIAL"]);
+    assert.equal(tracked(), true);
   });
 
   it("the boot after a checkpoint keeps the checkout once (.git/hq-keep-checkout), then refreshes again", () => {
@@ -117,46 +119,46 @@ maybe("a repo volume is never wiped on an unreadable origin", () => {
     const keep = path.join(repo, ".git", "hq-keep-checkout");
     fs.writeFileSync(keep, "");
     const r = boot();
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("kept as its checkpoint left it");
-    expect(r.effects).toEqual(["SET_CREDENTIAL"]);
-    expect(fs.existsSync(keep)).toBe(false);
+    assert.equal(r.code, 0);
+    assert.ok(r.out.includes("kept as its checkpoint left it"), r.out);
+    assert.deepEqual(r.effects, ["SET_CREDENTIAL"]);
+    assert.equal(fs.existsSync(keep), false);
     fs.writeFileSync(log, "");
-    expect(boot().effects).toEqual(["REFRESH", "SET_CREDENTIAL"]);
+    assert.deepEqual(boot().effects, ["REFRESH", "SET_CREDENTIAL"]);
   });
 
   it("the match ignores scheme, case, .git and a trailing slash", () => {
     checkout("git@github.com:Acme/Hello.git");
     const r = boot();
-    expect(r.effects).toEqual(["REFRESH", "SET_CREDENTIAL"]);
+    assert.deepEqual(r.effects, ["REFRESH", "SET_CREDENTIAL"]);
   });
 
   it("a checkout of ANOTHER repository, read twice the same, is replaced", () => {
     checkout("https://github.com/acme/other");
     const r = boot();
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("differs from the requested repo");
-    expect(r.effects).toEqual([`CLONE ${WANT}`, "SET_CREDENTIAL"]);
-    expect(tracked()).toBe(false);
+    assert.equal(r.code, 0);
+    assert.ok(r.out.includes("differs from the requested repo"), r.out);
+    assert.deepEqual(r.effects, [`CLONE ${WANT}`, "SET_CREDENTIAL"]);
+    assert.equal(tracked(), false);
   });
 
   it("a checkout with NO origin is unreadable: the boot fails, naming the directory, and nothing is touched", () => {
     checkout(null);
     const r = boot();
-    expect(r.code).not.toBe(0);
-    expect(r.err).toContain(repo);
-    expect(r.err).toMatch(/could not be read|unreadable/i);
-    expect(r.effects).toEqual([]);
-    expect(tracked()).toBe(true);
+    assert.notEqual(r.code, 0);
+    assert.ok(r.err.includes(repo), r.err);
+    assert.match(r.err, /could not be read|unreadable/i);
+    assert.deepEqual(r.effects, []);
+    assert.equal(tracked(), true);
   });
 
   it("a corrupt .git is unreadable too: nothing is touched", () => {
     checkout(WANT);
     fs.writeFileSync(path.join(repo, ".git", "config"), '[remote "origin"\n');
     const r = boot();
-    expect(r.code).not.toBe(0);
-    expect(r.effects).toEqual([]);
-    expect(tracked()).toBe(true);
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(r.effects, []);
+    assert.equal(tracked(), true);
   });
 
   (asRoot ? it : it.skip)(
@@ -168,9 +170,9 @@ maybe("a repo volume is never wiped on an unreadable origin", () => {
       // The shim runs git as the current user (root): without safe.directory
       // git refuses and prints nothing, which must not read as a mismatch.
       const r = boot();
-      expect(r.code).toBe(0);
-      expect(r.effects).toEqual(["REFRESH", "SET_CREDENTIAL"]);
-      expect(tracked()).toBe(true);
+      assert.equal(r.code, 0);
+      assert.deepEqual(r.effects, ["REFRESH", "SET_CREDENTIAL"]);
+      assert.equal(tracked(), true);
     },
   );
 
@@ -180,7 +182,7 @@ maybe("a repo volume is never wiped on an unreadable origin", () => {
       checkout("https://github.com/acme/other");
       spawnSync("chown", ["-R", "12345:12345", repo]);
       const r = boot();
-      expect(r.effects).toEqual([`CLONE ${WANT}`, "SET_CREDENTIAL"]);
+      assert.deepEqual(r.effects, [`CLONE ${WANT}`, "SET_CREDENTIAL"]);
     },
   );
 
@@ -198,19 +200,20 @@ maybe("a repo volume is never wiped on an unreadable origin", () => {
       { mode: 0o755 },
     );
     const r = boot(`PATH='${stub}':"$PATH"`);
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
     const reads = fs
       .readFileSync(argv, "utf8")
       .split("\n")
       .filter((l) => l.includes("remote.origin.url"));
-    expect(reads.length).toBeGreaterThan(0);
-    for (const l of reads) expect(l).toContain(`safe.directory=${repo}`);
+    assert.ok(reads.length > 0);
+    for (const l of reads) assert.ok(l.includes(`safe.directory=${repo}`), l);
     // The sudo shim records that the user was named: a read must go through it.
-    expect(
+    assert.notEqual(
       fs
         .readFileSync(ENTRYPOINT, "utf8")
         .match(/repo_origin_read\(\) \{[^}]*sudo -u "\$CFG_REPO_USER"/),
-    ).not.toBeNull();
+      null,
+    );
   });
 
   it("a rename is a mismatch only after a CONFIRMING second read: two different answers are unreadable and touch nothing", () => {
@@ -237,10 +240,10 @@ exec '${real}' "$@"
       { mode: 0o755 },
     );
     const r = boot(`PATH='${stub}':"$PATH"`);
-    expect(r.code).not.toBe(0);
-    expect(r.effects).toEqual([]);
-    expect(tracked()).toBe(true);
-    expect(fs.readFileSync(counter, "utf8").trim()).toBe("2");
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(r.effects, []);
+    assert.equal(tracked(), true);
+    assert.equal(fs.readFileSync(counter, "utf8").trim(), "2");
   });
 
   it("a second read that comes back EMPTY after a differing first read is unreadable, not a mismatch", () => {
@@ -265,9 +268,9 @@ exec '${real}' "$@"
       { mode: 0o755 },
     );
     const r = boot(`PATH='${stub}':"$PATH"`);
-    expect(r.code).not.toBe(0);
-    expect(r.effects).toEqual([]);
-    expect(tracked()).toBe(true);
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(r.effects, []);
+    assert.equal(tracked(), true);
   });
 
   it("clone_replacement_repo refuses to run without a confirmed mismatch, or on an empty or root directory", () => {
@@ -287,26 +290,26 @@ exec '${real}' "$@"
           encoding: "utf8",
         },
       );
-    expect(call("", repo).status).not.toBe(0);
-    expect(call("UNREADABLE", repo).status).not.toBe(0);
-    expect(call("MATCH", repo).status).not.toBe(0);
-    expect(call("MISMATCH", "").status).not.toBe(0);
-    expect(call("MISMATCH", "/").status).not.toBe(0);
-    expect(tracked()).toBe(true);
-    expect(call("MISMATCH", repo).status).toBe(0);
-    expect(tracked()).toBe(false);
+    assert.notEqual(call("", repo).status, 0);
+    assert.notEqual(call("UNREADABLE", repo).status, 0);
+    assert.notEqual(call("MATCH", repo).status, 0);
+    assert.notEqual(call("MISMATCH", "").status, 0);
+    assert.notEqual(call("MISMATCH", "/").status, 0);
+    assert.equal(tracked(), true);
+    assert.equal(call("MISMATCH", repo).status, 0);
+    assert.equal(tracked(), false);
   });
 
   it("no checkout at all clones fresh, and an existing checkout with no URL asked for is refreshed", () => {
     const fresh = boot();
-    expect(fresh.effects).toEqual([`CLONE ${WANT}`, "SET_CREDENTIAL"]);
+    assert.deepEqual(fresh.effects, [`CLONE ${WANT}`, "SET_CREDENTIAL"]);
     fs.rmSync(repo, { recursive: true, force: true });
     fs.mkdirSync(repo);
     fs.writeFileSync(log, "");
     checkout(WANT);
     const none = boot("", "");
-    expect(none.effects).toEqual(["REFRESH", "SET_CREDENTIAL"]);
-    expect(tracked()).toBe(true);
+    assert.deepEqual(none.effects, ["REFRESH", "SET_CREDENTIAL"]);
+    assert.equal(tracked(), true);
   });
 });
 
@@ -346,10 +349,13 @@ maybe("repo_origin machine: every pair of reads is decided", () => {
           encoding: "utf8",
         },
       );
-      expect({ status: r.status, out: r.stdout.trim() }).toEqual({
-        status: 0,
-        out: want,
-      });
+      assert.deepEqual(
+        { status: r.status, out: r.stdout.trim() },
+        {
+          status: 0,
+          out: want,
+        },
+      );
     });
   }
 
@@ -362,16 +368,16 @@ maybe("repo_origin machine: every pair of reads is decided", () => {
         },
         encoding: "utf8",
       }).stdout.trim();
-    expect(act("MATCH")).toBe("refresh");
-    expect(act("MISMATCH")).toBe("replace");
-    expect(act("UNREADABLE")).toBe("refuse");
-    expect(act("anything-else")).toBe("refuse");
+    assert.equal(act("MATCH"), "refresh");
+    assert.equal(act("MISMATCH"), "replace");
+    assert.equal(act("UNREADABLE"), "refuse");
+    assert.equal(act("anything-else"), "refuse");
   });
 
   it("the entrypoint documents the machine's states", () => {
     const src = fs.readFileSync(ENTRYPOINT, "utf8");
     const head = src.slice(src.indexOf("repo_origin machine"));
     for (const w of ["MATCH", "MISMATCH", "UNREADABLE"])
-      expect(head.slice(0, 3000)).toContain(w);
+      assert.ok(head.slice(0, 3000).includes(w));
   });
 });

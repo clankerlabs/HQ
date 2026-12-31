@@ -1,28 +1,31 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { orchestrator, DURABLE_SCRIPT_SUFFIX } from "../src/index.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { runProgram } from "./helpers/pulumi-monitor.ts";
+import { orchestrator, DURABLE_SCRIPT_SUFFIX } from "../src/index.ts";
 import {
   REPO_ROOT_ENV,
   pendingMigrations,
   resolveRepoPath,
-} from "../src/components/worker.js";
-import { installMocks, runProgram } from "./helpers/pulumi-mock.js";
+} from "../src/components/worker.ts";
+import { installMocks } from "./helpers/pulumi-mock.ts";
 
-beforeAll(async () => {
+before(async () => {
   await installMocks();
 });
 
 const SPECIAL_KEY = "4dabf18193072939515e22adb298388d";
 const SECRET_MARKER = "1b47061264138c4ac30d75fd1eb44270";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "worker-test-"));
+const dir = tempDir("worker-test-");
 const moduleFile = path.join(dir, "api.mjs");
 fs.writeFileSync(
   moduleFile,
   "export default { fetch() { return new Response('ok'); } };\n",
 );
-afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** A property holding a secret arrives wrapped; a list that carries one is a secret as a whole. */
 function bindingsOf(inputs: Record<string, unknown>): {
@@ -83,44 +86,54 @@ describe("Worker", () => {
       return {};
     });
     const script = run.byName(`api${DURABLE_SCRIPT_SUFFIX}`);
-    expect(script.type).toBe("cloudflare:index/workersScript:WorkersScript");
-    expect(script.inputs).toMatchObject({
+    assert.equal(script.type, "cloudflare:index/workersScript:WorkersScript");
+    assertParts(script.inputs, {
       accountId: "acct",
       scriptName: "demo-api",
       mainModule: "api.mjs",
       compatibilityDate: "2025-01-01",
       compatibilityFlags: ["nodejs_compat"],
     });
-    expect(script.inputs.contentSha256).toMatch(/^[0-9a-f]{64}$/);
+    assert.equal((script.inputs.compatibilityFlags as unknown[]).length, 1);
+    assert.match(String(script.inputs.contentSha256), /^[0-9a-f]{64}$/);
     const by = Object.fromEntries(
       bindingsOf(script.inputs).list.map((b) => [b.name, b]),
     );
-    expect(by.APP_ENV).toMatchObject({ type: "plain_text", text: "staging" });
-    expect(by.KMS).toMatchObject({
+    assertParts(by.APP_ENV, {
+      type: "plain_text",
+      text: "staging",
+    });
+    assertParts(by.KMS, {
       type: "secrets_store_secret",
       storeId: "store-1",
       secretName: "kms-key",
     });
-    expect(by.BLOBS).toMatchObject({
+    assertParts(by.BLOBS, {
       type: "r2_bucket",
       bucketName: "demo-blobs",
     });
-    expect(by.DB).toMatchObject({ type: "hyperdrive", id: "hd-1" });
-    expect(by.CACHE).toMatchObject({
+    assertParts(by.DB, { type: "hyperdrive", id: "hd-1" });
+    assertParts(by.CACHE, {
       type: "kv_namespace",
       namespaceId: "kv-1",
     });
-    expect(by.OTHER).toMatchObject({ type: "service", service: "demo-other" });
-    expect(by.MAIL).toEqual({ name: "MAIL", type: "send_email" });
-    expect(by.ONE).toMatchObject({
+    assertParts(by.OTHER, {
+      type: "service",
+      service: "demo-other",
+    });
+    assert.deepEqual(by.MAIL, { name: "MAIL", type: "send_email" });
+    assertParts(by.ONE, {
       type: "send_email",
       destinationAddress: "ops@example.com",
     });
-    expect(by.ROOM).toMatchObject({
+    assertParts(by.ROOM, {
       type: "durable_object_namespace",
       className: "Room",
     });
-    expect(by.FOREIGN).toMatchObject({ className: "X", scriptName: "other" });
+    assertParts(by.FOREIGN, {
+      className: "X",
+      scriptName: "other",
+    });
   });
 
   it("sends a secret binding as a secret, never as plain text", async () => {
@@ -133,11 +146,14 @@ describe("Worker", () => {
     });
     const { wrapped, list } = bindingsOf(run.byName("secretive-script").inputs);
     // The whole list is sent as a secret, so the value never shows in a plan or the state's readable part.
-    expect(wrapped).toBe(true);
-    expect(list.find((b) => b.name === "KEY")).toMatchObject({
-      type: "secret_text",
-      text: "s3cr3t-value-123",
-    });
+    assert.equal(wrapped, true);
+    assertParts(
+      list.find((b) => b.name === "KEY"),
+      {
+        type: "secret_text",
+        text: "s3cr3t-value-123",
+      },
+    );
   });
 
   it("a stateless Worker is unprotected, named `<name>-script`, and sends no migrations", async () => {
@@ -146,8 +162,8 @@ describe("Worker", () => {
       return {};
     });
     const script = run.byName("plain-script");
-    expect(script.protect).toBe(false);
-    expect(script.inputs).not.toHaveProperty("migrations");
+    assert.equal(script.protect, false);
+    assert.ok(!("migrations" in script.inputs));
   });
 
   it("a Worker with Durable Objects is protected and carries the durable marker", async () => {
@@ -158,7 +174,7 @@ describe("Worker", () => {
       });
       return {};
     });
-    expect(run.byName(`rooms${DURABLE_SCRIPT_SUFFIX}`).protect).toBe(true);
+    assert.equal(run.byName(`rooms${DURABLE_SCRIPT_SUFFIX}`).protect, true);
   });
 
   it("a first deploy runs every migration step; an adopted script runs only the later ones", async () => {
@@ -177,37 +193,48 @@ describe("Worker", () => {
       });
       return {};
     });
-    const fresh = run.byName(`fresh${DURABLE_SCRIPT_SUFFIX}`).inputs;
-    expect(fresh.migrations).toMatchObject({
+    const fresh = run.byName(`fresh${DURABLE_SCRIPT_SUFFIX}`).inputs as {
+      migrations: Record<string, unknown[]>;
+    };
+    assertParts(fresh.migrations, {
       newTag: "v3",
       newSqliteClasses: ["Room"],
       newClasses: ["Lobby"],
       renamedClasses: [{ from: "Lobby", to: "Hall" }],
     });
-    expect(fresh.migrations).not.toHaveProperty("oldTag");
+    assert.equal(fresh.migrations.newSqliteClasses!.length, 1);
+    assert.equal(fresh.migrations.newClasses!.length, 1);
+    assert.equal(fresh.migrations.renamedClasses!.length, 1);
+    assert.ok(!("oldTag" in fresh.migrations));
 
-    const adopted = run.byName(`adopted${DURABLE_SCRIPT_SUFFIX}`).inputs;
-    expect(adopted.migrations).toMatchObject({
+    const adopted = run.byName(`adopted${DURABLE_SCRIPT_SUFFIX}`).inputs as {
+      migrations: Record<string, unknown[]>;
+    };
+    assertParts(adopted.migrations, {
       oldTag: "v2",
       newTag: "v3",
       renamedClasses: [{ from: "Lobby", to: "Hall" }],
     });
-    expect(adopted.migrations).not.toHaveProperty("newSqliteClasses");
-    expect(adopted.migrations).not.toHaveProperty("newClasses");
+    assert.equal(adopted.migrations.renamedClasses!.length, 1);
+    assert.ok(!("newSqliteClasses" in adopted.migrations));
+    assert.ok(!("newClasses" in adopted.migrations));
 
     const current = run.byName(`current${DURABLE_SCRIPT_SUFFIX}`).inputs;
-    expect(current).not.toHaveProperty("migrations");
+    assert.ok(!("migrations" in current));
   });
 
   it("refuses an adopted tag the history does not hold, naming the list", () => {
-    expect(() => pendingMigrations(HISTORY, "v9")).toThrow(/v9.*v1, v2, v3/);
+    assert.throws(() => pendingMigrations(HISTORY, "v9"), {
+      message: /v9.*v1, v2, v3/,
+    });
   });
 
   it("refuses a repeated tag, a missing module, a duplicate binding and an unowned class", async () => {
-    expect(() =>
-      pendingMigrations([{ tag: "v1" }, { tag: "v1" }], undefined),
-    ).toThrow(/twice/);
-    await expect(
+    assert.throws(
+      () => pendingMigrations([{ tag: "v1" }, { tag: "v1" }], undefined),
+      { message: /twice/ },
+    );
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Worker("nomodule", {
           ...base,
@@ -215,8 +242,9 @@ describe("Worker", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/does not exist/);
-    await expect(
+      { message: /does not exist/ },
+    );
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Worker("dup", {
           ...base,
@@ -224,8 +252,9 @@ describe("Worker", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/used twice/);
-    await expect(
+      { message: /used twice/ },
+    );
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Worker("noclass", {
           ...base,
@@ -233,7 +262,8 @@ describe("Worker", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/no migration creates/);
+      { message: /no migration creates/ },
+    );
   });
 
   it("registers routes and custom domains pointing at the script", async () => {
@@ -245,11 +275,11 @@ describe("Worker", () => {
       });
       return {};
     });
-    expect(run.byName("edge-route-0").inputs).toMatchObject({
+    assertParts(run.byName("edge-route-0").inputs, {
       zoneId: "zone-1",
       pattern: "api.example.com/*",
     });
-    expect(run.byName("edge-domain-api-example-com").inputs).toMatchObject({
+    assertParts(run.byName("edge-domain-api-example-com").inputs, {
       accountId: "acct",
       hostname: "api.example.com",
     });
@@ -263,7 +293,7 @@ describe("Worker", () => {
       });
       return {};
     });
-    expect(run.byName("tick-cron").inputs).toMatchObject({
+    assertParts(run.byName("tick-cron").inputs, {
       accountId: "acct",
       schedules: [{ cron: "0 6 * * *" }, { cron: "*/15 * * * *" }],
     });
@@ -274,13 +304,13 @@ describe("Worker", () => {
       new orchestrator.Worker("quiet", base);
       return {};
     });
-    expect(() => run.byName("quiet-cron")).toThrow(
-      /no resource named quiet-cron/,
-    );
+    assert.throws(() => run.byName("quiet-cron"), {
+      message: /no resource named quiet-cron/,
+    });
   });
 
   it("refuses a cron that is not five fields, before anything is uploaded", async () => {
-    await expect(
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Worker("bad", {
           ...base,
@@ -288,7 +318,8 @@ describe("Worker", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/cron `0 6 \* \*` is not a five-field schedule/);
+      { message: /cron `0 6 \* \*` is not a five-field schedule/ },
+    );
   });
 
   it("renders the golden resource names", async () => {
@@ -309,22 +340,28 @@ describe("Worker", () => {
       null,
       2,
     );
-    const file = path.join(__dirname, "fixtures", "worker-names.golden.json");
+    const file = path.join(
+      import.meta.dirname,
+      "fixtures",
+      "worker-names.golden.json",
+    );
     if (process.env.UPDATE_GOLDEN === "1")
       fs.writeFileSync(file, `${rendered}\n`);
-    expect(`${rendered}\n`).toBe(fs.readFileSync(file, "utf8"));
+    assert.equal(`${rendered}\n`, fs.readFileSync(file, "utf8"));
   });
 });
 
 describe("a relative module", () => {
   it("is read from the repository's root (ORCHESTRATOR_REPO_ROOT), not from where the engine runs", () => {
-    expect(resolveRepoPath("/abs/x.mjs", { [REPO_ROOT_ENV]: "/repo" })).toBe(
+    assert.equal(
+      resolveRepoPath("/abs/x.mjs", { [REPO_ROOT_ENV]: "/repo" }),
       "/abs/x.mjs",
     );
-    expect(
+    assert.equal(
       resolveRepoPath("worker/index.mjs", { [REPO_ROOT_ENV]: "/repo" }),
-    ).toBe("/repo/worker/index.mjs");
-    expect(resolveRepoPath("w.mjs", {})).toBe(path.resolve("w.mjs"));
+      "/repo/worker/index.mjs",
+    );
+    assert.equal(resolveRepoPath("w.mjs", {}), path.resolve("w.mjs"));
   });
 
   it("uploads the file under the root, and a missing one names what was asked for", async () => {
@@ -342,10 +379,11 @@ describe("a relative module", () => {
         });
         return {};
       });
-      expect(run.resources.some((r) => r.type.includes("WorkersScript"))).toBe(
+      assert.equal(
+        run.resources.some((r) => r.type.includes("WorkersScript")),
         true,
       );
-      await expect(
+      await assert.rejects(
         runProgram(async () => {
           new orchestrator.Worker("gone", {
             ...base,
@@ -353,7 +391,8 @@ describe("a relative module", () => {
           });
           return {};
         }),
-      ).rejects.toThrow(/`worker\/none.mjs` does not exist/);
+        { message: /`worker\/none.mjs` does not exist/ },
+      );
     } finally {
       delete process.env[REPO_ROOT_ENV];
     }

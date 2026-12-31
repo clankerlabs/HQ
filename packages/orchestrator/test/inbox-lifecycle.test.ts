@@ -1,10 +1,12 @@
-import { INBOX_BATCH_MARK, inboxOpen, readSealed } from "../src/host/inbox.js";
-import { inboxKey } from "../src/host/inbox-lifecycle.js";
-import { seal } from "../src/mail/crypto.js";
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { fakeDeps } from "./helpers/fake-engine.js";
-import { fakeSecretStore } from "./helpers/fake-infra.js";
-import { exampleHostSpec, TEST_SECRETS } from "./helpers/specs.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { INBOX_BATCH_MARK, inboxOpen, readSealed } from "../src/host/inbox.ts";
+import { inboxKeyLifecycle } from "../src/host/inbox-lifecycle.ts";
+import { seal } from "../src/mail/crypto.ts";
+import { fakeDeps } from "./helpers/fake-engine.ts";
+import { fakeSecretStore } from "./helpers/fake-infra.ts";
+import { exampleHostSpec, TEST_SECRETS } from "./helpers/specs.ts";
 
 const no = { refused: "no-transition" } as const;
 const none = {
@@ -19,7 +21,7 @@ const store = { to: "open", effects: ["store-key"] } as const;
 
 describe("the inbox key lifecycle", () => {
   it("decides every pair", () => {
-    const decided = expectTable(inboxKey, {
+    const decided = expectTable(inboxKeyLifecycle, {
       unobserved: {
         ...none,
         observe_none: { to: "closed" },
@@ -45,16 +47,16 @@ describe("the inbox key lifecycle", () => {
       // A burned key opens nothing, and burns no second time.
       burned: { ...none, make_key: store },
     });
-    expect(decided).toBe(5 * 6);
+    assert.equal(decided, 5 * 6);
   });
 
   it("a key is spent only by a text that was opened with it", () => {
-    const into = inboxKey.stateNames.filter((s) =>
-      Object.values(inboxKey.spec.states[s].on ?? {}).some((t) =>
+    const into = inboxKeyLifecycle.stateNames.filter((s) =>
+      Object.values(inboxKeyLifecycle.spec.states[s].on ?? {}).some((t) =>
         (Array.isArray(t) ? t : [t]).some((x) => x.to === "burned"),
       ),
     );
-    expect(into).toEqual(["unsealed"]);
+    assert.deepEqual(into, ["unsealed"]);
   });
 });
 
@@ -78,11 +80,14 @@ describe("the inbox key through readSealed", () => {
     });
     const seedBefore = h.secrets["secretInboxSeed"];
     await read.burn();
-    expect(h.secrets["secretInboxSeed"]).not.toBe(seedBefore);
-    await expect(read.burn()).rejects.toThrow(/inbox_key: burn is not legal/);
-    await expect(
+    assert.notEqual(h.secrets["secretInboxSeed"], seedBefore);
+    await assert.rejects(read.burn(), {
+      message: /inbox_key: burn is not legal/,
+    });
+    await assert.rejects(
       readSealed(h.spec, "accept", text, h.deps, { kind: "names" }),
-    ).rejects.toThrow(/not sealed to this host's open inbox/);
+      { message: /not sealed to this host's open inbox/ },
+    );
   });
 
   it("a text read and not burned leaves the key, so the same text opens again", async () => {
@@ -91,9 +96,10 @@ describe("the inbox key through readSealed", () => {
     const text = await sealedBatch(publicKey, { npmToken: "tok" });
     const seed = h.secrets["secretInboxSeed"];
     await readSealed(h.spec, "accept", text, h.deps, { kind: "names" });
-    expect(h.secrets["secretInboxSeed"]).toBe(seed);
-    await expect(
-      readSealed(h.spec, "accept", text, h.deps, { kind: "names" }),
-    ).resolves.toBeDefined();
+    assert.equal(h.secrets["secretInboxSeed"], seed);
+    assert.notEqual(
+      await readSealed(h.spec, "accept", text, h.deps, { kind: "names" }),
+      undefined,
+    );
   });
 });

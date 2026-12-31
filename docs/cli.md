@@ -45,8 +45,8 @@ The verbs follow the same rules, so what you learn from one holds for the next:
 | `board`, `login`, `logout`, `whoami`, `token`, `hook`, `mcp`, `agent`, `pod <verb>`                                                                                                                                                                                                          | the board client (`packages/coordinator`)      | anywhere, pods too   |
 | `ready`, `status`, `change`, `doctor`, `version`, `help`                                                                                                                                                                                                                                     | both ([Status and doctor](#status-and-doctor)) | anywhere             |
 
-A pod carries no engine: there an engine verb says so and exits `2`. The two parts are also commands of
-their own, `orchestrator` and `coordinator`, for one more release; after it, `hq` is the only one.
+A pod carries no engine: there an engine verb says so and exits `2`. `hq` is the only command of the
+two parts.
 
 The docs write `hq`, the command the installer below leaves on your machine. Where it is not installed, `pnpm hq <verb>` from
 the folder of your HQ is the same command; the pages an agent follows there write that. In a repository that holds an HQ and is not a copy of `hq`, run
@@ -296,7 +296,7 @@ hq replicator publish --dir <export> --tag <tag> --remote <url> [--mode push|bra
 Turns one release of a repository into a copy for another owner, checks it and publishes it. A
 repository declares the targets (its replicas) in `orchestrator.config.ts`, and the rendered
 `replicas.yml` runs the four verbs for each one on a release ([Replicas](replicas.md)). The
-mechanism is plain Node with no dependency (`packages/orchestrator/replicator`), so every copy
+mechanism is plain Node with no dependency (`packages/orchestrator/src/replicator`), so every copy
 carries it, and each verb passes its arguments to the file of the same name with the same streams
 and exit code.
 

@@ -2,7 +2,7 @@
 // its SUBJECT's own rows and nobody else's, and no integration's; the gateway itself uses one integration for the person
 // who asks (src/integrations). A token never leaves for anywhere else.
 import { authStore } from "../auth/client.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { discover } from "./discovery.ts";
 import { refreshTokens } from "./oauth.ts";
 import { abandon } from "./revoke.ts";

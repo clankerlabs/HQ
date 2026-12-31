@@ -1,9 +1,11 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   bumpPrEffects,
   bumpPrLifecycle,
   bumpPrStateOf,
-} from "../src/fleet/bump-pr-lifecycle.js";
+} from "../src/fleet/bump-pr-lifecycle.ts";
 
 describe("the bump pull request lifecycle: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -36,29 +38,30 @@ describe("the bump pull request lifecycle: every (state, event) pair is decided"
         branch_deleted: { to: "absent" },
       },
     });
-    expect(pairs).toBe(12);
+    assert.equal(pairs, 12);
   });
 
   it("is derived from what GitHub shows, and an open pull request wins over its branch", () => {
-    expect(bumpPrStateOf({ openPull: false, branch: false })).toBe("absent");
-    expect(bumpPrStateOf({ openPull: false, branch: true })).toBe(
+    assert.equal(bumpPrStateOf({ openPull: false, branch: false }), "absent");
+    assert.equal(
+      bumpPrStateOf({ openPull: false, branch: true }),
       "branch_only",
     );
-    expect(bumpPrStateOf({ openPull: true, branch: true })).toBe("open");
-    expect(bumpPrStateOf({ openPull: true, branch: false })).toBe("open");
+    assert.equal(bumpPrStateOf({ openPull: true, branch: true }), "open");
+    assert.equal(bumpPrStateOf({ openPull: true, branch: false }), "open");
   });
 
   it("names the writes a run owes: a branch is created once and reset ever after, an open pull request gets none", () => {
-    expect(bumpPrEffects("absent")).toEqual([
+    assert.deepEqual(bumpPrEffects("absent"), [
       "create-branch",
       "write-files",
       "open-pull",
     ]);
-    expect(bumpPrEffects("branch_only")).toEqual([
+    assert.deepEqual(bumpPrEffects("branch_only"), [
       "reset-branch",
       "write-files",
       "open-pull",
     ]);
-    expect(bumpPrEffects("open")).toEqual([]);
+    assert.deepEqual(bumpPrEffects("open"), []);
   });
 });

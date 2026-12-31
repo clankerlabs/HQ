@@ -1,35 +1,35 @@
-import { BUILD_KEYS } from "../../devcontainer/ordinary.js";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ActionNeededError } from "../../action-needed.js";
-import { parseJsonc } from "../../devcontainer/jsonc.js";
-import { readDevcontainer } from "../../devcontainer/read.js";
-import type { ResolvedManifest } from "../../schema/resolved.js";
-import { FEATURES_SRC } from "../../egress/sources.js";
+import { sha256 } from "../../shared/values.ts";
+import { BUILD_KEYS } from "../../devcontainer/ordinary.ts";
+import { ActionNeededError } from "../../shared/action-needed.ts";
+import { parseJsonc } from "../../devcontainer/jsonc.ts";
+import { readDevcontainer } from "../../devcontainer/read.ts";
+import type { ResolvedManifest } from "../../schema/resolved.ts";
+import { FEATURES_SRC } from "../../egress/sources.ts";
 import {
   installOrder,
   optionWords,
   readFeatureManifest,
   type FeatureManifest,
-} from "../../features/build.js";
+} from "../../features/build.ts";
 import {
   parseFeatures,
   type FeatureName,
   type FeatureRequest,
-} from "../../features/catalog.js";
-import type { FleetTarget } from "../../fleet/list.js";
-import { isSha } from "../../schema/fleet.js";
-import { ENV_NAME } from "../../container/minted.js";
+} from "../../features/catalog.ts";
+import type { FleetTarget } from "../../fleet/list.ts";
+import { isSha } from "../../schema/fleet.ts";
+import { ENV_NAME } from "../../container/minted.ts";
 import {
   computedEnvFor,
   redisExports,
   s3Exports,
-} from "../../container/env.js";
-import { wantsRedisRest } from "../../pod/build.js";
-import { credentialsOf, type InPlaceSwap } from "./credentials.js";
-import { placeholdersIn, renderTemplate } from "../../template.js";
-import { inPlaceHow } from "./features.js";
+} from "../../container/env.ts";
+import { wantsRedisRest } from "../../pod/build.ts";
+import { credentialsOf, type InPlaceSwap } from "./credentials.ts";
+import { placeholdersIn, renderTemplate } from "../../schema/template.ts";
+import { inPlaceHow } from "./features.ts";
 
 /**
  * THE IN-PLACE MODEL: what one sandbox has to be, read from the fleet and from each repository's own
@@ -560,11 +560,7 @@ export function buildInPlaceModel(input: BuildInPlaceInput): InPlaceModel {
     steps.push({
       name: req.name,
       words: w,
-      hash: crypto
-        .createHash("sha256")
-        .update(JSON.stringify([own, w]))
-        .digest("hex")
-        .slice(0, 12),
+      hash: sha256(JSON.stringify([own, w])).slice(0, 12),
       node: how.node === true,
       apt: [...(how.apt ?? [])],
       usedBy: by,

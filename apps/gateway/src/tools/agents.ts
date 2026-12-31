@@ -2,9 +2,10 @@
 //
 // HOLDING AGENTS TO SOME APPS. The server keeps such a list under a name (AGENTS_LIST) and checks every call against it, so
 // a change to a list holds from the next call. An app is in it with the person's own accounts, as it names them.
+import { isObject } from "@clankerlabs/common/core/values";
 import { clean } from "../shared/fields.ts";
 import { fail, json, noContent } from "../shared/http.ts";
-import { at, isObject, type JsonObject, list, string } from "../shared/json.ts";
+import { at, type JsonObject, list, string } from "../shared/json.ts";
 import {
   AGENTS_LIST,
   agentsList,

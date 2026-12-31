@@ -1,5 +1,6 @@
-import * as crypto from "node:crypto";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
+import { messageOf } from "@clankerlabs/common/core/values";
+import { sha256 } from "../../shared/values.ts";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
 
 /**
  * The S3 credential for R2, derived from the Cloudflare token this host already has
@@ -53,7 +54,7 @@ export interface R2Credential {
 
 /** The S3 secret access key for a token value — Cloudflare's own derivation. */
 export function secretFromTokenValue(value: string): string {
-  return crypto.createHash("sha256").update(value, "utf8").digest("hex");
+  return sha256(value);
 }
 
 interface CfResponse<T> {
@@ -119,6 +120,6 @@ export async function r2CredentialFromToken(
     }
   }
   throw new Error(
-    `${last instanceof Error ? last.message : String(last)}. Without the token's id no S3 access key id can be derived: check that the token is active and belongs to the account ${args.accountId}, or to a person in it.`,
+    `${messageOf(last)}. Without the token's id no S3 access key id can be derived: check that the token is active and belongs to the account ${args.accountId}, or to a person in it.`,
   );
 }

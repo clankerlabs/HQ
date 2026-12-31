@@ -1,5 +1,5 @@
-import type { HostSpec } from "../../schema/host.js";
-import type { ProviderContext } from "../context.js";
+import type { HostSpec } from "../../schema/host.ts";
+import type { ProviderContext } from "../context.ts";
 
 /**
  * THE INBOUND RULES OF A HOST, vendor-neutral: what a cloud's firewall (a

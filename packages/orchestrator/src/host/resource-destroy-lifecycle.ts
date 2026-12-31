@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * `resources destroy --host <id> --name <resource>`: the only path that deletes a shared backend, as
@@ -17,7 +17,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  * The context says what the resource is: a `bucket` is emptied (`empty`), a `database` has nothing to
  * empty (`nothing_to_empty`), and the other event is refused for it.
  */
-export const resourceDestroy = defineLifecycle<
+export const resourceDestroyLifecycle = defineLifecycle<
   "declared" | "unprotected" | "gated" | "emptied" | "deleted",
   "unprotect" | "gate" | "empty" | "nothing_to_empty" | "delete",
   { kind: "bucket" | "database" }

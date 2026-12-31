@@ -1,7 +1,8 @@
+import { isObject } from "@clankerlabs/common/core/values";
 import {
   TAILSCALE_MIN_VERSION,
   tailscaleVersionAtLeast,
-} from "../tailscale-pin.js";
+} from "../host/tailscale-pin.ts";
 
 /**
  * Is a connection's key exchange the hybrid post-quantum one? Read from `tailscale status --json`.
@@ -89,9 +90,7 @@ const peerName = (p: StatusPeer): string =>
 function parse(output: string): Status | undefined {
   try {
     const v: unknown = JSON.parse(output);
-    return v && typeof v === "object" && !Array.isArray(v)
-      ? (v as Status)
-      : undefined;
+    return isObject(v) ? (v as Status) : undefined;
   } catch {
     return undefined;
   }

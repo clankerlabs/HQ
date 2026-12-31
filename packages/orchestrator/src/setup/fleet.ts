@@ -2,25 +2,25 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { devcontainersIn } from "../devcontainer/find.js";
-import { cloneFailed, fleetClone, renderClone } from "../fleet/clone.js";
-import { FLEET_DIR, FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.js";
-import { devcontainerOf, loadHqFleet, type HqFleet } from "../fleet/list.js";
-import { parseFleetText } from "../fleet/read.js";
-import { initFleet, type InitFleetOptions } from "../init-fleet.js";
-import { ENGINE_VERSION } from "../engine-range.js";
-import { fleetInitOptions } from "../init-verbs.js";
-import { REPLICA, replicaRoot } from "../replica.js";
-import { spliceEntry, unifiedDiff } from "../repo-new.js";
-import { ANTIGRAVITY_FILE } from "../runtime/in-place/render.js";
-import { sandboxSetupVerb } from "../runtime/in-place/verb.js";
+import { devcontainersIn } from "../devcontainer/find.ts";
+import { cloneFailed, fleetClone, renderClone } from "../fleet/clone.ts";
+import { FLEET_DIR, FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.ts";
+import { devcontainerOf, loadHqFleet, type HqFleet } from "../fleet/list.ts";
+import { parseFleetText } from "../fleet/read.ts";
+import { initFleet, type InitFleetOptions } from "../init/init-fleet.ts";
+import { ENGINE_VERSION } from "../replica/engine-range.ts";
+import { fleetInitOptions } from "../commands/init.ts";
+import { REPLICA, replicaRoot } from "../replica/replica.ts";
+import { spliceEntry, unifiedDiff } from "../init/repo-new.ts";
+import { ANTIGRAVITY_FILE } from "../runtime/in-place/render.ts";
+import { sandboxSetupVerb } from "../commands/sandbox.ts";
 import {
   DEFAULT_DEVCONTAINER_PATH,
   memberName,
   normaliseRepoUrl,
-} from "../schema/fleet.js";
-import { GITHUB_REPO_PATTERN } from "../schema/refs.js";
-import { emit, UsageError, type VerbContext } from "../verb-io.js";
+} from "../schema/fleet.ts";
+import { GITHUB_REPO_PATTERN } from "../schema/refs.ts";
+import { emit, UsageError, type VerbContext } from "../commands/context.ts";
 
 /**
  * `setup fleet --repo <owner/name> … (--users <login,…> | --org <organisation>) [--write]`: several

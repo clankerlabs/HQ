@@ -1,11 +1,11 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "pages/_worker.js",
+    "pages/_worker.ts",
     "brands/*/theme.css",
     "e2e/*.ts",
-    "src/*.test.ts",
+    "test/*.test.ts",
     "src/sw.js",
-    "test-support/*.mjs"
+    "test/*.mjs"
   ]
 }

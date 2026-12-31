@@ -4,20 +4,23 @@
  * client: one client exhausting its quota, flooding its queue or failing its
  * webhook leaves the other 24 untouched.
  */
-import { WEBHOOK_HEADERS, webhookCanonical } from "../src/mail/contract.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { WEBHOOK_HEADERS, webhookCanonical } from "../src/mail/contract.ts";
 import {
   seedFrom,
   sha256Hex,
   signingKeyFromSeed,
   verify,
-} from "../src/mail/crypto.js";
+} from "../src/mail/crypto.ts";
 import {
   SIGNING_SEED,
   clientRecord,
   bodyOf,
   harness,
   inboundMessage,
-} from "./helpers/mail-fakes.js";
+} from "./helpers/mail-fakes.ts";
 
 const N = 25;
 const apps = Array.from(
@@ -62,20 +65,21 @@ async function fleet() {
 describe(`${N} clients in one service`, () => {
   it("each client's form, mail and signed webhook land with that client only", async () => {
     const { h, submit } = await fleet();
-    for (const app of apps) expect((await submit(app, 1)).status).toBe(202);
-    expect(h.outbox).toHaveLength(N);
+    for (const app of apps) assert.equal((await submit(app, 1)).status, 202);
+    assert.equal(h.outbox.length, N);
     const pub = (await signingKeyFromSeed(await seedFrom(SIGNING_SEED)))
       .publicKey;
     for (const app of apps) {
       const mails = h.outbox.filter((m) => m.to === `team@${app}.example`);
-      expect(mails).toHaveLength(1);
-      expect(mails[0]!.from.name).toBe(`App ${app}`);
-      expect(mails[0]!.replyTo).toBe(`p1@${app}-co.example`);
+      assert.equal(mails.length, 1);
+      assert.equal(mails[0]!.from.name, `App ${app}`);
+      assert.equal(mails[0]!.replyTo, `p1@${app}-co.example`);
       const hooks = h.fetch.to(`https://hooks.${app}.example/`);
-      expect(hooks).toHaveLength(1);
+      assert.equal(hooks.length, 1);
       const body = JSON.parse(hooks[0]!.body);
-      expect(body.clientId).toBe(`${app}.production`);
-      expect(hooks[0]!.body).not.toMatch(
+      assert.equal(body.clientId, `${app}.production`);
+      assert.doesNotMatch(
+        hooks[0]!.body,
         new RegExp(apps.filter((a) => a !== app).join("|")),
       );
       const ok = await verify(
@@ -87,10 +91,11 @@ describe(`${N} clients in one service`, () => {
         ),
         hooks[0]!.headers[WEBHOOK_HEADERS.signature]!,
       );
-      expect(ok).toBe(true);
+      assert.equal(ok, true);
     }
     // One Durable Object per client: no shared counter anywhere.
-    expect([...h.ns.objects.keys()].sort()).toEqual(
+    assert.deepEqual(
+      [...h.ns.objects.keys()].sort(),
       apps.map((a) => `${a}.production`),
     );
   });
@@ -99,15 +104,15 @@ describe(`${N} clients in one service`, () => {
     const { submit } = await fleet();
     const noisy = apps[7]!;
     for (let n = 1; n <= 3; n++)
-      expect((await submit(noisy, n)).status).toBe(202);
+      assert.equal((await submit(noisy, n)).status, 202);
     for (let n = 4; n <= 10; n++) {
       const r = await submit(noisy, n);
-      expect(r.status).toBe(429);
-      expect((await bodyOf(r)).error.code).toBe("QUOTA_EXCEEDED");
+      assert.equal(r.status, 429);
+      assert.equal((await bodyOf(r)).error.code, "QUOTA_EXCEEDED");
     }
     // The same address, at every other client: accepted.
     for (const app of apps.filter((a) => a !== noisy))
-      expect((await submit(app, 1)).status).toBe(202);
+      assert.equal((await submit(app, 1)).status, 202);
 
     // A client's own per-address limit does not follow the address elsewhere.
     const strict = harness();
@@ -130,10 +135,10 @@ describe(`${N} clients in one service`, () => {
           "cf-connecting-ip": "192.0.2.99",
         },
       );
-    expect((await post(apps[0]!, 1)).status).toBe(202);
-    expect((await post(apps[0]!, 2)).status).toBe(429);
+    assert.equal((await post(apps[0]!, 1)).status, 202);
+    assert.equal((await post(apps[0]!, 2)).status, 429);
     for (const app of apps.slice(1))
-      expect((await post(app, 1)).status).toBe(202);
+      assert.equal((await post(app, 1)).status, 202);
   });
 
   it("send quotas and tokens are per client: a token works for its own client only", async () => {
@@ -147,15 +152,16 @@ describe(`${N} clients in one service`, () => {
         },
       );
     for (const app of apps) {
-      expect((await send(app, app)).status).toBe(200);
-      expect((await send(app, apps[(apps.indexOf(app) + 1) % N]!)).status).toBe(
+      assert.equal((await send(app, app)).status, 200);
+      assert.equal(
+        (await send(app, apps[(apps.indexOf(app) + 1) % N]!)).status,
         401,
       );
     }
-    expect((await send(apps[0]!, apps[0]!)).status).toBe(200);
-    expect((await send(apps[0]!, apps[0]!)).status).toBe(429);
+    assert.equal((await send(apps[0]!, apps[0]!)).status, 200);
+    assert.equal((await send(apps[0]!, apps[0]!)).status, 429);
     for (const app of apps.slice(1))
-      expect((await send(app, app)).status).toBe(200);
+      assert.equal((await send(app, app)).status, 200);
   });
 
   it("one client's failing webhook queues retries in its own object only", async () => {
@@ -169,7 +175,7 @@ describe(`${N} clients in one service`, () => {
     for (const app of apps) {
       const { storage } = h.ns.object(`${app}.production`);
       const jobs = [...storage.data.keys()].filter((k) => k.startsWith("job:"));
-      expect(jobs).toHaveLength(app === broken ? 1 : 0);
+      assert.equal(jobs.length, app === broken ? 1 : 0);
     }
   });
 
@@ -181,12 +187,12 @@ describe(`${N} clients in one service`, () => {
         "Subject: hi\r\n\r\nhello",
       );
       await h.service.email(m.message, h.env);
-      expect(m.forwarded).toEqual([`team@${app}.example`]);
+      assert.deepEqual(m.forwarded, [`team@${app}.example`]);
     }
     for (const app of apps) {
       const hooks = h.fetch.to(`https://hooks.${app}.example/`);
-      expect(hooks).toHaveLength(1);
-      expect(JSON.parse(hooks[0]!.body)).toMatchObject({
+      assert.equal(hooks.length, 1);
+      assertParts(JSON.parse(hooks[0]!.body), {
         kind: "inbound",
         clientId: `${app}.production`,
         text: "hello",
@@ -198,6 +204,6 @@ describe(`${N} clients in one service`, () => {
     const { h, submit } = await fleet();
     for (let round = 0; round < 3; round++)
       for (const app of apps) await submit(app, round + 1);
-    expect(h.kv.reads).toBe(N);
+    assert.equal(h.kv.reads, N);
   });
 });

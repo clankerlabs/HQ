@@ -1,11 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fetchTextVia } from "../container/fleet-sync.js";
-import { FLEET_FILE, resolveFleetFile } from "../fleet/fleet-file.js";
-import { parseFleetText } from "../fleet/read.js";
-import type { HostSpec } from "../schema/host.js";
-import { readGatewayConnect } from "./connect.js";
-import type { HostEngineDeps, HostVerbOptions } from "./engine.js";
+import { fetchTextVia } from "../container/fleet-sync.ts";
+import { FLEET_FILE, resolveFleetFile } from "../fleet/fleet-file.ts";
+import { parseFleetText } from "../fleet/read.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { readGatewayConnect } from "./connect.ts";
+import type { HostEngineDeps, HostVerbOptions } from "./deps.ts";
 
 /**
  * What a host with a `gateway:` block reads from the fleet before it is brought up or converged: the

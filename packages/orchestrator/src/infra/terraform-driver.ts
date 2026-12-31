@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { TerraformStage } from "../index.js";
-import { ActionNeededError } from "../action-needed.js";
-import { TERRAFORM_URN } from "../host/engine.js";
-import { runnerIdentityToken } from "../providers/state/aws-oidc.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
+import type { TerraformStage } from "../index.ts";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { TERRAFORM_URN } from "../host/stack.ts";
+import { runnerIdentityToken } from "../providers/state/aws-oidc.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
 import {
   assertStateKept,
   assertVersion,
@@ -14,15 +14,15 @@ import {
   terraformOutputs,
   type TerraformChange,
   type TerraformRun,
-} from "../providers/terraform-run.js";
+} from "../providers/terraform-run.ts";
 import {
   StageDriver,
   type DiffEvent,
   type DriverOptions,
   type ExportedState,
-} from "./driver.js";
-import { ENV_FILE_VARIABLE, parseEnvOutput } from "./env-file.js";
-import type { SecretStore } from "./secret-store.js";
+} from "./driver.ts";
+import { ENV_FILE_VARIABLE, parseEnvOutput } from "./env-file.ts";
+import type { SecretStore } from "./secret-store.ts";
 
 /**
  * A stage whose infrastructure is a Terraform folder (`terraform(ctx)` in the config). The folder's backend holds
@@ -131,8 +131,11 @@ export class TerraformDriver extends StageDriver {
   /** The stage's workspace was deleted with it: opening it again would make it. */
   private gone = false;
 
-  constructor(protected override readonly o: TerraformDriverOptions) {
+  protected override readonly o: TerraformDriverOptions;
+
+  constructor(o: TerraformDriverOptions) {
     super(o, o.secrets);
+    this.o = o;
   }
 
   private file(name: string): string {
@@ -307,7 +310,10 @@ export class TerraformDriver extends StageDriver {
    * asks for no step is no drift, as Terraform itself says ("No changes"): a provider fills in what the folder
    * leaves open (`labels`, a list the other side of a relation keeps) at the first read after an apply.
    */
-  async drift(): Promise<{ changed: DiffEvent[]; differs: DiffEvent[] }> {
+  override async drift(): Promise<{
+    changed: DiffEvent[];
+    differs: DiffEvent[];
+  }> {
     const { file, stage, plan } = await this.plan();
     fs.rmSync(file, { force: true });
     const differs = this.steps(plan.resource_changes, stage);

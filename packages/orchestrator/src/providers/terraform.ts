@@ -2,18 +2,18 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
-import { ActionNeededError } from "../action-needed.js";
-import { sshSettings, type HostSpec } from "../schema/host.js";
-import { SSH_ADDRESS_PATTERN, secretName } from "../schema/refs.js";
-import { sharedMasker } from "./secrets/mask.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { sshSettings, type HostSpec } from "../schema/host.ts";
+import { SSH_ADDRESS_PATTERN, secretName } from "../schema/refs.ts";
+import { sharedMasker } from "./secrets/mask.ts";
 import {
   execMachineName,
   sameIdentity,
   type ExecContext,
   type ExecIdentity,
   type ExecMachine,
-} from "./machine/exec.js";
-import { readTerraformFolder } from "./terraform-folder.js";
+} from "./machine/exec.ts";
+import { readTerraformFolder } from "./terraform-folder.ts";
 import {
   assertStateKept,
   assertVersion,
@@ -25,7 +25,7 @@ import {
   type TerraformProcess,
   type TerraformResult,
   type TerraformRun,
-} from "./terraform-run.js";
+} from "./terraform-run.ts";
 
 /**
  * The Terraform folders of a host (`terraform` in its spec): one can declare the host's server

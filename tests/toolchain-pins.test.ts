@@ -7,12 +7,13 @@
  * `engines` field names, not the newest release: types for Node 24 compile calls a
  * Node 22 process does not have.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-
-const ROOT = path.resolve(__dirname, "..");
+import { tempDir } from "@clankerlabs/common/testing";
+import { ROOT } from "./helpers/repository.ts";
 
 interface Manifest {
   name?: string;
@@ -54,9 +55,12 @@ describe("toolchain pins", () => {
   const all = manifests();
 
   it("reads the root and every workspace (not vacuous)", () => {
-    expect(Object.keys(all).length).toBeGreaterThanOrEqual(2);
-    expect(Object.keys(shared(all))).toEqual(
-      expect.arrayContaining(["@types/node", "tsx", "typescript"]),
+    assert.ok(Object.keys(all).length >= 2);
+    assert.deepEqual(
+      ["@types/node", "typescript"].filter(
+        (x) => !Object.keys(shared(all)).includes(x),
+      ),
+      [],
     );
   });
 
@@ -64,21 +68,18 @@ describe("toolchain pins", () => {
     const split = Object.entries(shared(all))
       .filter(([, w]) => new Set(Object.values(w)).size > 1)
       .map(([name, w]) => `${name}: ${JSON.stringify(w)}`);
-    expect(split).toEqual([]);
+    assert.deepEqual(split, []);
   });
 
-  it("pins @types/node and tsx exactly", () => {
+  it("pins @types/node exactly", () => {
     const loose: string[] = [];
     for (const [where, m] of Object.entries(all)) {
       const deps = { ...m.devDependencies, ...m.dependencies };
-      for (const name of ["@types/node", "tsx"]) {
-        const r = deps[name];
-        if (r !== undefined && !/^\d+\.\d+\.\d+$/.test(r)) {
-          loose.push(`${where}: ${name}@${r}`);
-        }
-      }
+      const r = deps["@types/node"];
+      if (r !== undefined && !/^\d+\.\d+\.\d+$/.test(r))
+        loose.push(`${where}: @types/node@${r}`);
     }
-    expect(loose).toEqual([]);
+    assert.deepEqual(loose, []);
   });
 
   it("types the Node major the engines field names", () => {
@@ -94,14 +95,14 @@ describe("toolchain pins", () => {
         );
       }
     }
-    expect(wrong).toEqual([]);
+    assert.deepEqual(wrong, []);
   });
 
   it("names no npm engine: pnpm is the one package manager", () => {
     const named = Object.entries(all)
       .filter(([, m]) => m.engines?.npm !== undefined)
       .map(([where]) => where);
-    expect(named).toEqual([]);
+    assert.deepEqual(named, []);
   });
 
   it("the control: a split version would be reported", () => {
@@ -110,17 +111,17 @@ describe("toolchain pins", () => {
       b: { devDependencies: { x: "^1.0.0" } },
     };
     const w = shared(fake)["x"];
-    expect(new Set(Object.values(w ?? {})).size).toBe(2);
+    assert.equal(new Set(Object.values(w ?? {})).size, 2);
   });
 });
 
 /**
- * `scripts/audit.mjs` (security review, section 4): `pnpm audit` over the root and the
+ * `scripts/audit.ts` (security review, section 4): `pnpm audit` over the root and the
  * three standalone units, and the engine's pinned images, with an allow-list that must explain every advisory it lets
  * through. EXECUTED here on captured `pnpm audit --json` documents (`--fixture`), so the
  * test needs no network.
  */
-const SCRIPT = path.join(ROOT, "scripts", "audit.mjs");
+const SCRIPT = path.join(ROOT, "scripts", "audit.ts");
 
 type Row = { ghsa: string; severity: string; pkg: string };
 const doc = (rows: Row[]) =>
@@ -142,7 +143,7 @@ const doc = (rows: Row[]) =>
   });
 
 const run = (fixtures: Record<string, Row[]>, extra: string[] = []) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "audit-"));
+  const dir = tempDir("audit-");
   const args = [SCRIPT, ...extra];
   for (const [unit, rows] of Object.entries(fixtures)) {
     const f = path.join(dir, `${unit.replace(/\W/g, "_")}.json`);
@@ -162,10 +163,7 @@ const EXPLAINED: Row = {
 };
 
 const ALLOW = (() => {
-  const file = path.join(
-    fs.mkdtempSync(path.join(os.tmpdir(), "audit-allow-")),
-    "allow.json",
-  );
+  const file = path.join(tempDir("audit-allow-"), "allow.json");
   fs.writeFileSync(
     file,
     JSON.stringify({
@@ -184,22 +182,22 @@ const ALLOW = (() => {
   return file;
 })();
 
-describe("scripts/audit.mjs", () => {
+describe("scripts/audit.ts", () => {
   it("an unexplained advisory of high or worse fails and is named; a lower one does not", () => {
     const bad = run({
       ".": [{ ghsa: "GHSA-xxxx-yyyy-zzzz", severity: "high", pkg: "left-pad" }],
     });
-    expect(bad.status).toBe(1);
-    expect(bad.err).toContain("GHSA-xxxx-yyyy-zzzz left-pad");
-    expect(bad.err).toContain("scripts/audit-allow.json");
+    assert.equal(bad.status, 1);
+    assert.ok(bad.err.includes("GHSA-xxxx-yyyy-zzzz left-pad"), bad.err);
+    assert.ok(bad.err.includes("scripts/audit-allow.json"), bad.err);
     const low = run({
       ".": [
         { ghsa: "GHSA-xxxx-yyyy-zzzz", severity: "moderate", pkg: "left-pad" },
       ],
     });
-    expect(low.status).toBe(0);
+    assert.equal(low.status, 0);
     // ...unless the level is lowered.
-    expect(
+    assert.equal(
       run(
         {
           ".": [
@@ -212,34 +210,39 @@ describe("scripts/audit.mjs", () => {
         },
         ["--audit-level", "moderate"],
       ).status,
-    ).toBe(1);
+      1,
+    );
   });
 
   it("an advisory the allow-list explains passes, for its own unit and package only", () => {
     const withAllow = ["--allow-file", ALLOW];
     const ok = run({ "apps/site": [EXPLAINED] }, ["--verbose", ...withAllow]);
-    expect(ok.status).toBe(0);
-    expect(ok.out).toContain("allowed GHSA-26w7-cxv4-gfx2 astro");
+    assert.equal(ok.status, 0);
+    assert.ok(ok.out.includes("allowed GHSA-26w7-cxv4-gfx2 astro"), ok.out);
     // the same id in a unit the entry does not name, or another package, is not explained
-    expect(run({ "apps/client": [EXPLAINED] }, withAllow).status).toBe(1);
-    expect(
+    assert.equal(run({ "apps/client": [EXPLAINED] }, withAllow).status, 1);
+    assert.equal(
       run({ "apps/site": [{ ...EXPLAINED, pkg: "other" }] }, withAllow).status,
-    ).toBe(1);
+      1,
+    );
   });
 
   it("the shipped allow-list is valid: every entry has a GHSA id, a package, a reason and a date (a list with none is valid)", () => {
     const list = JSON.parse(
       fs.readFileSync(path.join(ROOT, "scripts", "audit-allow.json"), "utf8"),
     ) as { entries: Record<string, string>[] };
-    expect(Array.isArray(list.entries)).toBe(true);
+    assert.equal(Array.isArray(list.entries), true);
     for (const e of list.entries) {
-      expect(e.id).toMatch(/^GHSA-/);
-      expect(e.package).toBeTruthy();
-      expect((e.reason ?? "").length).toBeGreaterThan(40);
-      expect(e.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      assert.match(e.id!, /^GHSA-/);
+      assert.ok(e.package);
+      assert.ok((e.reason ?? "").length > 40);
+      assert.match(e.date!, /^\d{4}-\d{2}-\d{2}$/);
     }
     // better-auth is on a release that fixes its advisories: no waiver for it remains.
-    expect(list.entries.filter((e) => e.package === "better-auth")).toEqual([]);
+    assert.deepEqual(
+      list.entries.filter((e) => e.package === "better-auth"),
+      [],
+    );
   });
 
   it("loadAllow refuses an entry without a reason or a date, and a malformed file", () => {
@@ -256,8 +259,8 @@ describe("scripts/audit.mjs", () => {
       ],
       { encoding: "utf8" },
     );
-    expect(r.stderr).toBe("");
-    expect(JSON.parse(r.stdout)).toEqual([2, 1, 0]);
+    assert.equal(r.stderr, "");
+    assert.deepEqual(JSON.parse(r.stdout), [2, 1, 0]);
   });
 
   it("an allow-list entry for a unit the tree does not carry is not reported stale", () => {
@@ -276,9 +279,9 @@ describe("scripts/audit.mjs", () => {
       ],
       { encoding: "utf8" },
     );
-    expect(r.stderr).toBe("");
+    assert.equal(r.stderr, "");
     // The entry of the absent unit is left out; one that names no unit, or a unit that is here, still is reported.
-    expect(JSON.parse(r.stdout)).toEqual(["GHSA-a-b", "GHSA-e-f"]);
+    assert.deepEqual(JSON.parse(r.stdout), ["GHSA-a-b", "GHSA-e-f"]);
   });
 
   it("the pinned container images are read against the Go vulnerability database, and an image without a row is refused", () => {
@@ -287,7 +290,7 @@ describe("scripts/audit.mjs", () => {
       [
         "--input-type=module",
         "-e",
-        `import { PROGRAMS, advisoryFor, auditImages, compareVersions, pinnedImages } from ${JSON.stringify(path.join(ROOT, "scripts", "audit-images.mjs"))};
+        `import { PROGRAMS, advisoryFor, auditImages, compareVersions, pinnedImages } from ${JSON.stringify(path.join(ROOT, "scripts", "audit-images.ts"))};
          const M = "github.com/traefik/traefik/v3";
          const entry = (events, custom) => ({
            id: "GO-1", aliases: ["CVE-1", "GHSA-a-b"], summary: "s",
@@ -314,8 +317,8 @@ describe("scripts/audit.mjs", () => {
       ],
       { encoding: "utf8" },
     );
-    expect(r.stderr).toBe("");
-    expect(JSON.parse(r.stdout)).toEqual({
+    assert.equal(r.stderr, "");
+    assert.deepEqual(JSON.parse(r.stdout), {
       two: ["3.6.14", null, "3.7.0-rc.2", null],
       plainWins: null,
       customWins: [null, "no release"],
@@ -330,13 +333,15 @@ describe("scripts/audit.mjs", () => {
   });
 
   it("is a step of `pnpm run verify`, offline-tolerant", () => {
-    const r = spawnSync("node", ["scripts/verify.mjs", "--plan", "--all"], {
+    const r = spawnSync("node", ["scripts/verify.ts", "--plan", "--all"], {
       cwd: ROOT,
       encoding: "utf8",
     });
-    expect(r.stdout).toMatch(/dependency advisories/);
-    expect(
-      fs.readFileSync(path.join(ROOT, "scripts/verify.mjs"), "utf8"),
-    ).toContain('"scripts/audit.mjs", "--allow-offline"');
+    assert.match(r.stdout, /dependency advisories/);
+    assert.ok(
+      fs
+        .readFileSync(path.join(ROOT, "scripts/verify.ts"), "utf8")
+        .includes('"scripts/audit.ts", "--allow-offline"'),
+    );
   });
 });

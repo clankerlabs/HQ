@@ -1,6 +1,6 @@
-import type { HostSpec } from "../../schema/host.js";
-import { buildEgress, PROXY_ENV_NAMES, proxyEnv } from "../../pod/egress.js";
-import { shellQuote } from "../../host/shell.js";
+import type { HostSpec } from "../../schema/host.ts";
+import { buildEgress, PROXY_ENV_NAMES, proxyEnv } from "../../pod/egress.ts";
+import { shellQuote } from "../../host/shell.ts";
 
 /**
  * THE BUILD OF AN IMAGE ON THE MACHINE, as one script (`docker build`). The host's own images are

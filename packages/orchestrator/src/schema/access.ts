@@ -1,19 +1,12 @@
 import { z } from "zod";
-import { GithubLogin, HostnameTemplate } from "./refs.js";
-import { OneLine } from "./safe.js";
+import { GithubLogin, HostnameTemplate } from "./refs.ts";
+import { OneLine } from "./safe.ts";
 
 /**
- * `access` — WHO may hold a container, and how they reach it. One block,
- * two homes:
- *
- *   - the v1 per-repo manifest (`factory.ts`, `access:` at the top level),
- *     kept through its deprecation window;
- *   - the fleet file (`fleet.ts`, `repos[].access`), where it now lives.
- *
- * It moved because the two files have different OWNERS: a repo's `devcontainer.json` is the REPO's, the fleet
- * file is the HOST OWNER's, and "who may hold a container on this host" is
- * the host owner's decision — a repo cannot grant itself a host. The schema
- * is defined once here so both files refuse exactly the same shapes.
+ * `access` — WHO may hold a container, and how they reach it: `repos[].access` of the fleet file
+ * (`fleet.ts`). It is there and not in a repository's `devcontainer.json` because the two files have
+ * different OWNERS: "who may hold a container on this host" is the host owner's decision, and a
+ * repository cannot grant itself a host.
  */
 
 /**

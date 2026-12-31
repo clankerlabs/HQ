@@ -47,8 +47,8 @@
       "why": "no bot opens a pull request: one trunk, the author pushes"
     },
     {
-      "path": "scripts/check-lockfile-registry.mjs",
-      "template": "hq-repo/check-lockfile-registry.mjs.tpl",
+      "path": "scripts/check-lockfile-registry.ts",
+      "template": "hq-repo/check-lockfile-registry.ts.tpl",
       "why": "every lockfile resolves to the public registry; it finds the lockfiles itself, so one copy serves every layout"
     },
     {

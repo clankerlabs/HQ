@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot as SlotPrimitive } from "radix-ui";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 // A button is a label (the theme's `--font-label`, `--label-case`, `--label-tracking`); colour is the signal.
 const buttonVariants = cva(

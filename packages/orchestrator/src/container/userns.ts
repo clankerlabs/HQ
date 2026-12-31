@@ -1,5 +1,5 @@
-import { shellQuote } from "../host/shell.js";
-import { USERNS_BASE_PROBE } from "../host/layout.js";
+import { shellQuote } from "../host/shell.ts";
+import { USERNS_BASE_PROBE } from "../host/layout.ts";
 
 /**
  * Pods on a host whose engine remaps user ids (`security.userns: remap`).

@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * Whether a pod's owner is still allowed to hold it. Offboarding

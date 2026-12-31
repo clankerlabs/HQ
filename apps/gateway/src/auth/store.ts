@@ -1,7 +1,7 @@
 // What the parts of the Auth object (src/auth/object.ts) have in common. Each keeps its own tables and is reached by a
 // typed call: `authStore(env).tokens.verify(token)`.
 import { RpcTarget } from "cloudflare:workers";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 
 /** The object a part belongs to. */
 export interface StoreHost {

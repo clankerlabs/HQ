@@ -1,9 +1,11 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   podDeviceEffects,
   podDeviceLifecycle,
   podDeviceStateOf,
-} from "../../src/container/pod-device-lifecycle.js";
+} from "../../src/container/pod-device-lifecycle.ts";
 
 const dup = {
   to: "stale_duplicate",
@@ -42,20 +44,23 @@ describe("the pod device lifecycle: every (state, event) pair is decided", () =>
         pod_removed: gone,
       },
     });
-    expect(pairs).toBe(15);
+    assert.equal(pairs, 15);
   });
 
   it("reads the state from the record's id and the duplicates seen", () => {
-    expect(podDeviceStateOf({ deviceId: undefined, duplicates: 0 })).toBe(
+    assert.equal(
+      podDeviceStateOf({ deviceId: undefined, duplicates: 0 }),
       "unregistered",
     );
-    expect(podDeviceStateOf({ deviceId: "d1", duplicates: 0 })).toBe(
+    assert.equal(
+      podDeviceStateOf({ deviceId: "d1", duplicates: 0 }),
       "registered",
     );
-    expect(podDeviceStateOf({ deviceId: "d1", duplicates: 2 })).toBe(
+    assert.equal(
+      podDeviceStateOf({ deviceId: "d1", duplicates: 2 }),
       "stale_duplicate",
     );
-    expect(podDeviceEffects("registered", "pod_removed")).toEqual([
+    assert.deepEqual(podDeviceEffects("registered", "pod_removed"), [
       "remove-by-id",
       "remove-by-name",
     ]);

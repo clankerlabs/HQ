@@ -1,7 +1,7 @@
 import * as pulumi from "@pulumi/pulumi";
-import type { ProviderContext } from "../context.js";
-import { AWS_PROVIDER_VERSION } from "../machine/aws.js";
-import { RawResource } from "../raw.js";
+import type { ProviderContext } from "../context.ts";
+import { AWS_PROVIDER_VERSION } from "../machine/aws.ts";
+import { RawResource } from "../raw.ts";
 
 /**
  * `dns.provider: route53` — ONE wildcard record per zone, a resource of the

@@ -58,7 +58,10 @@
 set -euo pipefail
 
 M="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
-[ -r "$M" ] || { echo "factory-start: no resolved manifest at $M" >&2; exit 1; }
+[ -r "$M" ] || {
+  echo "factory-start: no resolved manifest at $M" >&2
+  exit 1
+}
 REPO_DIR="$(jq -er '.repo.path' "$M")"
 ENV_FILE="$(jq -er '.env.file' "$M")"
 case "$ENV_FILE" in /*) ENV_PATH="$ENV_FILE" ;; *) ENV_PATH="$REPO_DIR/$ENV_FILE" ;; esac
@@ -85,19 +88,20 @@ ME="$(jq -r '.repo.name' "$M" 2>/dev/null || true)"
 # resolving from repo.path: the same directory, mounted twice.
 WORK_DIR="$REPO_DIR"
 IN_POD=0
-if [ -r "$POD" ] && own="$(jq -er --arg me "$ME" --arg ws "$WORKSPACES_DIR" '.repos[]? | select(.name == $me) | (.path // ($ws + "/" + .name))' "$POD" 2>/dev/null)"; then
-  WORK_DIR="$own"; SESSION="$ME"; IN_POD=1
+if [ -r "$POD" ] && own="$(jq -er --arg me "$ME" '.repos[]? | select(.name == $me) | .path' "$POD" 2>/dev/null)"; then
+  WORK_DIR="$own"
+  SESSION="$ME"
+  IN_POD=1
 fi
 
 # factory_sibling_repos FILE ME -- "name<TAB>path<TAB>kind" per repo of the
 # pod other than this member (ME = this member's repo.name): container
 # members first, in record order, then workspaces. Every repo is a
 # directory of the shared root (a member's checkout is a sibling
-# at `/workspace/<name>` in every member); a record an older engine wrote
-# carries no path on container rows, hence the fallback.
+# at `/workspace/<name>` in every member).
 factory_sibling_repos() {
   [ -r "$1" ] || return 0
-  jq -r --arg me "$2" --arg ws "$WORKSPACES_DIR" '[.repos[]? | select(.name != $me)] | sort_by(if .kind == "container" then 0 else 1 end) | .[] | [.name, (.path // ($ws + "/" + .name)), .kind] | @tsv' "$1" 2>/dev/null || true
+  jq -r --arg me "$2" '[.repos[]? | select(.name != $me)] | sort_by(if .kind == "container" then 0 else 1 end) | .[] | [.name, .path, .kind] | @tsv' "$1" 2>/dev/null || true
 }
 
 # factory_procfile_entries FILE -- "name<TAB>command" per entry; blank lines
@@ -106,13 +110,15 @@ factory_sibling_repos() {
 factory_procfile_entries() {
   local line svc cmd
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in ""|\#*) continue ;; esac
+    case "$line" in "" | \#*) continue ;; esac
     case "$line" in *:*) ;; *) continue ;; esac
-    svc="${line%%:*}"; cmd="${line#*:}"; cmd="${cmd# }"
+    svc="${line%%:*}"
+    cmd="${line#*:}"
+    cmd="${cmd# }"
     svc="$(printf '%s' "$svc" | tr -d '[:space:]')"
     [ -n "$svc" ] || continue
     printf '%s\t%s\n' "$svc" "$cmd"
-  done < "$1"
+  done <"$1"
 }
 
 # window_transition STATE EVENT -- the machine of the header: the next state on
@@ -144,7 +150,7 @@ window_lock_prepare() {
 window_present() {
   local list
   list="$(tmux list-windows -t "$SESSION" -F "#W" 2>/dev/null || true)"
-  printf '%s\n' "$list" | grep -Fqx -- "$1"
+  grep -Fqx -- "$1" <<<"$list"
 }
 
 # sq STRING -- STRING as one single-quoted shell word; a single quote inside it
@@ -153,8 +159,14 @@ sq() {
   local s="$1" q="'" out=""
   while :; do
     case "$s" in
-      *"$q"*) out="$out${s%%"$q"*}'\\''"; s="${s#*"$q"}" ;;
-      *) out="$out$s"; break ;;
+      *"$q"*)
+        out="$out${s%%"$q"*}'\\''"
+        s="${s#*"$q"}"
+        ;;
+      *)
+        out="$out$s"
+        break
+        ;;
     esac
   done
   printf "'%s'" "$out"
@@ -170,9 +182,9 @@ window_run_line() {
 # Reads the watchdog's own state file (its 5th field, the restart epoch): the
 # backoff is not stored twice.
 window_backoff_active() {
-  local f="${2:-${FACTORY_WATCHDOG_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/factory-watchdog-$(id -u)}}/$1" a b c d at now
+  local f="${2:-${FACTORY_WATCHDOG_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/factory-watchdog-$(id -u)}}/$1" at now
   [ -r "$f" ] || return 1
-  read -r a b c d at < "$f" 2>/dev/null || return 1
+  read -r _ _ _ _ at <"$f" 2>/dev/null || return 1
   case "$at" in '' | *[!0-9]* | 0) return 1 ;; esac
   now="$(date +%s)"
   [ $((now - at)) -lt "${3:-${FACTORY_WATCHDOG_BACKOFF:-600}}" ]
@@ -181,9 +193,18 @@ window_backoff_active() {
 # window_state NAME -- the derived state (STARTING is the lock being held, which
 # the holder alone can see).
 window_state() {
-  if ! window_present "$1"; then echo ABSENT; return 0; fi
-  if [ "$(tmux list-panes -t "$SESSION:$1" -F '#{pane_dead}' 2>/dev/null | head -n1)" = "1" ]; then echo STOPPED; return 0; fi
-  if window_backoff_active "$1"; then echo BACKOFF; return 0; fi
+  if ! window_present "$1"; then
+    echo ABSENT
+    return 0
+  fi
+  if [ "$(tmux list-panes -t "$SESSION:$1" -F '#{pane_dead}' 2>/dev/null | head -n1)" = "1" ]; then
+    echo STOPPED
+    return 0
+  fi
+  if window_backoff_active "$1"; then
+    echo BACKOFF
+    return 0
+  fi
   echo RUNNING
 }
 
@@ -221,7 +242,11 @@ window_relaunch() {
 # with the board's channel (`-session`): an agent of its own, never one of the chat agents.
 factory_chat_label() {
   local suffix
-  case "$2" in claude) printf '%s\n' "$1"; return 0 ;; codex) suffix=codex ;; antigravity) suffix=agy ;; session) suffix=session ;; *) return 1 ;; esac
+  case "$2" in claude)
+    printf '%s\n' "$1"
+    return 0
+    ;;
+  codex) suffix=codex ;; antigravity) suffix=agy ;; session) suffix=session ;; *) return 1 ;; esac
   printf '%s-%s\n' "${1:0:24}" "$suffix"
 }
 
@@ -279,7 +304,10 @@ factory_agent_trees() {
 # `Procfile.dev` is the name looked for when the file names none: a repository without one starts its
 # processes from its own hooks (`postStartCommand`), and has no windows. A name that was given must be there.
 if [ ! -f "$PROCFILE" ] && [ "$PROCFILE" = "$REPO_DIR/Procfile.dev" ]; then PROCFILE=/dev/null; fi
-[ -r "$PROCFILE" ] && [ ! -d "$PROCFILE" ] || { echo "factory-start: Procfile not found at $PROCFILE (services.procfile)" >&2; exit 1; }
+[ -r "$PROCFILE" ] && [ ! -d "$PROCFILE" ] || {
+  echo "factory-start: Procfile not found at $PROCFILE (services.procfile)" >&2
+  exit 1
+}
 
 started=0
 ensure_session() { # NAME DIR -- a detached session whose first window is a free shell IN that directory
@@ -298,7 +326,7 @@ ensure_session() { # NAME DIR -- a detached session whose first window is a free
 # The `workspaces` session FIRST in a pod: the one ssh attaches to, where a session runs across
 # every repo. It opens in the HQ when the pod record names one (`.hq.path`, the
 # entry that holds the fleet file: its AGENTS.md, skills and agent settings are what any agent
-# started there reads), and at the shared root otherwise (a record an older engine wrote, or a
+# started there reads), and at the shared root otherwise (a
 # fleet whose HQ is not one of its entries). Only a directory under the shared root counts.
 if [ "$IN_POD" = 1 ]; then
   WS_START="$WORKSPACES_DIR"
@@ -318,10 +346,19 @@ windows="$(tmux list-windows -t "$SESSION" -F "#W" 2>/dev/null || true)"
 # window_outcome NAME RC VERB -- say what window_create / window_relaunch did.
 window_outcome() {
   case "$2" in
-    0) echo "$3: $1"; started=1 ;;
+    0)
+      echo "$3: $1"
+      started=1
+      ;;
     10) echo "already up: $1 (another start got there first)" ;;
-    3) echo "factory-start: $1 is held by another process (its lock was not free in ${FACTORY_WINDOW_LOCK_WAIT:-15}s)" >&2; return 1 ;;
-    *) echo "factory-start: tmux could not start $1" >&2; return 1 ;;
+    3)
+      echo "factory-start: $1 is held by another process (its lock was not free in ${FACTORY_WINDOW_LOCK_WAIT:-15}s)" >&2
+      return 1
+      ;;
+    *)
+      echo "factory-start: tmux could not start $1" >&2
+      return 1
+      ;;
   esac
 }
 launch() { # NAME CMD -- ONE creator, under the window's lock, re-checked once held
@@ -347,8 +384,10 @@ relaunch() { # NAME CMD -- window exists but its pane died; rerun in place, once
     window_outcome "$1" "$rc" relaunched
   fi
 }
+# The names the Procfile declares, one a line.
+PROC_NAMES="$(factory_procfile_entries "$PROCFILE" | cut -f1)"
 while IFS=$'\t' read -r svc cmd; do
-  if printf '%s\n' "$windows" | grep -Fqx -- "$svc"; then
+  if grep -Fqx -- "$svc" <<<"$windows"; then
     pane_dead "$SESSION:$svc" && relaunch "$svc" "$cmd"
   else
     launch "$svc" "$cmd"
@@ -357,8 +396,8 @@ done < <(factory_procfile_entries "$PROCFILE")
 
 # Auto-sync is a window only when sync.autoSyncSeconds > 0 and the Procfile
 # did not declare its own `sync` entry (an adopter may keep one).
-if [ "$AUTO_SYNC" -gt 0 ] && ! printf '%s\n' "$windows" | grep -Fqx "sync" \
-   && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "sync"; then
+if [ "$AUTO_SYNC" -gt 0 ] && ! grep -Fqx -- "sync" <<<"$windows" \
+  && ! grep -Fqx -- "sync" <<<"$PROC_NAMES"; then
   launch "sync" "factory-auto-sync"
 fi
 
@@ -366,13 +405,13 @@ fi
 # declared its own `watchdog` entry. It decides for itself what to watch --
 # the declared ports whose NAME is a Procfile window -- and says so and exits
 # when that set is empty, so there is nothing to gate on here.
-if ! printf '%s\n' "$windows" | grep -Fqx "watchdog" \
-   && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "watchdog"; then
+if ! grep -Fqx -- "watchdog" <<<"$windows" \
+  && ! grep -Fqx -- "watchdog" <<<"$PROC_NAMES"; then
   launch "watchdog" "factory-watchdog"
 fi
 
 # The chat agents: the coding agents answering in the app's chat
-# (`coordinator agent run`, packages/coordinator/src/agent.mjs), one window each,
+# (`coordinator agent run`, packages/coordinator/src/agent/runner.ts), one window each,
 # unless the Procfile declared its own `chat` entry, and only under `coordination:`
 # with agents.chat.enabled. Each retries on exit: a broker that is not up yet at
 # boot (factory-gateway exits 2) is not a reason to stay silent.
@@ -410,19 +449,18 @@ if [ "$IN_POD" = 1 ]; then
   CHAT_POD="$(jq -r '.project // empty' "$POD" 2>/dev/null)"
   case "$CHAT_POD" in *[!a-z0-9-]*) CHAT_POD="" ;; esac
 fi
-# The list, each name once and only the ones there are; a manifest an older engine wrote
-# names one agent as `harness`.
+# The list, each name once and only the ones there are.
 CHAT_HARNESSES=""
 while IFS= read -r h; do
-  case "$h" in claude|codex|antigravity) ;; *) continue ;; esac
+  case "$h" in claude | codex | antigravity) ;; *) continue ;; esac
   case " $CHAT_HARNESSES " in *" $h "*) continue ;; esac
   CHAT_HARNESSES="${CHAT_HARNESSES:+$CHAT_HARNESSES }$h"
-done < <(jq -r '(.agents.chat.harnesses // [.agents.chat.harness // "claude"])[]?' "$M" 2>/dev/null)
+done < <(jq -r '.agents.chat.harnesses[]?' "$M" 2>/dev/null)
 [ -n "$CHAT_HARNESSES" ] || CHAT_HARNESSES=claude
 CHAT_LISTEN="$(jq -r '.agents.chat.listen // "owner"' "$M")"
-case "$CHAT_LISTEN" in owner|workspace) ;; *) CHAT_LISTEN=owner ;; esac
+case "$CHAT_LISTEN" in owner | workspace) ;; *) CHAT_LISTEN=owner ;; esac
 CHAT_LABEL="$(jq -r '.coordination.actorLabel // "pod"' "$M")"
-case "$CHAT_LABEL" in ""|*[!A-Za-z0-9_-]*) CHAT_LABEL=pod ;; esac
+case "$CHAT_LABEL" in "" | *[!A-Za-z0-9_-]*) CHAT_LABEL=pod ;; esac
 CHAT_FIRST="${CHAT_HARNESSES%% *}"
 # agents.chat.worktrees: every agent after the first works in worktrees of its own (made below, per
 # agent, under WORKTREES_DIR/<agent label>); the first keeps the checkout. With one agent there is
@@ -432,12 +470,12 @@ if [ "$IN_POD" = 1 ]; then WORKTREES_DIR="$WORKSPACES_DIR/.worktrees"; else WORK
 chat_window() { # HARNESS -- the window's name: `chat` for Claude Code, `chat-<harness>` for the others
   if [ "$1" = claude ]; then echo chat; else echo "chat-$1"; fi
 }
-if [ "$CHAT_ON" = 1 ] && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx "chat"; then
+if [ "$CHAT_ON" = 1 ] && ! grep -Fqx -- "chat" <<<"$PROC_NAMES"; then
   wanted=" "
   for h in $CHAT_HARNESSES; do
     win="$(chat_window "$h")"
     wanted="$wanted$win "
-    factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx -- "$win" && continue
+    grep -Fqx -- "$win" <<<"$PROC_NAMES" && continue
     clear_label="$(factory_chat_label "$CHAT_LABEL" "$h")"
     label_env="FACTORY_GATEWAY_LABEL=$clear_label "
     who="the $h chat agent"
@@ -470,7 +508,7 @@ if [ "$CHAT_ON" = 1 ] && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep
         continue
       fi
     fi
-    printf '%s\n' "$windows" | grep -Fqx -- "$win" && continue
+    grep -Fqx -- "$win" <<<"$windows" && continue
     # The loop clears the agent's status records (OSC 7501, `state=clear`) every time the runner
     # returns, so a crash leaves no "working" behind; the runner clears them itself when it stops
     # on a signal. The clear waits at most 5 seconds: a terminal that is stopped (flow control) must not
@@ -498,9 +536,9 @@ if [ "$CHAT_ON" = 1 ] && ! factory_procfile_entries "$PROCFILE" | cut -f1 | grep
   done
   # What the list no longer names is left running: a start never stops an agent in the middle of a turn.
   while IFS= read -r w; do
-    case "$w" in chat|chat-claude|chat-codex|chat-antigravity) ;; *) continue ;; esac
+    case "$w" in chat | chat-claude | chat-codex | chat-antigravity) ;; *) continue ;; esac
     case "$wanted" in *" $w "*) continue ;; esac
-    factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx -- "$w" && continue
+    grep -Fqx -- "$w" <<<"$PROC_NAMES" && continue
     echo "factory-start: the window $w is no longer in agents.chat.harnesses and is still running; close it with: tmux kill-window -t $SESSION:$w" >&2
   done < <(printf '%s\n' "$windows")
 fi
@@ -522,7 +560,7 @@ fi
 if [ "${FACTORY_CLAUDE_CHANNEL:-0}" = 1 ]; then
   if [ "$(jq -r 'if .coordination != null then "1" else "0" end' "$M")" != 1 ]; then
     echo "factory-start: FACTORY_CLAUDE_CHANNEL=1 needs coordination: in the dev-container file (the board's server); no claude window" >&2
-  elif printf '%s\n' "$windows" | grep -Fqx "claude"; then
+  elif grep -Fqx -- "claude" <<<"$windows"; then
     echo "already up: claude (the window with the board's channel)"
   else
     launch "claude" "FACTORY_GATEWAY_LABEL=$(factory_chat_label "$CHAT_LABEL" session) GATEWAY_MCP_CHANNEL=1 GATEWAY_AGENT_LISTEN=$CHAT_LISTEN MCP_PROTOCOL_NEGOTIATION=legacy claude --dangerously-load-development-channels server:gateway"
@@ -533,7 +571,7 @@ fi
 # workspace clones -- a login shell opened in that directory (tmux's default
 # shell is the login shell; the env file is this repo's, so it is not
 # sourced there).
-while IFS=$'\t' read -r rname rpath rkind; do
+while IFS=$'\t' read -r rname rpath _; do
   [ -n "$rname" ] || continue
   ensure_session "$rname" "$rpath"
 done < <(factory_sibling_repos "$POD" "$ME")

@@ -4,10 +4,10 @@ import type {
   HostDnsTarget,
   HostProvider,
   HostProviderContext,
-} from "../index.js";
-import type { HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import type { ProviderContext } from "./context.js";
+} from "../index.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import type { ProviderContext } from "./context.ts";
 
 /**
  * `dns.provider: custom` — a DNS provider that is NOT the engine's: a module in the

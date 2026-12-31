@@ -1,8 +1,8 @@
 // A made-up source repository for the gate's tests: the files its names are derived from. The names are
 // invented (an organisation `initech`, a fleet, a host, a house set), so no test names a real one.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
 const SOURCE_FILES = {
   "replica.json": JSON.stringify({
@@ -75,7 +75,7 @@ gateway:
 
 /** A source repository in a temp folder, with `extra` files added (or replaced) over the standard ones. */
 export function fixtureSource(extra = {}) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-source-"));
+  const dir = tempDir("cn-source-");
   for (const [p, c] of Object.entries({ ...SOURCE_FILES, ...extra })) {
     mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
     writeFileSync(path.join(dir, p), c);

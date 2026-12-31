@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { run, type Io } from "../src/cli.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
 import {
   clusterPrefixOf,
   compareClusters,
@@ -12,9 +14,10 @@ import {
   type Collision,
   type FleetFacts,
   type HostFacts,
-} from "../src/fleet/collisions.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { acmeHost, memberFile } from "./helpers/pod-read.js";
+} from "../src/fleet/collisions.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { acmeHost, memberFile } from "./helpers/pod-read.ts";
+import { recordedIo } from "./helpers/io.ts";
 
 /**
  * Two teams on one account. A team is a fleet: each is correct alone, and what
@@ -62,13 +65,14 @@ describe("two teams that keep their own literals", () => {
   it("pass: distinct pod templates, hosts, state stacks and prefixes clash on nothing", () => {
     const acme = podTeam("acme");
     const beta = podTeam("beta");
-    expect(findCollisions([acme, beta])).toEqual([]);
+    assert.deepEqual(findCollisions([acme, beta]), []);
   });
 
   it("pass with three fleets, every pair compared", () => {
-    expect(
+    assert.deepEqual(
       findCollisions([podTeam("acme"), podTeam("beta"), podTeam("gamma")]),
-    ).toEqual([]);
+      [],
+    );
   });
 });
 
@@ -79,24 +83,24 @@ describe("pod project name", () => {
     const found = findCollisions([acme, beta]).filter(
       (c) => c.kind === "pod-project",
     );
-    expect(found).toHaveLength(1);
+    assert.equal(found.length, 1);
     const c = found[0]!;
-    expect(c.a).toMatchObject({
+    assertParts(c.a, {
       file: "acme/.hq/factory.yml",
       field: "pod.hostnames.default",
       value: "dev-{user}.{zone}",
     });
-    expect(c.b).toMatchObject({
+    assertParts(c.b, {
       file: "beta/.hq/factory.yml",
       field: "pod.hostnames.default",
     });
-    expect(c.detail).toContain("acme-hosts-pods/dev-{user}");
+    assert.ok(c.detail.includes("acme-hosts-pods/dev-{user}"), c.detail);
   });
 
   it("compares the first label, whatever follows it", () => {
     const acme = podTeam("acme", { default: "dev-{user}-x.{zone}" });
     const beta = podTeam("beta", { default: "dev-{user}-x.eu.{zone}" });
-    expect(kinds(findCollisions([acme, beta]))).toContain("pod-project");
+    assert.ok(kinds(findCollisions([acme, beta])).includes("pod-project"));
   });
 
   it("is not a clash on two different state accounts", () => {
@@ -111,7 +115,7 @@ describe("pod project name", () => {
       podTeam("acme", { default: "dev-{user}.{zone}" }),
       podTeam("beta", { default: "dev-{user}.{zone}" }, other),
     ]);
-    expect(kinds(found)).not.toContain("pod-project");
+    assert.ok(!kinds(found).includes("pod-project"));
   });
 
   it("is not a clash under two different state apps", () => {
@@ -122,7 +126,7 @@ describe("pod project name", () => {
       podTeam("acme", { default: "dev-{user}.{zone}" }),
       podTeam("beta", { default: "dev-{user}.{zone}" }, other),
     ]);
-    expect(kinds(found)).not.toContain("pod-project");
+    assert.ok(!kinds(found).includes("pod-project"));
   });
 });
 
@@ -132,13 +136,13 @@ describe("tailnet device name", () => {
       podTeam("acme", { device: "dev-{user}" }),
       podTeam("beta", { device: "dev-{user}" }),
     ]).filter((c) => c.kind === "tailnet-device");
-    expect(found).toHaveLength(1);
-    expect(found[0]!.a).toMatchObject({
+    assert.equal(found.length, 1);
+    assertParts(found[0]!.a, {
       file: "acme/.hq/factory.yml",
       field: "pod.tailscale.hostname",
       value: "dev-{user}",
     });
-    expect(found[0]!.b).toMatchObject({
+    assertParts(found[0]!.b, {
       file: "beta/.hq/factory.yml",
       field: "pod.tailscale.hostname",
     });
@@ -149,7 +153,7 @@ describe("tailnet device name", () => {
       podTeam("acme", { device: "dev-{user}" }),
       podTeam("beta", { device: "dev-{user}-beta" }),
     ]);
-    expect(kinds(found)).not.toContain("tailnet-device");
+    assert.ok(!kinds(found).includes("tailnet-device"));
   });
 });
 
@@ -165,13 +169,13 @@ describe("public names under a shared zone", () => {
         port: "{port}-dev-{user}.{zone}",
       }),
     ]).filter((c) => c.kind === "dns-name");
-    expect(found.map((c) => c.a.field).sort()).toEqual([
+    assert.deepEqual(found.map((c) => c.a.field).sort(), [
       "pod.hostnames.default",
       "pod.hostnames.port",
     ]);
-    expect(found[0]!.a.file).toBe("acme/.hq/factory.yml");
-    expect(found[0]!.b.file).toBe("beta/.hq/factory.yml");
-    expect(found[0]!.a.value).toBe("dev-{user}.acme.example");
+    assert.equal(found[0]!.a.file, "acme/.hq/factory.yml");
+    assert.equal(found[0]!.b.file, "beta/.hq/factory.yml");
+    assert.equal(found[0]!.a.value, "dev-{user}.acme.example");
   });
 
   it("are not a clash when the zones differ", () => {
@@ -182,7 +186,7 @@ describe("public names under a shared zone", () => {
       podTeam("acme", { default: "dev-{user}.{zone}" }),
       podTeam("beta", { default: "dev-{user}.{zone}" }, beta),
     ]);
-    expect(kinds(found)).not.toContain("dns-name");
+    assert.ok(!kinds(found).includes("dns-name"));
   });
 
   it("clash on a single-container entry's `hostnames`, named by entry and file", () => {
@@ -205,12 +209,12 @@ describe("public names under a shared zone", () => {
     const found = findCollisions([acme, beta]).filter(
       (c) => c.kind === "dns-name",
     );
-    expect(found.length).toBeGreaterThan(0);
-    expect(found[0]!.a.field).toContain("acme/app");
-    expect(found[0]!.a.field).toContain("hostnames.default");
-    expect(found[0]!.b.field).toContain("beta/web");
-    expect(found[0]!.a.file).toBe("acme/.hq/factory.yml");
-    expect(found[0]!.b.file).toBe("beta/.hq/factory.yml");
+    assert.ok(found.length > 0);
+    assert.ok(found[0]!.a.field.includes("acme/app"));
+    assert.ok(found[0]!.a.field.includes("hostnames.default"));
+    assert.ok(found[0]!.b.field.includes("beta/web"));
+    assert.equal(found[0]!.a.file, "acme/.hq/factory.yml");
+    assert.equal(found[0]!.b.file, "beta/.hq/factory.yml");
   });
 
   it("pass for entries with their own names", () => {
@@ -238,7 +242,7 @@ describe("public names under a shared zone", () => {
         },
       ],
     };
-    expect(findCollisions([acme, beta])).toEqual([]);
+    assert.deepEqual(findCollisions([acme, beta]), []);
   });
 });
 
@@ -257,13 +261,13 @@ describe("gateway names and origins", () => {
     ]).filter(
       (c) => c.kind === "gateway-origin" && c.a.field === "gateway.host",
     );
-    expect(found).toHaveLength(1);
-    expect(found[0]!.a).toMatchObject({
+    assert.equal(found.length, 1);
+    assertParts(found[0]!.a, {
       file: "hosts/acme.yml",
       field: "gateway.host",
       value: "api.acme.example",
     });
-    expect(found[0]!.b).toMatchObject({
+    assertParts(found[0]!.b, {
       file: "hosts/beta.yml",
       field: "gateway.host",
     });
@@ -276,9 +280,9 @@ describe("gateway names and origins", () => {
       podTeam("acme", {}, a),
       podTeam("beta", {}, b),
     ]).filter((c) => c.kind === "gateway-origin");
-    expect(found).toHaveLength(1);
-    expect(found[0]!.a.field).toContain("dns.zones[0]");
-    expect(found[0]!.a.value).toBe("app.acme.example");
+    assert.equal(found.length, 1);
+    assert.ok(found[0]!.a.field.includes("dns.zones[0]"));
+    assert.equal(found[0]!.a.value, "app.acme.example");
   });
 
   it("pass with a gateway name and a first zone of their own", () => {
@@ -287,9 +291,10 @@ describe("gateway names and origins", () => {
       gateway: gateway("api.beta.example"),
       dns: { ...acmeHost().dns, zones: ["beta.example"] },
     });
-    expect(
+    assert.deepEqual(
       findCollisions([podTeam("acme", {}, a), podTeam("beta", {}, b)]),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("a host with `gateway.remote` claims no gateway name", () => {
@@ -302,7 +307,7 @@ describe("gateway names and origins", () => {
       podTeam("acme", {}, a),
       podTeam("beta", {}, b),
     ]);
-    expect(kinds(found)).not.toContain("gateway-origin");
+    assert.ok(!kinds(found).includes("gateway-origin"));
   });
 });
 
@@ -313,13 +318,13 @@ describe("the orchestrator state and the host's names", () => {
       podTeam("acme", {}, one),
       podTeam("beta", {}, { ...one, file: "shared/host.yml" }),
     ]).filter((c) => c.kind === "state-stack");
-    expect(found).toHaveLength(1);
-    expect(found[0]!.a).toMatchObject({
+    assert.equal(found.length, 1);
+    assertParts(found[0]!.a, {
       file: "hosts/acme.yml",
       field: "state.app and id",
       value: "acme-hosts/acme-hel1",
     });
-    expect(found[0]!.b.file).toBe("shared/host.yml");
+    assert.equal(found[0]!.b.file, "shared/host.yml");
   });
 
   it("clash on one host id in two state homes (the device and the ownership tag)", () => {
@@ -337,9 +342,9 @@ describe("the orchestrator state and the host's names", () => {
       podTeam("beta", {}, b),
     ]);
     const c = found.find((x) => x.kind === "host-id")!;
-    expect(c.a).toMatchObject({ file: "hosts/acme.yml", field: "id" });
-    expect(c.b).toMatchObject({ file: "hosts/beta.yml", field: "id" });
-    expect(kinds(found)).not.toContain("state-stack");
+    assertParts(c.a, { file: "hosts/acme.yml", field: "id" });
+    assertParts(c.b, { file: "hosts/beta.yml", field: "id" });
+    assert.ok(!kinds(found).includes("state-stack"));
   });
 
   it("clash on one namePrefix with one machine provider", () => {
@@ -350,8 +355,14 @@ describe("the orchestrator state and the host's names", () => {
       podTeam("beta", {}, b),
     ]);
     const c = found.find((x) => x.kind === "name-prefix")!;
-    expect(c.a).toMatchObject({ file: "hosts/acme.yml", field: "namePrefix" });
-    expect(c.b).toMatchObject({ file: "hosts/beta.yml", field: "namePrefix" });
+    assertParts(c.a, {
+      file: "hosts/acme.yml",
+      field: "namePrefix",
+    });
+    assertParts(c.b, {
+      file: "hosts/beta.yml",
+      field: "namePrefix",
+    });
   });
 
   it("do not clash across a multi-host fleet's own hosts", () => {
@@ -359,7 +370,7 @@ describe("the orchestrator state and the host's names", () => {
       ...podTeam("acme"),
       hosts: [teamHost("acme"), teamHost("acme2")],
     };
-    expect(findCollisions([solo])).toEqual([]);
+    assert.deepEqual(findCollisions([solo]), []);
   });
 });
 
@@ -371,49 +382,56 @@ describe("the gateway cluster's prefix and key", () => {
   });
 
   it("one bucket with a prefix each and a key each passes", () => {
-    expect(
+    assert.deepEqual(
       compareClusters(
         c("hq", "acme", "AcmeClusterKey"),
         c("hq", "beta", "BetaClusterKey"),
       ),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("the same prefix on one bucket clashes", () => {
-    expect(
+    assert.deepEqual(
       compareClusters(c("hq", "gw", "AcmeKey"), c("hq", "gw", "BetaKey")),
-    ).toEqual(["cluster-prefix"]);
+      ["cluster-prefix"],
+    );
   });
 
   it("a prefix inside another clashes, and the whole bucket overlaps every prefix", () => {
-    expect(
+    assert.deepEqual(
       compareClusters(c("hq", "gw", "A"), c("hq", "gw/beta", "B")),
-    ).toEqual(["cluster-prefix"]);
-    expect(compareClusters(c("hq", "", "A"), c("hq", "beta", "B"))).toEqual([
+      ["cluster-prefix"],
+    );
+    assert.deepEqual(compareClusters(c("hq", "", "A"), c("hq", "beta", "B")), [
       "cluster-prefix",
     ]);
     // `gw` is not a path prefix of `gw2`
-    expect(compareClusters(c("hq", "gw", "A"), c("hq", "gw2", "B"))).toEqual(
+    assert.deepEqual(
+      compareClusters(c("hq", "gw", "A"), c("hq", "gw2", "B")),
       [],
     );
   });
 
   it("the same stored key name clashes, with or without the same prefix", () => {
-    expect(
+    assert.deepEqual(
       compareClusters(
         c("hq", "acme", "ClusterKey"),
         c("hq", "beta", "ClusterKey"),
       ),
-    ).toEqual(["cluster-key"]);
-    expect(
+      ["cluster-key"],
+    );
+    assert.deepEqual(
       compareClusters(c("hq", "gw", "ClusterKey"), c("hq", "gw", "ClusterKey")),
-    ).toEqual(["cluster-prefix", "cluster-key"]);
+      ["cluster-prefix", "cluster-key"],
+    );
   });
 
   it("two buckets share nothing", () => {
-    expect(
+    assert.deepEqual(
       compareClusters(c("hq-a", "gw", "Key"), c("hq-b", "gw", "Key")),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("findCollisions reports both, each naming its host spec and field", () => {
@@ -431,28 +449,29 @@ describe("the gateway cluster's prefix and key", () => {
     ]);
     const prefix = found.find((x) => x.kind === "cluster-prefix")!;
     const key = found.find((x) => x.kind === "cluster-key")!;
-    expect(prefix.a).toMatchObject({
+    assertParts(prefix.a, {
       file: "hosts/acme.yml",
       field: "gateway.cluster.bucket",
       value: "hq/gw/",
     });
-    expect(prefix.b.file).toBe("hosts/beta.yml");
-    expect(key.a).toMatchObject({
+    assert.equal(prefix.b.file, "hosts/beta.yml");
+    assertParts(key.a, {
       file: "hosts/acme.yml",
       field: "gateway.cluster.keyFrom",
       value: "ClusterKey",
     });
-    expect(key.b.file).toBe("hosts/beta.yml");
+    assert.equal(key.b.file, "hosts/beta.yml");
   });
 
   it("a host spec with no cluster block answers undefined", () => {
-    expect(clusterPrefixOf(acmeHost())).toBeUndefined();
-    expect(
+    assert.equal(clusterPrefixOf(acmeHost()), undefined);
+    assert.equal(
       clusterPrefixOf({
         ...acmeHost(),
         gateway: { host: "api.acme.example", imageTag: "1" },
       } as HostSpec),
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
   it("reads the block as the preflight does: the prefix is in the bucket, or the gateway's own host name", () => {
@@ -461,16 +480,18 @@ describe("the gateway cluster's prefix and key", () => {
         ...acmeHost(),
         gateway: { host: "api.acme.example", imageTag: "1", cluster },
       }) as unknown as HostSpec;
-    expect(
+    assert.deepEqual(
       clusterPrefixOf(
         withCluster({ bucket: "s3://hq/gw/", keyFrom: "secret:Key" }),
       ),
-    ).toEqual({ bucket: "hq", prefix: "gw", keyRef: "Key" });
-    expect(
+      { bucket: "hq", prefix: "gw", keyRef: "Key" },
+    );
+    assert.deepEqual(
       clusterPrefixOf(withCluster({ bucket: "s3://hq/gw/beta/" })),
-    ).toEqual({ bucket: "hq", prefix: "gw/beta", keyRef: "gatewayClusterKey" });
+      { bucket: "hq", prefix: "gw/beta", keyRef: "gatewayClusterKey" },
+    );
     // no prefix: the gateway's own public host, so two gateways on one bucket never share one
-    expect(clusterPrefixOf(withCluster({ bucket: "s3://hq/" }))).toEqual({
+    assert.deepEqual(clusterPrefixOf(withCluster({ bucket: "s3://hq/" })), {
       bucket: "hq",
       prefix: "api.acme.example",
       keyRef: "gatewayClusterKey",
@@ -485,29 +506,22 @@ describe("the message", () => {
       podTeam("beta", { device: "dev-{user}" }),
     ]).filter((x) => x.kind === "tailnet-device");
     const line = describeCollision(c!);
-    expect(line).toContain(
-      "acme/.hq/factory.yml (pod.tailscale.hostname: `dev-{user}`)",
+    assert.ok(
+      line.includes(
+        "acme/.hq/factory.yml (pod.tailscale.hostname: `dev-{user}`)",
+      ),
+      line,
     );
-    expect(line).toContain(
-      "beta/.hq/factory.yml (pod.tailscale.hostname: `dev-{user}`)",
+    assert.ok(
+      line.includes(
+        "beta/.hq/factory.yml (pod.tailscale.hostname: `dev-{user}`)",
+      ),
+      line,
     );
-    expect(line).toContain("tailnet device name");
-    expect(line).toContain("Put each team's own literal");
+    assert.ok(line.includes("tailnet device name"), line);
+    assert.ok(line.includes("Put each team's own literal"), line);
   });
 });
-
-// ── the verb ────────────────────────────────────────────────────────────────
-
-const io = () => {
-  const out: string[] = [];
-  const err: string[] = [];
-  const i: Io = {
-    out: (s: string) => out.push(s),
-    err: (s: string) => err.push(s),
-    env: {} as NodeJS.ProcessEnv,
-  };
-  return { io: i, out, err };
-};
 
 /** A team's repository: `.hq/factory.yml`, `.hq/hosts/<name>.yml`, a pod fleet with its own templates. */
 function writeTeam(
@@ -558,18 +572,18 @@ function writeTeam(
 describe("orchestrator validate --against", () => {
   let root: string;
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "orchestrator-collisions-"));
+    root = tempDir("orchestrator-collisions-");
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
   it("exits 0 for two teams with their own literals", async () => {
     const acme = writeTeam(root, "acme");
     const beta = writeTeam(root, "beta");
-    const { io: i, out, err } = io();
+    const { io: i, out, err } = recordedIo();
     const code = await run(["validate", acme, "--against", beta], i);
-    expect(err).toEqual([]);
-    expect(code).toBe(0);
-    expect(out.join("\n")).toContain("no collisions");
+    assert.deepEqual(err, []);
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes("no collisions"));
   });
 
   it("exits 1 and names both fleet files and the field when two teams keep the defaults", async () => {
@@ -581,85 +595,89 @@ describe("orchestrator validate --against", () => {
       podDefault: "dev-{user}.{zone}",
       device: "dev-{user}",
     });
-    const { io: i, err } = io();
+    const { io: i, err } = recordedIo();
     const code = await run(["validate", acme, "--against", beta], i);
     const text = err.join("\n");
-    expect(code).toBe(1);
-    expect(text).toContain("pod project name");
-    expect(text).toContain("tailnet device name");
-    expect(text).toContain("public name");
-    for (const file of [acme, beta]) expect(text).toContain(file);
-    expect(text).toContain("pod.hostnames.default");
-    expect(text).toContain("pod.tailscale.hostname");
+    assert.equal(code, 1);
+    assert.ok(text.includes("pod project name"), text);
+    assert.ok(text.includes("tailnet device name"), text);
+    assert.ok(text.includes("public name"), text);
+    for (const file of [acme, beta]) assert.ok(text.includes(file), text);
+    assert.ok(text.includes("pod.hostnames.default"), text);
+    assert.ok(text.includes("pod.tailscale.hostname"), text);
   });
 
   it("names the host spec file for a clash in a host field", async () => {
     const acme = writeTeam(root, "acme", { prefix: "dev" });
     const beta = writeTeam(root, "beta", { prefix: "dev" });
-    const { io: i, err } = io();
+    const { io: i, err } = recordedIo();
     const code = await run(["validate", acme, "--against", beta], i);
     const text = err.join("\n");
-    expect(code).toBe(1);
-    expect(text).toContain("cloud resource prefix");
-    expect(text).toContain("acme.yml (namePrefix: `dev`)");
-    expect(text).toContain("beta.yml (namePrefix: `dev`)");
+    assert.equal(code, 1);
+    assert.ok(text.includes("cloud resource prefix"), text);
+    assert.ok(text.includes("acme.yml (namePrefix: `dev`)"), text);
+    assert.ok(text.includes("beta.yml (namePrefix: `dev`)"), text);
   });
 
   it("compares every pair when --against repeats", async () => {
     const acme = writeTeam(root, "acme");
     const beta = writeTeam(root, "beta");
     const gamma = writeTeam(root, "gamma", { hostId: "beta-hel1" });
-    const { io: i, err } = io();
+    const { io: i, err } = recordedIo();
     const code = await run(
       ["validate", acme, "--against", beta, "--against", gamma],
       i,
     );
     const text = err.join("\n");
-    expect(code).toBe(1);
+    assert.equal(code, 1);
     // beta and gamma clash with each other; acme is clean against both
-    expect(text).toContain("beta-hel1");
-    expect(text).toContain(path.join(root, "beta", ".hq", "hosts", "beta.yml"));
+    assert.ok(text.includes("beta-hel1"), text);
+    assert.ok(
+      text.includes(path.join(root, "beta", ".hq", "hosts", "beta.yml")),
+      text,
+    );
   });
 
   it("--json prints the files, the collisions and the notes", async () => {
     const acme = writeTeam(root, "acme", { podDefault: "dev-{user}.{zone}" });
     const beta = writeTeam(root, "beta", { podDefault: "dev-{user}.{zone}" });
-    const { io: i, out } = io();
+    const { io: i, out } = recordedIo();
     const code = await run(["validate", acme, "--against", beta, "--json"], i);
-    expect(code).toBe(1);
+    assert.equal(code, 1);
     const report = JSON.parse(out.join("")) as {
       ok: boolean;
       files: string[];
       collisions: Collision[];
     };
-    expect(report.ok).toBe(false);
-    expect(report.files).toEqual([acme, beta]);
-    expect(report.collisions.map((c) => c.kind)).toContain("pod-project");
-    expect(report.collisions[0]!.a.file).toBeDefined();
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.files, [acme, beta]);
+    assert.ok(report.collisions.map((c) => c.kind).includes("pod-project"));
+    assert.notEqual(report.collisions[0]!.a.file, undefined);
   });
 
   it("exits 1 naming the file when a fleet cannot be read", async () => {
     const acme = writeTeam(root, "acme");
-    const { io: i, err } = io();
+    const { io: i, err } = recordedIo();
     const missing = path.join(root, "nobody", ".hq", "factory.yml");
     const code = await run(["validate", acme, "--against", missing], i);
-    expect(code).toBe(1);
-    expect(err.join("\n")).toContain(missing);
+    assert.equal(code, 1);
+    assert.ok(err.join("\n").includes(missing));
   });
 
   it("exits 2 for a usage mistake: no file, the same file twice, a flag that does not go with it", async () => {
     const acme = writeTeam(root, "acme");
     const beta = writeTeam(root, "beta");
-    const bare = io();
-    expect(await run(["validate", acme, "--against"], bare.io)).toBe(2);
-    expect(bare.err.join("\n")).toContain("--against needs a value");
-    const twice = io();
-    expect(await run(["validate", acme, "--against", acme], twice.io)).toBe(2);
-    const mixed = io();
-    expect(
+    const bare = recordedIo();
+    assert.equal(await run(["validate", acme, "--against"], bare.io), 2);
+    assert.ok(bare.err.join("\n").includes("--against needs a value"));
+    const twice = recordedIo();
+    assert.equal(await run(["validate", acme, "--against", acme], twice.io), 2);
+    const mixed = recordedIo();
+    assert.equal(
       await run(["validate", acme, "--against", beta, "--siblings"], mixed.io),
-    ).toBe(2);
-    expect(mixed.err.join("\n")).toContain("--siblings");
+      2,
+    );
+    assert.ok(mixed.err.join("\n").includes("--siblings"));
   });
 
   it("a fleet without `pod:` is read from its checkouts: entry names that match clash, a checkout that is missing is a note", async () => {
@@ -701,28 +719,32 @@ describe("orchestrator validate --against", () => {
     };
     const acme = single("acme", "app-one", "{user}-app.{zone}");
     const beta = single("beta", "app-two", "{user}-app.{zone}");
-    const { io: i, err } = io();
-    expect(await run(["validate", acme, "--against", beta], i)).toBe(1);
+    const { io: i, err } = recordedIo();
+    assert.equal(await run(["validate", acme, "--against", beta], i), 1);
     const text = err.join("\n");
-    expect(text).toContain("public name");
-    expect(text).toContain("acme/app-one");
-    expect(text).toContain("beta/app-two");
-    expect(text).toContain("customizations.orchestrator.hostnames.default");
+    assert.ok(text.includes("public name"), text);
+    assert.ok(text.includes("acme/app-one"), text);
+    assert.ok(text.includes("beta/app-two"), text);
+    assert.ok(
+      text.includes("customizations.orchestrator.hostnames.default"),
+      text,
+    );
 
     // distinct names pass; a repository that is not checked out is a note
     const gamma = single("gamma", "app-three", "{user}-gamma.{zone}");
     const delta = single("delta", "missing", "unused.{zone}");
-    const clean = io();
-    expect(await run(["validate", gamma, "--against", delta], clean.io)).toBe(
+    const clean = recordedIo();
+    assert.equal(
+      await run(["validate", gamma, "--against", delta], clean.io),
       0,
     );
-    expect(clean.err.join("\n")).toContain("delta/missing");
-    expect(clean.err.join("\n")).toContain("not compared");
+    assert.ok(clean.err.join("\n").includes("delta/missing"));
+    assert.ok(clean.err.join("\n").includes("not compared"));
   });
 
   it("the usage names the flag", async () => {
-    const { io: i, out } = io();
+    const { io: i, out } = recordedIo();
     await run(["help"], i);
-    expect(out.join("\n")).toContain("--against");
+    assert.ok(out.join("\n").includes("--against"));
   });
 });

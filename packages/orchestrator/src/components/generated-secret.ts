@@ -1,6 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as random from "@pulumi/random";
-import { withPriorType } from "./prior-type.js";
 
 export interface GeneratedSecretArgs {
   /** Characters of the generated value. Default 48. */
@@ -22,12 +21,7 @@ export class GeneratedSecret extends pulumi.ComponentResource {
     args: GeneratedSecretArgs = {},
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:GeneratedSecret",
-      name,
-      {},
-      withPriorType("GeneratedSecret", opts),
-    );
+    super("orchestrator:index:GeneratedSecret", name, {}, opts);
     const pw = new random.RandomPassword(
       `${name}-value`,
       {

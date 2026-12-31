@@ -1,7 +1,7 @@
 import { createSign } from "node:crypto";
-import type { HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
+import type { HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
 
 /** Mints a short-lived token for reading one organisation's membership. */
 export type OrgTokenSource = (org: string) => Promise<string>;

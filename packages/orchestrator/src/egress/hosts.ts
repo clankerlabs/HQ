@@ -1,32 +1,37 @@
+import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { EGRESS_BASELINE_ALLOW, EGRESS_IMAGE } from "../container/egress.js";
-import { expandEgressAllow } from "../pod/egress.js";
-import { normaliseRepoUrl } from "../schema/fleet.js";
-import type { Fleet } from "../schema/fleet.js";
-import { machineBuildArgs, machineImages } from "../host/images.js";
-import { COSIGN_IMAGE, SIGNATURE_EGRESS_HOSTS } from "../host/signed-images.js";
-import { TRAEFIK_IMAGE_PINNED } from "../host/layout.js";
-import { CLI_RELEASES } from "../infra/cli.js";
-import { PROVIDER_PACKAGES } from "../infra/workdir.js";
+import { EGRESS_BASELINE_ALLOW, EGRESS_IMAGE } from "../container/egress.ts";
+import { expandEgressAllow } from "../pod/egress.ts";
+import { normaliseRepoUrl } from "../schema/fleet.ts";
+import type { Fleet } from "../schema/fleet.ts";
+import { machineBuildArgs, machineImages } from "../host/images.ts";
+import { COSIGN_IMAGE, SIGNATURE_EGRESS_HOSTS } from "../host/signed-images.ts";
+import { TRAEFIK_IMAGE_PINNED } from "../host/layout.ts";
+import { CLI_RELEASES } from "../infra/cli.ts";
+import { PROVIDER_PACKAGES } from "../infra/workdir.ts";
 import {
   REDIS_IMAGE,
   REDIS_REST_IMAGE,
   S3_IMAGE,
   S3_INIT_IMAGE,
-} from "../pod/build.js";
-import { accessProvider } from "../providers/access/index.js";
-import { machineProvider } from "../providers/machine/index.js";
-import { ingressProvider } from "../providers/ingress/index.js";
-import { hostGatewayImage, hostNetImage, replicaRoot } from "../replica.js";
-import type { HostSpec } from "../schema/host.js";
-import { isMachineImage, registryHost } from "../schema/safe.js";
+} from "../pod/build.ts";
+import { accessProvider } from "../providers/access/index.ts";
+import { machineProvider } from "../providers/machine/index.ts";
+import { ingressProvider } from "../providers/ingress/index.ts";
+import {
+  hostGatewayImage,
+  hostNetImage,
+  replicaRoot,
+} from "../replica/replica.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { isMachineImage, registryHost } from "../schema/safe.ts";
 import {
   IMAGE_SOURCES_FILE,
   serverSourceUrls,
   sourceUrls,
   type ImageSources,
-} from "./sources.js";
+} from "./sources.ts";
 
 /**
  * `hq egress hosts --host <id>`: every host name a host needs to reach, COMPUTED from the files that
@@ -120,7 +125,10 @@ const PULUMI_PLUGIN_HOST = "get.pulumi.com";
 export function readProviderPlugins(): ProviderPlugin[] {
   return PROVIDER_PACKAGES.map((name) => {
     const pkg = JSON.parse(
-      fs.readFileSync(require.resolve(`${name}/package.json`), "utf8"),
+      fs.readFileSync(
+        createRequire(import.meta.filename).resolve(`${name}/package.json`),
+        "utf8",
+      ),
     ) as { pulumi?: { pluginDownloadURL?: string } };
     return { name, server: pkg.pulumi?.pluginDownloadURL };
   });

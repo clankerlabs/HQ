@@ -1,20 +1,21 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { StandardExemption, StandardOwn } from "../index.js";
-import type { ReplicaDeclaration } from "../replicator-config.js";
 import { parse as parseYaml } from "yaml";
-import { parseJsonc } from "../devcontainer/jsonc.js";
-import type { FindingRule, RuleId } from "../schema/standard.js";
-import { checkHq, hqFolder } from "./hq.js";
-import { templatePath, type StandardLike } from "./load.js";
-import { checkWorkflows } from "./workflow-rules.js";
+import { isDir } from "./files.ts";
+import type { StandardExemption, StandardOwn } from "../index.ts";
+import type { ReplicaDeclaration } from "../replicator/targets.ts";
+import { parseJsonc } from "../devcontainer/jsonc.ts";
+import type { FindingRule, RuleId } from "../schema/standard.ts";
+import { checkHq, hqFolder } from "./hq.ts";
+import { templatePath, type StandardLike } from "./load.ts";
+import { checkWorkflows } from "./workflow-rules.ts";
 import {
   activeRendered,
   firstDifference,
   renderEntry,
   resolveValues,
   type DeclaredValues,
-} from "./render.js";
+} from "./render.ts";
 
 /**
  * `orchestrator standard check`: does a repository's tree follow a standard? Read-only,
@@ -72,14 +73,6 @@ export interface StandardCheckOptions {
 
 const SKIP = new Set(["node_modules", "dist", "build", "coverage"]);
 const KEBAB = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-
-function isDir(p: string): boolean {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Folders directly under `dir`. Dot-folders and `node_modules` (installed tooling, never part

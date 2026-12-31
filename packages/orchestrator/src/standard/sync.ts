@@ -1,19 +1,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execFileSync } from "node:child_process";
-import { REPLICA } from "../replica.js";
-import { UNPINNED, renderTemplate, slugOf } from "../init.js";
-import { checkStandard, type StandardReport } from "./check.js";
-import { hqFolder, loadHqSet, syncHq } from "./hq.js";
-import { templatePath, type StandardLike } from "./load.js";
-import type { StandardExemption, StandardOwn } from "../index.js";
-import type { ReplicaDeclaration } from "../replicator-config.js";
+import { REPLICA } from "../replica/replica.ts";
+import { UNPINNED, renderTemplate, slugOf } from "../init/init.ts";
+import { checkStandard, type StandardReport } from "./check.ts";
+import { hqFolder, loadHqSet, syncHq } from "./hq.ts";
+import { templatePath, type StandardLike } from "./load.ts";
+import type { StandardExemption, StandardOwn } from "../index.ts";
+import type { ReplicaDeclaration } from "../replicator/targets.ts";
 import {
   activeRendered,
   renderEntry,
   resolveValues,
   type DeclaredValues,
-} from "./render.js";
+} from "./render.ts";
 
 /**
  * What a standard WRITES: `standard sync` (the files a repository starts with, created when
@@ -29,7 +29,14 @@ function typescriptVersion(): string {
   try {
     const pkg = JSON.parse(
       fs.readFileSync(
-        path.resolve(__dirname, "..", "..", "..", "..", "package.json"),
+        path.resolve(
+          import.meta.dirname,
+          "..",
+          "..",
+          "..",
+          "..",
+          "package.json",
+        ),
         "utf8",
       ),
     ) as { devDependencies?: Record<string, string> };

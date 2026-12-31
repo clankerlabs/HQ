@@ -25,7 +25,7 @@ import {
 } from "@clankerlabs/common/auth/adapters/do-sqlite";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { Kysely } from "kysely";
-import type { Settings } from "../env.ts";
+import type { Settings } from "../shared/env.ts";
 import { hmacHex } from "../shared/encoding.ts";
 import { at, readJson, string } from "../shared/json.ts";
 import {

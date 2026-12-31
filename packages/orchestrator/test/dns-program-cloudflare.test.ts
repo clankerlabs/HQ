@@ -1,17 +1,25 @@
-import { installMocks, runProgram } from "./helpers/host-pulumi-mock.js";
-import { fakeFetch, type Call } from "./helpers/fake-fetch.js";
-import { freshSpec, TEST_SECRETS } from "./helpers/specs.js";
-import { buildContext } from "../src/providers/context.js";
-import { dnsProvider } from "../src/providers/dns/index.js";
-import { podRecordName } from "../src/providers/dns/cloudflare.js";
-import { reconcilePodProgram } from "../src/providers/dns/pod-program.js";
-import type { Step } from "../src/host/dns-gate.js";
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { runProgram } from "./helpers/pulumi-monitor.ts";
+import { installMocks } from "./helpers/host-pulumi-mock.ts";
+import {
+  fakeFetch,
+  type Call,
+  writes,
+  mutations,
+} from "./helpers/fake-fetch.ts";
+import { freshSpec, TEST_SECRETS } from "./helpers/specs.ts";
+import { buildContext } from "../src/providers/context.ts";
+import { dnsProvider } from "../src/providers/dns/index.ts";
+import { podRecordName } from "../src/providers/dns/cloudflare.ts";
+import { reconcilePodProgram } from "../src/providers/dns/pod-program.ts";
+import type { Step } from "../src/host/dns-gate.ts";
 import type {
   Automation,
   OpenStackArgs,
   StackHandle,
-} from "../src/host/engine.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
+} from "../src/host/deps.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
 
 /**
  * `dns.records: program` on the Cloudflare provider: each developer's names
@@ -43,14 +51,6 @@ const listing = (records: Record<string, unknown[]>) => (c: Call) => {
   const name = decodeURIComponent(c.url.split("dns_records?name=")[1]!);
   return { body: { success: true, result: records[name] ?? [] } };
 };
-const writes = (c: Call) =>
-  c.method !== "GET"
-    ? { body: { success: true, result: { id: "w" } } }
-    : undefined;
-const mutations = (calls: Call[]) =>
-  calls
-    .filter((c) => c.method !== "GET")
-    .map((c) => `${c.method} ${c.url.split("/zones/")[1]}`);
 
 function fakeAutomation(o: { held?: string[]; steps?: Step[] }) {
   const opened: OpenStackArgs[] = [];
@@ -92,9 +92,9 @@ const step = (op: string, name: string): Step => [
 
 describe("the spec", () => {
   it("`dns.records` picks the way; the default is the tagged API writes", () => {
-    expect(dnsProvider(freshSpec()).podRecords(freshSpec())).toBe("api");
-    expect(dnsProvider(spec).podRecords(spec)).toBe("program");
-    expect(
+    assert.equal(dnsProvider(freshSpec()).podRecords(freshSpec()), "api");
+    assert.equal(dnsProvider(spec).podRecords(spec), "program");
+    assert.ok(
       HostSpecSchema.safeParse({
         ...base,
         ingress: { provider: "direct", tls: { email: "a@acme.example" } },
@@ -106,13 +106,14 @@ describe("the spec", () => {
         },
       })
         .error?.issues.map((i) => i.message)
-        .join("\n"),
-    ).toContain("belongs to `dns.provider: cloudflare`");
+        .join("\n")
+        ?.includes("belongs to `dns.provider: cloudflare`"),
+    );
   });
 });
 
 describe("the developer's program", () => {
-  beforeAll(() => installMocks());
+  before(() => installMocks());
 
   it("declares one record per name: the ingress's target, this host's tag, never protected", async () => {
     const ctx = buildContext({
@@ -129,13 +130,13 @@ describe("the developer's program", () => {
       });
       return {};
     });
-    expect(run.resources.map((r) => r.name).sort()).toEqual([
+    assert.deepEqual(run.resources.map((r) => r.name).sort(), [
       `dns-${B}`,
       `dns-${A}`,
     ]);
     const record = run.byName(`dns-${A}`);
-    expect(record.type).toBe("cloudflare:index/dnsRecord:DnsRecord");
-    expect(record.inputs).toEqual({
+    assert.equal(record.type, "cloudflare:index/dnsRecord:DnsRecord");
+    assert.deepEqual(record.inputs, {
       zoneId: "zid",
       name: A,
       type: "CNAME",
@@ -144,18 +145,20 @@ describe("the developer's program", () => {
       ttl: 1,
       comment: TAG,
     });
-    expect(record.protect).toBe(false);
+    assert.equal(record.protect, false);
   });
 
   it("refuses to run without the zone's id", () => {
     const ctx = buildContext({ spec, secrets: {}, cloudInit: "", zoneIds: {} });
-    expect(() =>
-      dnsProvider(spec).declarePodRecords!(ctx, {
-        names: [A],
-        zone: "acme.example",
-        target: TARGET,
-      }),
-    ).toThrow(/zone id for acme\.example/);
+    assert.throws(
+      () =>
+        dnsProvider(spec).declarePodRecords!(ctx, {
+          names: [A],
+          zone: "acme.example",
+          target: TARGET,
+        }),
+      { message: /zone id for acme\.example/ },
+    );
   });
 });
 
@@ -194,9 +197,9 @@ describe("a developer's names in a program of their own", () => {
     const a = fakeAutomation({ held: [podRecordName(A)] });
     const { fetch, calls } = fakeFetch([zones, listing({}), writes]);
     const r = await reconcilePodProgram(request(a.automation, fetch, [A]));
-    expect(a.ops).toEqual(["preview"]);
-    expect(mutations(calls)).toEqual([]);
-    expect(r.unchanged).toEqual([A]);
+    assert.deepEqual(a.ops, ["preview"]);
+    assert.deepEqual(mutations(calls), []);
+    assert.deepEqual(r.unchanged, [A]);
   });
 
   it("a departed name leaves by the apply", async () => {
@@ -213,9 +216,9 @@ describe("a developer's names in a program of their own", () => {
     const r = await reconcilePodProgram(
       request(a.automation, fetch, [A], [B, gone]),
     );
-    expect(a.ops).toEqual(["preview", "up"]);
-    expect(mutations(calls)).toEqual([]);
-    expect(r.deleted).toEqual([B]);
+    assert.deepEqual(a.ops, ["preview", "up"]);
+    assert.deepEqual(mutations(calls), []);
+    assert.deepEqual(r.deleted, [B]);
   });
 
   it("a teardown removes the program's records", async () => {
@@ -224,7 +227,7 @@ describe("a developer's names in a program of their own", () => {
     const r = await reconcilePodProgram(
       request(moved.automation, none.fetch, [], [A]),
     );
-    expect(moved.ops).toEqual(["destroy"]);
-    expect(r.deleted).toEqual([A]);
+    assert.deepEqual(moved.ops, ["destroy"]);
+    assert.deepEqual(r.deleted, [A]);
   });
 });

@@ -1,4 +1,6 @@
-import { SPEC_FIELDS } from "../src/schema/customizations.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { SPEC_FIELDS } from "../src/schema/customizations.ts";
 
 /**
  * The EXACT set of top-level Dev Containers spec fields this engine
@@ -16,7 +18,7 @@ const byKind = (kind: string) =>
 
 describe("Dev Containers spec fields (schema/customizations.ts SPEC_FIELDS)", () => {
   it("maps exactly these (devcontainer/ordinary.ts, devcontainer/read.ts)", () => {
-    expect(byKind("accept")).toEqual([
+    assert.deepEqual(byKind("accept"), [
       "appPort",
       "build",
       "capAdd",
@@ -51,7 +53,7 @@ describe("Dev Containers spec fields (schema/customizations.ts SPEC_FIELDS)", ()
   });
 
   it("drops exactly these in silence: they mean nothing to a pod", () => {
-    expect(byKind("ignore")).toEqual([
+    assert.deepEqual(byKind("ignore"), [
       "$schema",
       "init",
       "name",
@@ -68,6 +70,6 @@ describe("Dev Containers spec fields (schema/customizations.ts SPEC_FIELDS)", ()
 
   it("knows no other kind: none is refused", () => {
     const all = ["accept", "ignore"].flatMap(byKind);
-    expect(all.sort()).toEqual(Object.keys(SPEC_FIELDS).sort());
+    assert.deepEqual(all.sort(), Object.keys(SPEC_FIELDS).sort());
   });
 });

@@ -1,11 +1,11 @@
-import { ActionNeededError } from "../action-needed.js";
-import { gatewayProjectOf } from "../runtime/compose/names.js";
-import { machineTarget } from "../runtime/compose/host-spec.js";
-import type { HostSpec } from "../schema/host.js";
-import { hostDir } from "./layout.js";
-import { shellQuote } from "./shell.js";
-import type { SshRunner } from "../transport/ssh.js";
-import type { ExpiryStatus } from "./expiry-lifecycle.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { gatewayProjectOf } from "../runtime/compose/names.ts";
+import { machineTarget } from "../runtime/compose/host-spec.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { hostDir } from "./layout.ts";
+import { shellQuote } from "./shell.ts";
+import type { SshRunner } from "../transport/ssh.ts";
+import type { ExpiryStatus } from "./expiry-lifecycle.ts";
 
 /**
  * A host that should not outlive its run (its state is `ephemeral`; `host up --ttl 2h` sets the life) carries its own end. Before

@@ -4,9 +4,10 @@
 //
 // `id` once it is made; no `settings`: it is over, and only has to be removed at the service. `fields` null: they cannot be
 // drawn.
+import { isObject } from "@clankerlabs/common/core/values";
 import { clean, fieldsOf, type FormField } from "../shared/fields.ts";
 import { fail } from "../shared/http.ts";
-import { at, isObject, type JsonObject } from "../shared/json.ts";
+import { at, type JsonObject } from "../shared/json.ts";
 import {
   type Asked,
   appPath,

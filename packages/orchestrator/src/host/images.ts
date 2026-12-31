@@ -1,28 +1,32 @@
 import { execFileSync } from "node:child_process";
-import { ActionNeededError } from "../action-needed.js";
-import { buildEgress, machineEgress } from "../pod/egress.js";
-import { hostGatewayImage, hostNetImage, replicaRoot } from "../replica.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { buildEgress, machineEgress } from "../pod/egress.ts";
+import {
+  hostGatewayImage,
+  hostNetImage,
+  replicaRoot,
+} from "../replica/replica.ts";
 import {
   machineBuildArgs,
   renderMachineImageBuild,
   type MachineImage,
-} from "../runtime/compose/image-build.js";
-import { containerEngineOf } from "../runtime/compose/engine.js";
-import { declaresComposeRuntime } from "../runtime/compose/names.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
-import type { HostSpec } from "../schema/host.js";
-import { isMachineImage, registryHost } from "../schema/safe.js";
-import { machineProvider } from "../providers/machine/index.js";
+} from "../runtime/compose/image-build.ts";
+import { containerEngineOf } from "../runtime/compose/engine.ts";
+import { declaresComposeRuntime } from "../runtime/compose/names.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { isMachineImage, registryHost } from "../schema/safe.ts";
+import { machineProvider } from "../providers/machine/index.ts";
 import {
   applyImages,
   type RuntimeStageDeps,
-} from "../runtime/compose/stage.js";
+} from "../runtime/compose/stage.ts";
 
 export {
   machineBuildArgs,
   renderMachineImageBuild,
   type MachineImage,
-} from "../runtime/compose/image-build.js";
+} from "../runtime/compose/image-build.ts";
 
 /**
  * `hq host images --host <id>`: build a host's images on the machine itself, from the engine's own

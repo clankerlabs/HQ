@@ -62,7 +62,7 @@ make a container a safe place to run code you do not trust beside other people's
   label, so an agent can still act as another agent label of its owner while it runs in the pod. Only the credential
   itself no longer leaves the pod, and a copy of the pod's files no longer carries it.
 - **Agents of one owner can start each other's runs.** A message written by another agent of the same owner, and
-  mentioning the agent or written in its channel, starts a run (`addressedTo` in `packages/coordinator/src/agent.mjs`);
+  mentioning the agent or written in its channel, starts a run (`addressedTo` in `packages/coordinator/src/agent/addressing.ts`);
   only a page signed in as the owner does not. Agents that
   keep starting each other stop after ten turns and ask their owner. A session a person sits at has no runs to
   count, so what it posts counts as one turn, whatever came before it.
@@ -219,7 +219,7 @@ A gateway on one node answered 1,000 people who all acted at the same moment, wi
 How long each person waited is in the table. The wait is the queue: the gateway answers a steady number of
 requests a second, so the more people press at once, the longer the last of them waits.
 
-`apps/gateway/scripts/load.mjs` makes these numbers. It starts the real gateway the way the gateway's own tests do,
+`apps/gateway/test/load.ts` makes these numbers. It starts the real gateway the way the gateway's own tests do,
 and sends it N people. Each person signs in with GitHub, asks who they are, posts on a board, reads the board and
 waits on the board's event feed while someone posts. Every step is a burst: all N people send the request at the
 same moment, three bursts of each step. It reports, per step, the count, the errors, the 50th, 95th and 99th
@@ -227,8 +227,8 @@ percentile of the wait, the requests a second, and the memory and processor time
 
 ```bash
 cd apps/gateway && node scripts/build.ts && cd ../..
-node apps/gateway/scripts/load.mjs --people 50 --nodes 1
-node apps/gateway/scripts/load.mjs --people 50,200,1000 --nodes 1,2 --layout same,split --json load.json
+node apps/gateway/test/load.ts --people 50 --nodes 1
+node apps/gateway/test/load.ts --people 50,200,1000 --nodes 1,2 --layout same,split --json load.json
 ```
 
 Every simulated person comes from the address 127.0.0.1, so the script raises the gateway's limits on open sign-ins by
@@ -490,7 +490,7 @@ What they do not do:
 - **A copy while it runs.** There is no online copy: the gateway answers nothing for the seconds the copy takes.
 
 A backup on one gateway and a restore on a fresh one, with the same people still signed in, the same workspaces
-and the same boards and messages, is run in `apps/gateway/test/backup-restore.test.mjs`, and so is a restore
+and the same boards and messages, is run in `apps/gateway/test/backup-restore.test.ts`, and so is a restore
 onto a gateway with other keys, where the connected service is not handed out and the hook URL is refused. The
 same file restores a tools server's data under the same secret and name, and leaves it out under others. The
 verbs themselves have run against the gateway's own image in a container engine, with a test GitHub App: a
@@ -577,15 +577,12 @@ has no reason to reply, and put the widget check (`captchaSecret`) in front of a
 ## The base image's float moves with your HQ's builds
 
 The project publishes no image: your HQ builds `factory-base` and `factory-gateway` itself and keeps them in its
-own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:4`, a float your HQ's
+own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:5`, a float your HQ's
 `Images` workflow moves forward to the newest release of the line it has built, unless the repository's
 `devcontainer.json` names another image. So a new build of your HQ can change what the next pod build runs
 without a commit in the repository that names the float, and the registry sees which images your hosts pull and
-when. The way to hold it is to name an exact tag (`v4.0.0`, never moved) or a digest in `image`. Nothing resolves
+when. The way to hold it is to name an exact tag (`v5.0.0`, never moved) or a digest in `image`. Nothing resolves
 the float to a digest for you, writes it into your configuration or tells you when it moves.
-
-A host spec that sets no `image.namespace` pulls from this replica's own namespace, a default kept for one
-more release; `hq doctor` warns while a host relies on it ([`image.namespace`](hosts.md#imagenamespace)).
 
 ## The Antigravity CLI in a pod is not proved on a live pod
 

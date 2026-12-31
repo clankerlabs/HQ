@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
-import { run, type Io } from "../src/cli.js";
-import { parseFleetText } from "../src/fleet/read.js";
-import { VERBS } from "../src/verbs.js";
+
+import { run, type Io } from "../src/cli.ts";
+import { parseFleetText } from "../src/fleet/read.ts";
+import { VERBS } from "../src/commands/table.ts";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 
 /** `setup fleet`: several repositories, an HQ and no server. And the rules the verbs keep (docs/cli.md). */
 
@@ -27,7 +29,7 @@ function repo(name: string): string {
   return dir;
 }
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "setup-fleet-")));
+  tmp = fs.realpathSync(tempDir("setup-fleet-"));
   hq = repo("hq");
   for (const n of ["api", "web", "docs"]) repo(n);
   // The mark of a copy of HQ. The command `setup fleet` runs is the one beside this engine.
@@ -54,76 +56,71 @@ const TWO = ["--repo", "acme/api", "--repo", "acme/web", "--users", "ada"];
 describe("setup fleet", () => {
   it("bare, it shows the fleet file and the steps, and writes nothing", async () => {
     const r = await setup(...TWO);
-    expect(r.code).toBe(0);
-    expect(r.text).toContain("url: https://github.com/acme/api");
-    expect(r.text).toMatch(/next: nothing was written yet/);
-    expect(fs.existsSync(path.join(hq, ".hq"))).toBe(false);
+    assert.equal(r.code, 0);
+    assert.ok(r.text.includes("url: https://github.com/acme/api"), r.text);
+    assert.match(r.text, /next: nothing was written yet/);
+    assert.equal(fs.existsSync(path.join(hq, ".hq")), false);
   });
 
   it("--write makes an HQ that names no server and is valid, with one script; again, it changes nothing", async () => {
     const r = await setup(...TWO, "--write");
-    expect([r.code, r.text]).toEqual([
-      0,
-      expect.stringContaining("sandbox script"),
-    ]);
+    assert.equal(r.code, 0);
+    assert.ok(r.text.includes("sandbox script"), r.text);
     const text = fs.readFileSync(FILE(), "utf8");
     const { fleet, errors } = parseFleetText(text, "factory.yml");
-    expect(errors).toEqual([]);
-    expect(fleet!.host).toBeUndefined();
-    expect(text).not.toMatch(/^host/m);
+    assert.deepEqual(errors, []);
+    assert.equal(fleet!.host, undefined);
+    assert.doesNotMatch(text, /^host/m);
     const script = path.join(hq, ".hq", "sandbox-setup.sh");
     const first = fs.readFileSync(script, "utf8");
     // Neither has a dev-container file: the next thing is to say what they need.
-    expect(r.text).toMatch(
-      /next: say what api, web need to run: hq setup repo/,
-    );
+    assert.match(r.text, /next: say what api, web need to run: hq setup repo/);
 
     const valid = await verb("validate", FILE(), "--offline");
-    expect([valid.code, valid.text]).toEqual([
-      0,
-      expect.stringContaining("names no server yet"),
-    ]);
+    assert.equal(valid.code, 0);
+    assert.ok(valid.text.includes("names no server yet"), valid.text);
 
     const again = await setup("--write", "--json");
-    expect(JSON.parse(again.text)).toMatchObject({
+    assertParts(JSON.parse(again.text), {
       ok: true,
       status: "unchanged",
     });
-    expect(fs.readFileSync(FILE(), "utf8")).toBe(text);
-    expect(fs.readFileSync(script, "utf8")).toBe(first);
+    assert.equal(fs.readFileSync(FILE(), "utf8"), text);
+    assert.equal(fs.readFileSync(script, "utf8"), first);
   });
 
   it("another --repo is added to the file that is there, and the rest of it stays", async () => {
     await setup(...TWO, "--write");
     const before = fs.readFileSync(FILE(), "utf8");
     const bare = await setup("--repo", "acme/docs");
-    expect(bare.text).toMatch(/^\+ +- url: https:\/\/github\.com\/acme\/docs/m);
-    expect(fs.readFileSync(FILE(), "utf8")).toBe(before);
+    assert.match(bare.text, /^\+ +- url: https:\/\/github\.com\/acme\/docs/m);
+    assert.equal(fs.readFileSync(FILE(), "utf8"), before);
     await setup("--repo", "acme/docs", "--repo", "acme/api", "--write");
     const after = fs.readFileSync(FILE(), "utf8");
-    expect(parseFleetText(after, "f").fleet!.repos).toHaveLength(3);
+    assert.equal(parseFleetText(after, "f").fleet!.repos.length, 3);
     const lines = after.split("\n");
-    for (const l of before.split("\n")) expect(lines).toContain(l);
+    for (const l of before.split("\n")) assert.ok(lines.includes(l));
   });
 
   it("outside a copy of HQ it says how to make one, and writes nothing", async () => {
     fs.rmSync(path.join(hq, "packages"), { recursive: true });
     const r = await setup(...TWO, "--write");
-    expect(r.code).toBe(1);
-    expect(r.text).toMatch(
+    assert.equal(r.code, 1);
+    assert.match(
+      r.text,
       /is not a copy of HQ[\s\S]*next: .*git clone --branch v/,
     );
-    expect(fs.existsSync(path.join(hq, ".hq"))).toBe(false);
+    assert.equal(fs.existsSync(path.join(hq, ".hq")), false);
   });
 
   it("with nothing said it asks which repositories; a verb that needs a server names the step", async () => {
     const none = await setup();
-    expect(none.code).toBe(2);
-    expect(none.text).toMatch(/needs the repositories: --repo <owner\/name>/);
+    assert.equal(none.code, 2);
+    assert.match(none.text, /needs the repositories: --repo <owner\/name>/);
     await setup(...TWO, "--write");
     const status = await verb("fleet", "status", "--fleet", FILE());
-    expect(status.code).not.toBe(0);
-    expect(status.text).toMatch(/names no server yet: `hq setup host/);
+    assert.notEqual(status.code, 0);
+    assert.match(status.text, /names no server yet: `hq setup host/);
   });
 });
 
@@ -138,11 +135,13 @@ describe("setup host, on an HQ that had no server", () => {
       ...["--profile", "hetzner"],
       ...["--zone", "example.com", "--account", "ab".repeat(16)],
     );
-    expect(r.text).toMatch(/host dev-host: awaiting_grants/);
-    expect(fs.existsSync(path.join(hq, ".hq", "hosts", "dev-host.yml"))).toBe(
+    assert.match(r.text, /host dev-host: awaiting_grants/);
+    assert.equal(
+      fs.existsSync(path.join(hq, ".hq", "hosts", "dev-host.yml")),
       true,
     );
-    expect(fs.readFileSync(FILE(), "utf8")).toBe(
+    assert.equal(
+      fs.readFileSync(FILE(), "utf8"),
       before.replace(/^version: 1$/m, "version: 1\nhost: ./hosts/dev-host.yml"),
     );
   });
@@ -173,21 +172,18 @@ describe("the rules of the verbs (docs/cli.md)", () => {
       (v) => v.includes(" ") && v.split(" ").at(-1)! in OTHER_WORDS,
     );
     // Older than the rule, and no verb is renamed inside a major version.
-    expect(other).toEqual(["container checkpoint delete"]);
+    assert.deepEqual(other, ["container checkpoint delete"]);
   });
 
   it("the verbs of the four steps take --json, and the ones that write files take --write", () => {
     for (const s of STEPS) {
       const { options, usage } = VERBS[s]!;
-      expect([s, Object.keys(options)]).toEqual([
-        s,
-        expect.arrayContaining(["json"]),
-      ]);
-      expect(usage.join("\n")).toContain(s);
+      assert.ok(Object.keys(options).includes("json"));
+      assert.ok(usage.join("\n").includes(s));
       if (!["setup host", "team list"].includes(s))
-        expect([s, options.write]).toEqual([s, { type: "boolean" }]);
+        assert.deepEqual([s, options.write], [s, { type: "boolean" }]);
     }
-    expect(VERBS["setup host"]!.options).toHaveProperty("approve");
+    assert.ok("approve" in VERBS["setup host"]!.options);
   });
 });
 
@@ -205,31 +201,33 @@ describe("setup fleet: where a repository keeps its dev-container file", () => {
     put("api", ".devcontainer.json");
     put("web", ".devcontainer/node/devcontainer.json");
     const r = await setup(...TWO, "--write");
-    expect(r.text).toContain("api uses its .devcontainer.json");
+    assert.ok(r.text.includes("api uses its .devcontainer.json"), r.text);
     const text = fs.readFileSync(FILE(), "utf8");
     const { fleet } = parseFleetText(text, "factory.yml");
-    expect(fleet!.repos.map((x) => x.devcontainer)).toEqual([
-      ".devcontainer.json",
-      ".devcontainer/node/devcontainer.json",
-    ]);
-    expect(text).toContain("# ");
-    expect(r.text).toMatch(/next: commit \.hq\//);
+    assert.deepEqual(
+      fleet!.repos.map((x) => x.devcontainer),
+      [".devcontainer.json", ".devcontainer/node/devcontainer.json"],
+    );
+    assert.ok(text.includes("# "), text);
+    assert.match(r.text, /next: commit \.hq\//);
     // The sandbox script is made from the same files.
     const script = path.join(hq, ".hq", "sandbox-setup.sh");
-    expect(fs.readFileSync(script, "utf8")).not.toMatch(
+    assert.doesNotMatch(
+      fs.readFileSync(script, "utf8"),
       /so it is cloned and nothing else/,
     );
     await setup(...TWO, "--write");
-    expect(fs.readFileSync(FILE(), "utf8")).toBe(text);
+    assert.equal(fs.readFileSync(FILE(), "utf8"), text);
   });
 
   it("several named files are a person's choice: it lists them and writes none", async () => {
     put("api", ".devcontainer/go/devcontainer.json");
     put("api", ".devcontainer/node/devcontainer.json");
     const r = await setup(...TWO, "--write");
-    expect(r.text).toMatch(
+    assert.match(
+      r.text,
       /next: say which dev-container file api uses: .*go\/devcontainer\.json, .*node\/devcontainer\.json/,
     );
-    expect(fs.readFileSync(FILE(), "utf8")).not.toContain("devcontainer:");
+    assert.ok(!fs.readFileSync(FILE(), "utf8").includes("devcontainer:"));
   });
 });

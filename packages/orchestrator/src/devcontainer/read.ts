@@ -1,5 +1,6 @@
+import { isObject } from "@clankerlabs/common/core/values";
 import type { z } from "zod";
-import type { AccessSchema } from "../schema/access.js";
+import type { AccessSchema } from "../schema/access.ts";
 import {
   HqCustomizationsSchema,
   CUSTOMIZATIONS_KEY,
@@ -7,43 +8,43 @@ import {
   CUSTOMIZATIONS_SCHEMA_ID,
   devcontainerRefusals,
   type HqCustomizations,
-} from "../schema/customizations.js";
+} from "../schema/customizations.ts";
 import {
   ContainerConfigSchema,
   RESERVED_ENV,
   S3_PORT,
   type ContainerConfigInput,
-} from "../schema/container-config.js";
+} from "../schema/container-config.ts";
 import {
   hostRequirementsShapeErrors,
   type HostRequirements,
-} from "../schema/host-requirements.js";
-import { SLUG_PATTERN } from "../schema/refs.js";
-import { DEFAULT_DEVCONTAINER_PATH, memberName } from "../schema/fleet.js";
+} from "../schema/host-requirements.ts";
+import { SLUG_PATTERN } from "../schema/refs.ts";
+import { DEFAULT_DEVCONTAINER_PATH, memberName } from "../schema/fleet.ts";
 import {
   readCompose,
   type ComposeBuild,
   type ComposeRead,
   type RepoFiles,
-} from "./compose.js";
-import { readContainer } from "./container.js";
-import { engineRangeProblem } from "../engine-range.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { issuePath } from "../issues.js";
-import { isRecord, parseJsonc } from "./jsonc.js";
-import { BASE_IMAGE_REF } from "../replica.js";
+} from "./compose.ts";
+import { readContainer } from "./container.ts";
+import { engineRangeProblem } from "../replica/engine-range.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { issuePath } from "../validate/issues.ts";
+import { parseJsonc } from "./jsonc.ts";
+import { BASE_IMAGE_REF } from "../replica/replica.ts";
 import {
   featureFlags as engineFeatureFlags,
   parseFeatures,
   type FeatureName,
-} from "../features/catalog.js";
+} from "../features/catalog.ts";
 import {
   devImageRef,
   imageBuildReasons,
   readOrdinary,
   type ImageBuild,
   withService,
-} from "./ordinary.js";
+} from "./ordinary.ts";
 import {
   applyBestEffort,
   LIFECYCLE_FIELDS,
@@ -53,7 +54,7 @@ import {
   type HookInput,
   type LifecycleField,
   type LifecycleHooks,
-} from "./lifecycle.js";
+} from "./lifecycle.ts";
 
 /**
  * `devcontainer.json` → `ResolvedManifest`. The reader applies
@@ -481,7 +482,7 @@ function devcontainerToManifestInput(
   ]);
   const optionalSecrets = [
     ...(cn.env?.optionalSecrets ?? []),
-    ...Object.keys(isRecord(raw.secrets) ? raw.secrets : {}).filter(
+    ...Object.keys(isObject(raw.secrets) ? raw.secrets : {}).filter(
       (n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !placed.has(n),
     ),
   ];

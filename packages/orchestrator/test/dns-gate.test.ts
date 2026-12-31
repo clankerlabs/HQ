@@ -1,4 +1,6 @@
-import { assertNoDnsDeletions, type Step } from "../src/host/dns-gate.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertNoDnsDeletions, type Step } from "../src/host/dns-gate.ts";
 
 /** The DNS gate: fail closed, named overrides. */
 const dnsDelete = {
@@ -19,40 +21,40 @@ describe("DNS deletion gate", () => {
       ["update", serverUpdate.type, serverUpdate.urn],
     ];
     const refused = assertNoDnsDeletions({ steps });
-    expect(refused.ok).toBe(false);
-    expect(refused.reason).toBe("dns-deletion");
+    assert.equal(refused.ok, false);
+    assert.equal(refused.reason, "dns-deletion");
     const allowed = assertNoDnsDeletions({
       steps,
       allowDeletion: "cutover to the new tunnel",
     });
-    expect(allowed.ok).toBe(true);
-    expect(allowed.lines.join("\n")).toContain(
-      "Reason: cutover to the new tunnel",
+    assert.equal(allowed.ok, true);
+    assert.ok(
+      allowed.lines.join("\n").includes("Reason: cutover to the new tunnel"),
     );
   });
 
-  it.each(["delete", "replace", "delete-replaced"])(
-    "`%s` on a DnsRecord is dangerous",
-    (op) => {
-      expect(
+  for (const op of ["delete", "replace", "delete-replaced"])
+    it(`\`${op}\` on a DnsRecord is dangerous`, () => {
+      assert.equal(
         assertNoDnsDeletions({ steps: [[op, dnsDelete.type, dnsDelete.urn]] })
           .ok,
-      ).toBe(false);
-    },
-  );
+        false,
+      );
+    });
 
   it("guards another DNS provider's records the same way (a wildcard record of the host program)", () => {
     const urn = "urn:pulumi:h::a::aws:route53/record:Record::host-wildcard-dns";
     const refused = assertNoDnsDeletions({
       steps: [["replace", "aws:route53/record:Record", urn]],
     });
-    expect(refused.ok).toBe(false);
-    expect(refused.reason).toBe("dns-deletion");
-    expect(
+    assert.equal(refused.ok, false);
+    assert.equal(refused.reason, "dns-deletion");
+    assert.equal(
       assertNoDnsDeletions({
         steps: [["create", "aws:route53/record:Record", urn]],
       }).ok,
-    ).toBe(true);
+      true,
+    );
   });
 
   it("a plan with only non-DNS changes passes and reports the count", () => {
@@ -62,9 +64,11 @@ describe("DNS deletion gate", () => {
         ["same", "hcloud:index/firewall:Firewall", "urn:x"],
       ],
     });
-    expect(r.ok).toBe(true);
-    expect(r.lines.join("\n")).toContain(
-      "No DNS deletions planned. (2 planned steps inspected.)",
+    assert.equal(r.ok, true);
+    assert.ok(
+      r.lines
+        .join("\n")
+        .includes("No DNS deletions planned. (2 planned steps inspected.)"),
     );
   });
 });

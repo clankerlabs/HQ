@@ -1,5 +1,7 @@
-import { fakeFetch } from "./helpers/fake-fetch.js";
-import { emptyR2Bucket, signV4 } from "../src/providers/resources/empty-r2.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { fakeFetch } from "./helpers/fake-fetch.ts";
+import { emptyR2Bucket, signV4 } from "../src/providers/resources/empty-r2.ts";
 
 /** Lists, batch-deletes, aborts uploads; refuses to run half-configured. */
 describe("emptyR2Bucket", () => {
@@ -14,11 +16,12 @@ describe("emptyR2Bucket", () => {
       body: "",
       now: new Date("2026-09-16T12:00:00Z"),
     });
-    expect(h["x-amz-date"]).toBe("20260916T120000Z");
-    expect(h.authorization).toMatch(
+    assert.equal(h["x-amz-date"], "20260916T120000Z");
+    assert.match(
+      h.authorization!,
       /^AWS4-HMAC-SHA256 Credential=AK\/20260916\/auto\/s3\/aws4_request,SignedHeaders=host;x-amz-content-sha256;x-amz-date,Signature=[0-9a-f]{64}$/,
     );
-    expect(h.host).toBeUndefined();
+    assert.equal(h.host, undefined);
   });
 
   it("pages through the listing, deletes in batches, aborts multipart uploads", async () => {
@@ -51,19 +54,20 @@ describe("emptyR2Bucket", () => {
       secretAccessKey: "SK",
       fetch,
     });
-    expect(r).toEqual({ deleted: 3, abortedUploads: 1 });
+    assert.deepEqual(r, { deleted: 3, abortedUploads: 1 });
     const deletes = calls.filter((c) => c.method === "POST");
-    expect(deletes.length).toBe(2);
-    expect(deletes[0]!.body).toContain("<Key>b&amp;c</Key>");
-    expect(deletes[0]!.headers["content-md5"]).toBeDefined();
-    expect(calls.find((c) => c.method === "DELETE")!.url).toBe(
+    assert.equal(deletes.length, 2);
+    assert.ok(deletes[0]!.body?.includes("<Key>b&amp;c</Key>"));
+    assert.notEqual(deletes[0]!.headers["content-md5"], undefined);
+    assert.equal(
+      calls.find((c) => c.method === "DELETE")!.url,
       "https://acct.r2.cloudflarestorage.com/b/big?uploadId=u1",
     );
   });
 
   it("THROWS on missing credentials rather than exiting 0 with 'skipping cleanup'", async () => {
     const { fetch } = fakeFetch([]);
-    await expect(
+    await assert.rejects(
       emptyR2Bucket({
         accountId: "acct",
         bucket: "b",
@@ -71,14 +75,15 @@ describe("emptyR2Bucket", () => {
         secretAccessKey: "SK",
         fetch,
       }),
-    ).rejects.toThrow(/all required/);
+      { message: /all required/ },
+    );
   });
 
   it("surfaces a failed list with the status", async () => {
     const { fetch } = fakeFetch([
       () => ({ status: 403, body: "<Error>AccessDenied</Error>" }),
     ]);
-    await expect(
+    await assert.rejects(
       emptyR2Bucket({
         accountId: "acct",
         bucket: "b",
@@ -86,7 +91,8 @@ describe("emptyR2Bucket", () => {
         secretAccessKey: "SK",
         fetch,
       }),
-    ).rejects.toThrow(/R2 list failed \(403\)/);
+      { message: /R2 list failed \(403\)/ },
+    );
   });
 
   it("signs a continuation token once: an encoded and a raw token give the same signature", () => {
@@ -110,6 +116,6 @@ describe("emptyR2Bucket", () => {
       ...base,
       query: "list-type=2&continuation-token=a/b+c",
     });
-    expect(encoded.authorization).toBe(raw.authorization);
+    assert.equal(encoded.authorization, raw.authorization);
   });
 });

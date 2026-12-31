@@ -1,7 +1,7 @@
 import { request as httpRequest } from "node:http";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import { isLoopbackName } from "../schema/origin.js";
-import { TRAEFIK_CONTAINER } from "../container/front-network.js";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import { isLoopbackName } from "../schema/origin.ts";
+import { TRAEFIK_CONTAINER } from "../container/front-network.ts";
 
 /**
  * The engine's fetch. A URL under the `localhost` zone (`http://gateway.localhost`, a pod's

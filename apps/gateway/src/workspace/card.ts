@@ -5,10 +5,11 @@
 // says the agent can be called over A2A: no `supportedInterfaces` (a pod's agent speaks ACP to its runner), no
 // `securitySchemes` or `signatures` (nothing here verifies them), and an empty `capabilities`, because there a claim means
 // methods that work. Everything else is bounded and checked: it is shown to every member of the workspace.
-// test/card.test.mjs pins all of this.
+// test/card.test.ts pins all of this.
+import { isObject } from "@clankerlabs/common/core/values";
 import { plainText } from "../shared/text.ts";
 import { Refused } from "../shared/http.ts";
-import { isObject, type JsonObject } from "../shared/json.ts";
+import { type JsonObject, isEmpty } from "../shared/json.ts";
 
 const CARD_MAX_BYTES = 16 * 1024;
 const MAX_SKILLS = 32;
@@ -47,8 +48,6 @@ export type CardSummary = Pick<Card, "name" | "description" | "version"> & {
 };
 
 const bad = (detail: string): Refused => new Refused(400, "bad_card", detail);
-const isEmpty = (value: unknown): value is undefined | null | "" =>
-  value === undefined || value === null || value === "";
 
 function text(value: unknown, field: string, max: number): string {
   if (isEmpty(value)) throw bad(`${field} is required`);

@@ -1,7 +1,7 @@
-import type { DiffEvent } from "./driver.js";
-import { DURABLE_SCRIPT_SUFFIX } from "../index.js";
-import { urnLogicalName } from "../host/engine.js";
-import type { FleetPolicy } from "../schema/fleet.js";
+import type { DiffEvent } from "./driver.ts";
+import { DURABLE_SCRIPT_SUFFIX } from "../index.ts";
+import { urnLogicalName } from "../host/stack.ts";
+import type { FleetPolicy } from "../schema/fleet.ts";
 
 /**
  * The rules a repository's diff must satisfy before `env-deploy` applies it —
@@ -23,7 +23,7 @@ import type { FleetPolicy } from "../schema/fleet.js";
  * the organisation) and `maxStages`. The other two, `allowedRegions` and
  * `requiredLabels`, need a resource's inputs, which a diff step does not carry;
  * they are handed to the run (`policyEnv`) and checked where the component is
- * built (`packages/orchestrator/src/policy.ts`), failing the run with the rule's name.
+ * built (`packages/orchestrator/src/app/policy.ts`), failing the run with the rule's name.
  */
 export interface PolicyOptions {
   /** Resource names (logical) the caller has decided may be deleted or replaced. */

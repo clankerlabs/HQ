@@ -12,13 +12,15 @@
  *  - the machine (`ssh_keys_transition`) is a table: every (state, event) pair
  *    is decided here, so a new state or event cannot ship undecided.
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const ENTRYPOINT = path.join(ROOT, "images", "entrypoint.sh");
 const COMMAND = path.join(ROOT, "images", "bin", "factory-authorized-keys");
 const STATE_LIB = path.join(ROOT, "images", "lib", "state.sh");
@@ -40,7 +42,7 @@ let bin: string; // a PATH dir with the curl stub
 let answerFile: string; // what the curl stub says
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-keys-"));
+  dir = tempDir("ssh-keys-");
   state = path.join(dir, "etc-factory");
   home = path.join(dir, "home");
   bin = path.join(dir, "bin");
@@ -140,9 +142,9 @@ const backdate = (seconds: number) =>
 maybe("ssh keys follow their source", () => {
   it("a good answer is applied and remembered as FRESH", () => {
     answer("keys", [K1, K2]);
-    expect(prefetch().code).toBe(0);
-    expect(accepted()).toEqual([K1, K2]);
-    expect(rd("keys.state")).toBe("FRESH");
+    assert.equal(prefetch().code, 0);
+    assert.deepEqual(accepted(), [K1, K2]);
+    assert.equal(rd("keys.state"), "FRESH");
   });
 
   it("a key removed at the source leaves, even when the source is read only by the next prefetch", () => {
@@ -150,19 +152,19 @@ maybe("ssh keys follow their source", () => {
     prefetch();
     answer("keys", [K1]);
     // Between the prefetches the live answer already decides.
-    expect(accepted()).toEqual([K1]);
+    assert.deepEqual(accepted(), [K1]);
     prefetch();
-    expect(accepted()).toEqual([K1]);
+    assert.deepEqual(accepted(), [K1]);
   });
 
   it("an EMPTY answer clears every key (no file keeps the old ones)", () => {
     answer("keys", [K1, K2]);
     prefetch();
     answer("empty");
-    expect(prefetch().code).toBe(0);
-    expect(accepted()).toEqual([]);
-    expect(rd("keys.state")).toBe("EMPTY_SOURCE");
-    expect(rd("keys.cache")).toBe("");
+    assert.equal(prefetch().code, 0);
+    assert.deepEqual(accepted(), []);
+    assert.equal(rd("keys.state"), "EMPTY_SOURCE");
+    assert.equal(rd("keys.cache"), "");
   });
 
   it("an ERROR keeps the last good answer for 24 hours", () => {
@@ -170,9 +172,9 @@ maybe("ssh keys follow their source", () => {
     prefetch();
     answer("error");
     backdate(23 * HOUR);
-    expect(prefetch().code).toBe(0);
-    expect(accepted()).toEqual([K1, K2]);
-    expect(rd("keys.state")).toBe("STALE");
+    assert.equal(prefetch().code, 0);
+    assert.deepEqual(accepted(), [K1, K2]);
+    assert.equal(rd("keys.state"), "STALE");
   });
 
   it("an ERROR past 24 hours clears (fail closed), in the command and in the prefetch", () => {
@@ -181,11 +183,11 @@ maybe("ssh keys follow their source", () => {
     answer("error");
     backdate(25 * HOUR);
     // The handshake path never waits for a prefetch to notice the age.
-    expect(accepted()).toEqual([]);
-    expect(prefetch().code).toBe(0);
-    expect(accepted()).toEqual([]);
-    expect(rd("keys.state")).toBe("UNSET");
-    expect(rd("keys.cache")).toBe("");
+    assert.deepEqual(accepted(), []);
+    assert.equal(prefetch().code, 0);
+    assert.deepEqual(accepted(), []);
+    assert.equal(rd("keys.state"), "UNSET");
+    assert.equal(rd("keys.cache"), "");
   });
 
   it("the source coming back after an outage revives the keys", () => {
@@ -196,17 +198,17 @@ maybe("ssh keys follow their source", () => {
     prefetch();
     answer("keys", [K2]);
     prefetch();
-    expect(accepted()).toEqual([K2]);
-    expect(rd("keys.state")).toBe("FRESH");
+    assert.deepEqual(accepted(), [K2]);
+    assert.equal(rd("keys.state"), "FRESH");
   });
 
   it("an error with nothing ever fetched leaves nothing (and says so)", () => {
     answer("error");
     const r = prefetch();
-    expect(r.code).toBe(0);
-    expect(accepted()).toEqual([]);
-    expect(rd("keys.state")).toBe("UNSET");
-    expect(r.err).toMatch(/no public SSH keys|could not/i);
+    assert.equal(r.code, 0);
+    assert.deepEqual(accepted(), []);
+    assert.equal(rd("keys.state"), "UNSET");
+    assert.match(r.err, /no public SSH keys|could not/i);
   });
 
   it("an error after an EMPTY answer stays empty", () => {
@@ -214,8 +216,8 @@ maybe("ssh keys follow their source", () => {
     prefetch();
     answer("error");
     prefetch();
-    expect(accepted()).toEqual([]);
-    expect(rd("keys.state")).toBe("EMPTY_SOURCE");
+    assert.deepEqual(accepted(), []);
+    assert.equal(rd("keys.state"), "EMPTY_SOURCE");
   });
 
   it("a crash between the cache and the state never widens: a state that is not FRESH or STALE serves nothing", () => {
@@ -225,19 +227,19 @@ maybe("ssh keys follow their source", () => {
     for (const s of ["UNSET", "EMPTY_SOURCE", ""]) {
       if (s) fs.writeFileSync(path.join(state, "ssh", "keys.state"), `${s}\n`);
       else fs.rmSync(path.join(state, "ssh", "keys.state"), { force: true });
-      expect({ s, keys: command() }).toEqual({ s, keys: [] });
+      assert.deepEqual({ s, keys: command() }, { s, keys: [] });
     }
   });
 
   it("sshd has ONE source: the home file is turned off in the image", () => {
-    expect(sshdOneSource()).toBe(true);
+    assert.equal(sshdOneSource(), true);
   });
 
   it("the `list` source is static and never goes stale", () => {
     fs.writeFileSync(path.join(state, "ssh", "keysource"), "list\n");
     fs.writeFileSync(path.join(state, "ssh", "keys"), `${K1}\n`);
     answer("error"); // never asked
-    expect(command()).toEqual([K1]);
+    assert.deepEqual(command(), [K1]);
   });
 
   it("--live distinguishes an empty answer (0) from an error (3)", () => {
@@ -250,14 +252,17 @@ maybe("ssh keys follow their source", () => {
         encoding: "utf8",
       });
     answer("keys", [K1]);
-    expect({ s: run().status, o: run().stdout }).toEqual({
-      s: 0,
-      o: `${K1}\n`,
-    });
+    assert.deepEqual(
+      { s: run().status, o: run().stdout },
+      {
+        s: 0,
+        o: `${K1}\n`,
+      },
+    );
     answer("empty");
-    expect({ s: run().status, o: run().stdout }).toEqual({ s: 0, o: "" });
+    assert.deepEqual({ s: run().status, o: run().stdout }, { s: 0, o: "" });
     answer("error");
-    expect(run().status).toBe(3);
+    assert.equal(run().status, 3);
   });
 });
 
@@ -303,13 +308,16 @@ maybe("ssh_keys machine: every (state, event) pair is decided", () => {
           { env: env(), encoding: "utf8" },
         );
         if (TABLE[s][e] === REFUSED) {
-          expect(r.status).toBe(1);
-          expect(r.stdout).toBe("");
+          assert.equal(r.status, 1);
+          assert.equal(r.stdout, "");
         } else {
-          expect({ status: r.status, out: r.stdout.trim() }).toEqual({
-            status: 0,
-            out: TABLE[s][e],
-          });
+          assert.deepEqual(
+            { status: r.status, out: r.stdout.trim() },
+            {
+              status: 0,
+              out: TABLE[s][e],
+            },
+          );
         }
       });
     }
@@ -318,8 +326,8 @@ maybe("ssh_keys machine: every (state, event) pair is decided", () => {
   it("the entrypoint's own table lists exactly these states and events", () => {
     const src = fs.readFileSync(ENTRYPOINT, "utf8");
     const header = src.slice(src.indexOf("ssh_keys machine"));
-    for (const s of STATES) expect(header).toContain(s);
-    for (const e of EVENTS) expect(header).toContain(e);
+    for (const s of STATES) assert.ok(header.includes(s), header);
+    for (const e of EVENTS) assert.ok(header.includes(e), header);
   });
 
   it("every non-terminal state has a way out (liveness)", () => {
@@ -327,7 +335,7 @@ maybe("ssh_keys machine: every (state, event) pair is decided", () => {
       const exits = EVENTS.filter(
         (e) => TABLE[s][e] !== REFUSED && TABLE[s][e] !== s,
       );
-      expect({ s, exits: exits.length > 0 }).toEqual({ s, exits: true });
+      assert.deepEqual({ s, exits: exits.length > 0 }, { s, exits: true });
     }
   });
 });

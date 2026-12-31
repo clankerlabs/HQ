@@ -1,4 +1,6 @@
-import { makeContext, orchestrator } from "../src/index";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { makeContext, orchestrator } from "../src/index.ts";
 
 /**
  * `orchestrator.app({ secrets })`: the stored values an app reads, declared where the
@@ -21,35 +23,39 @@ describe("the secrets block", () => {
         sentry: { required: false },
       },
     });
-    expect(Object.keys(def.secrets!)).toEqual([
+    assert.deepEqual(Object.keys(def.secrets!), [
       "sessionKey",
       "zoneId",
       "sentry",
     ]);
   });
 
-  it.each([
+  for (const [secrets, why] of [
     [{ "bad name": {} }, /is not a secret name/],
     [{ a: { generate: "nope" } }, /is not one of random-hex-16/],
     [{ a: { colour: "red" } }, /unknown key `colour`/],
     [{ a: { generate: "uuid", required: false } }, /never optional/],
-  ])("refuses %j", (secrets, why) => {
-    expect(() =>
-      orchestrator.app({ ...base, secrets: secrets as never }),
-    ).toThrow(why);
-  });
+  ] as const)
+    it(`refuses ${JSON.stringify(secrets)}`, () => {
+      assert.throws(
+        () => orchestrator.app({ ...base, secrets: secrets as never }),
+        { message: why },
+      );
+    });
 
   it("a read of an undeclared name fails at the read, naming the block", () => {
     const def = orchestrator.app({ ...base, secrets: { zoneId: {} } });
     const ctx = makeContext(def, "staging", { zoneId: "z", other: "o" });
-    expect(ctx.secret("zoneId")).toBe("z");
-    expect(() => ctx.secret("other")).toThrow(/does not declare/);
-    expect(() => ctx.optionalSecret("other")).toThrow(/does not declare/);
+    assert.equal(ctx.secret("zoneId"), "z");
+    assert.throws(() => ctx.secret("other"), { message: /does not declare/ });
+    assert.throws(() => ctx.optionalSecret("other"), {
+      message: /does not declare/,
+    });
   });
 
   it("an app with no block reads any name, as before", () => {
     const def = orchestrator.app(base);
     const ctx = makeContext(def, "staging", { other: "o" });
-    expect(ctx.secret("other")).toBe("o");
+    assert.equal(ctx.secret("other"), "o");
   });
 });

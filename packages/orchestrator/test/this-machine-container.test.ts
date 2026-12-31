@@ -1,13 +1,15 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { afterAll, describe, expect, it } from "@jest/globals";
+
 import * as yaml from "yaml";
-import { parseJsonc } from "../src/devcontainer/jsonc.js";
-import { run } from "../src/cli.js";
-import { hostNetImage } from "../src/replica.js";
-import { HostSpecSchema } from "../src/schema/host.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { parseJsonc } from "../src/devcontainer/jsonc.ts";
+import { run } from "../src/cli.ts";
+import { hostNetImage } from "../src/replica/replica.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * The container a `docker` host on a CI runner provisions
@@ -26,11 +28,11 @@ const raw = yaml.parse(
     "utf8",
   ),
 ) as Record<string, unknown>;
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "this-machine-ci-"));
+const tmp = tempDir("this-machine-ci-");
 const specPath = path.join(tmp, "hosts", "ci.yml");
 fs.mkdirSync(path.dirname(specPath), { recursive: true });
 fs.writeFileSync(specPath, yaml.stringify({ ...raw, id: "ci" }));
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 describe("the container of the CI run on a host that is the runner", () => {
   it("validates against the docker host without a gateway", async () => {
@@ -40,10 +42,8 @@ describe("the container of the CI run on a host that is the runner", () => {
       err: (s) => out.push(s),
       env: {},
     });
-    expect({ code, out: out.join("\n") }).toEqual({
-      code: 0,
-      out: expect.stringContaining("dev-container OK"),
-    });
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes("dev-container OK"), out.join("\n"));
   });
 
   it("runs the base image the host builds for itself, and clones a public repository", () => {
@@ -51,9 +51,10 @@ describe("the container of the CI run on a host that is the runner", () => {
       image: string;
       customizations: { orchestrator: { repo: { url: string } } };
     };
-    expect(file.image).toBe(hostNetImage(HostSpecSchema.parse(raw)));
-    expect(file.image.startsWith("localhost/")).toBe(true);
-    expect(file.customizations.orchestrator.repo.url).toMatch(
+    assert.equal(file.image, hostNetImage(HostSpecSchema.parse(raw)));
+    assert.equal(file.image.startsWith("localhost/"), true);
+    assert.match(
+      file.customizations.orchestrator.repo.url,
       /^https:\/\/github\.com\//,
     );
   });

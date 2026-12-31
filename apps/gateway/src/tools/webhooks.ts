@@ -1,7 +1,8 @@
 // A webhook that is made by hand at a service: what is left to do there, in the app's words.
+import { isObject } from "@clankerlabs/common/core/values";
 import { fieldsOf } from "../shared/fields.ts";
 import { fail, json, noContent } from "../shared/http.ts";
-import { at, isObject, type JsonObject, string } from "../shared/json.ts";
+import { at, type JsonObject, string } from "../shared/json.ts";
 import type { ToolsAnswer } from "./admin.ts";
 import { type Session, took, ToolsFailure } from "./session.ts";
 

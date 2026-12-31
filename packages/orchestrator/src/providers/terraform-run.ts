@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
-import { ActionNeededError } from "../action-needed.js";
-import { lineBuffer } from "../lines.js";
-import { INHERITED_ENV } from "./machine/exec.js";
-import { sharedMasker } from "./secrets/mask.js";
-import { readTerraformFolder } from "./terraform-folder.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { lineBuffer } from "../shared/lines.ts";
+import { INHERITED_ENV } from "./machine/exec.ts";
+import { sharedMasker } from "./secrets/mask.ts";
+import { readTerraformFolder } from "./terraform-folder.ts";
 
 /**
  * One Terraform folder, run. The folder stays an ordinary Terraform folder: its files, its state and its backend

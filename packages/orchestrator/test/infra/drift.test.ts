@@ -1,24 +1,30 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run } from "../../src/cli.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run } from "../../src/cli.ts";
 import {
   detectDrift,
   renderDrift,
   renderDriftSummary,
   stateChanges,
   stepsOf,
-} from "../../src/infra/drift.js";
-import { openRepoInfra } from "../../src/infra/repo.js";
-import type { InfraIo } from "../../src/infra/driver.js";
-import { exported, fakeInfra, previewed } from "../helpers/fake-infra.js";
+} from "../../src/infra/drift.ts";
+import { openRepoInfra } from "../../src/infra/repo.ts";
+import type { InfraIo } from "../../src/infra/driver.ts";
+import { exported, fakeInfra, previewed } from "../helpers/fake-infra.ts";
 
 /**
  * `orchestrator infra drift`: refresh the stage's state from the cloud, compare
  * (the checkpoint before/after, and the program against the refreshed state),
  * never apply. The program is faked and every call recorded.
  */
-const CONFIG = path.join(__dirname, "fixtures", "orchestrator.config.ts");
+const CONFIG = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "orchestrator.config.ts",
+);
 const BUCKET =
   "urn:pulumi:staging::fixture-app::cloudflare:index/r2Bucket:R2Bucket::assets";
 const SITE =
@@ -58,7 +64,7 @@ function drifting(o: {
 const env = {
   REPLICATOR_STATE_TOKEN: "state-token-value",
   ORCHESTRATOR_STATE_ACCOUNT: "1234567890abcdef1234567890abcdef",
-  ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+  ORCHESTRATOR_WORKDIR: tempDir("wd-"),
 };
 
 describe("stateChanges", () => {
@@ -72,7 +78,7 @@ describe("stateChanges", () => {
       res(STACK, { url: "b" }),
       res(BUCKET, { location: "enam", name: "assets", key: SECRET }),
     ]);
-    expect(stateChanges(before, after)).toEqual([
+    assert.deepEqual(stateChanges(before, after), [
       {
         type: "cloudflare:index/r2Bucket:R2Bucket",
         name: "assets",
@@ -91,7 +97,7 @@ describe("stateChanges", () => {
   it("a re-encrypted secret (new ciphertext, same marker) is not a change", () => {
     const a = state([res(BUCKET, { key: SECRET })]);
     const b = state([res(BUCKET, { key: { ...SECRET, ciphertext: "zzz" } })]);
-    expect(stateChanges(a, b)).toEqual([]);
+    assert.deepEqual(stateChanges(a, b), []);
   });
 });
 
@@ -115,7 +121,7 @@ describe("stateChanges: expected churn", () => {
         }),
       ],
     };
-    expect(stateChanges(a, moved)).toEqual([]);
+    assert.deepEqual(stateChanges(a, moved), []);
     const edited = {
       resources: [
         res(SITE, {
@@ -125,7 +131,7 @@ describe("stateChanges: expected churn", () => {
         }),
       ],
     };
-    expect(stateChanges(a, edited)).toEqual([
+    assert.deepEqual(stateChanges(a, edited), [
       {
         type: "cloudflare:index/pagesProject:PagesProject",
         name: "site",
@@ -158,9 +164,9 @@ describe("detectDrift", () => {
       }),
     });
     const r = await detectDrift(infra);
-    expect(r.drifted).toBe(true);
-    expect(r.changed).toHaveLength(1);
-    expect(r.differs).toEqual([
+    assert.equal(r.drifted, true);
+    assert.equal(r.changed.length, 1);
+    assert.deepEqual(r.differs, [
       {
         op: "update",
         type: "cloudflare:index/r2Bucket:R2Bucket",
@@ -168,17 +174,21 @@ describe("detectDrift", () => {
         properties: ["location"],
       },
     ]);
-    expect(calls).toEqual([
+    assert.deepEqual(calls, [
       "stack export",
       "refresh --yes --skip-preview",
       "stack export",
       "preview --json",
     ]);
-    expect(renderDrift(r).join("\n")).toContain(
-      "DRIFT — 1 resource(s) changed outside, 1 step(s) differ",
+    assert.ok(
+      renderDrift(r)
+        .join("\n")
+        .includes("DRIFT — 1 resource(s) changed outside, 1 step(s) differ"),
     );
-    expect(renderDriftSummary(r)).toContain(
-      "| changed outside | `cloudflare:index/r2Bucket:R2Bucket` | `assets` | `location` |",
+    assert.ok(
+      renderDriftSummary(r).includes(
+        "| changed outside | `cloudflare:index/r2Bucket:R2Bucket` | `assets` | `location` |",
+      ),
     );
   });
 
@@ -194,18 +204,19 @@ describe("detectDrift", () => {
       }),
     });
     const r = await detectDrift(infra);
-    expect(r.drifted).toBe(false);
-    expect(renderDrift(r)).toEqual(["fixture-app/staging: no drift"]);
-    expect(renderDriftSummary(r)).toContain("no drift");
+    assert.equal(r.drifted, false);
+    assert.deepEqual(renderDrift(r), ["fixture-app/staging: no drift"]);
+    assert.ok(renderDriftSummary(r).includes("no drift"));
   });
 
   it("stepsOf drops `same` steps", () => {
-    expect(
+    assert.deepEqual(
       stepsOf([
         { op: "same", urn: BUCKET, type: "t" },
         { op: "create", urn: SITE, type: "t", diffs: null },
       ]),
-    ).toEqual([{ op: "create", type: "t", name: "site", properties: [] }]);
+      [{ op: "create", type: "t", name: "site", properties: [] }],
+    );
   });
 });
 
@@ -230,10 +241,7 @@ describe("orchestrator infra drift", () => {
   };
 
   it("exits 2 on drift and writes the markdown summary for a scheduled run", async () => {
-    const file = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "drift-")),
-      "summary.md",
-    );
+    const file = path.join(tempDir("drift-"), "summary.md");
     const r = await cli(
       drifting({
         before: state([res(BUCKET, { location: "weur" })]),
@@ -242,28 +250,31 @@ describe("orchestrator infra drift", () => {
       }),
       ["--summary-out", file],
     );
-    expect(r.code).toBe(2);
-    expect(r.out).toContain(
-      "changed cloudflare:index/r2Bucket:R2Bucket assets (location)",
+    assert.equal(r.code, 2);
+    assert.ok(
+      r.out.includes(
+        "changed cloudflare:index/r2Bucket:R2Bucket assets (location)",
+      ),
+      r.out,
     );
     const md = fs.readFileSync(file, "utf8");
-    expect(md).toContain("### fixture-app / staging: drift");
-    expect(md).not.toContain("weur");
-    expect(md).not.toContain("enam");
+    assert.ok(md.includes("### fixture-app / staging: drift"), md);
+    assert.ok(!md.includes("weur"), md);
+    assert.ok(!md.includes("enam"), md);
   });
 
   it("exits 0 when clean; a run that fails exits 1, never 2", async () => {
     const clean = await cli(
       drifting({ before: state([]), after: state([]), diff: [] }),
     );
-    expect(clean.code).toBe(0);
-    expect(clean.out).toContain("fixture-app/staging: no drift");
+    assert.equal(clean.code, 0);
+    assert.ok(clean.out.includes("fixture-app/staging: no drift"), clean.out);
     const failed = await cli(
       fakeInfra({
         answer: (c) =>
           c.args[0] === "refresh" ? { code: 1, stderr: "boom" } : undefined,
       }).io,
     );
-    expect(failed.code).toBe(1);
+    assert.equal(failed.code, 1);
   });
 });

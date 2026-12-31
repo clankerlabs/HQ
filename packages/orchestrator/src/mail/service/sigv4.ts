@@ -4,7 +4,7 @@
  * signing key are built as the AWS documentation states them, and the test
  * runs AWS's published test-suite vectors.
  */
-import { bytesToHex, sha256Hex } from "../crypto.js";
+import { bytesToHex, sha256Hex } from "../crypto.ts";
 
 export interface SigV4Input {
   method: string;

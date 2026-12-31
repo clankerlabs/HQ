@@ -1,7 +1,9 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
 import {
   ENGINE_REPO,
   bumpBranch,
@@ -15,10 +17,10 @@ import {
   rewriteValuePin,
   widenRange,
   type BumpGithub,
-} from "../src/fleet/bump.js";
-import { parseVersion } from "../src/engine-range.js";
-import { fakeFetch } from "./helpers/fake-fetch.js";
-import { withOrgListing } from "./helpers/fake-listing.js";
+} from "../src/fleet/bump.ts";
+import { parseVersion } from "../src/replica/engine-range.ts";
+import { fakeFetch } from "./helpers/fake-fetch.ts";
+import { withOrgListing } from "./helpers/fake-listing.ts";
 
 /**
  * `orchestrator fleet bump`: one release, every repository's caller pins. The
@@ -118,7 +120,7 @@ function fakeBump(repos: Record<string, FakeRepo>) {
 }
 
 function fleetFile(lines: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bump-"));
+  const dir = tempDir("bump-");
   const file = path.join(dir, "factory.yml");
   fs.writeFileSync(file, `version: 1\nhost: ./hosts/h.yml\nrepos:\n${lines}`);
   return file;
@@ -155,14 +157,17 @@ const FLEET_FILE = () =>
 describe("rewriting a caller's pins", () => {
   it("moves every engine uses: and orchestrator_ref: to the release's commit and says which release in the comment", () => {
     const r = rewritePins("w.yml", CALLER(OLD, OLD), NEW, TAG);
-    expect(r.changes).toEqual([
+    assert.deepEqual(r.changes, [
       { file: "w.yml", line: 5, from: OLD, to: NEW },
       { file: "w.yml", line: 8, from: OLD, to: NEW },
     ]);
-    expect(r.text).toContain(`orchestrator-deploy.yml@${NEW} # v1.26.0`);
-    expect(r.text).toContain(`orchestrator_ref: ${NEW} # v1.26.0`);
-    expect(r.text).toContain("other: unchanged");
-    expect(r.text).not.toContain(OLD);
+    assert.ok(
+      r.text.includes(`orchestrator-deploy.yml@${NEW} # v1.26.0`),
+      r.text,
+    );
+    assert.ok(r.text.includes(`orchestrator_ref: ${NEW} # v1.26.0`), r.text);
+    assert.ok(r.text.includes("other: unchanged"), r.text);
+    assert.ok(!r.text.includes(OLD), r.text);
   });
 
   it("also moves a float and a step's composite action, and leaves a computed ref and other actions alone", () => {
@@ -176,39 +181,48 @@ describe("rewriting a caller's pins", () => {
       "",
     ].join("\n");
     const r = rewritePins("w.yml", text, NEW, TAG);
-    expect(r.changes.map((c) => [c.line, c.from])).toEqual([
-      [2, "v1"],
-      [6, "v1"],
-    ]);
-    expect(r.text).toContain(`actions/checkout@${OLD}`);
-    expect(r.text).toContain("${{ inputs.orchestrator_ref || github.sha }}");
+    assert.deepEqual(
+      r.changes.map((c) => [c.line, c.from]),
+      [
+        [2, "v1"],
+        [6, "v1"],
+      ],
+    );
+    assert.ok(r.text.includes(`actions/checkout@${OLD}`), r.text);
+    assert.ok(
+      r.text.includes("${{ inputs.orchestrator_ref || github.sha }}"),
+      r.text,
+    );
   });
 
   it("changes nothing for a repository already on the release", () => {
-    expect(
+    assert.deepEqual(
       rewritePins("w.yml", CALLER(NEW, NEW, "# v1.26.0"), NEW, TAG).changes,
-    ).toEqual([]);
+      [],
+    );
   });
 });
 
 describe("the engine range in a bump", () => {
   it("reads the range from either file's text, and raises only an excluded upper bound", () => {
-    expect(
+    assert.equal(
       declaredRange(
         ".devcontainer/devcontainer.json",
         '{"engine": ">=1.0.0 <1.26.0"}',
       ),
-    ).toBe(">=1.0.0 <1.26.0");
-    expect(
+      ">=1.0.0 <1.26.0",
+    );
+    assert.equal(
       declaredRange(
         "infra/orchestrator.config.ts",
         'engine: ">=1.0.0 <2.0.0",',
       ),
-    ).toBe(">=1.0.0 <2.0.0");
+      ">=1.0.0 <2.0.0",
+    );
     const v = parseVersion(TAG)!;
-    expect(widenRange(">=1.0.0 <1.26.0", v)).toBe(">=1.0.0 <2.0.0");
-    expect(widenRange(">=1.27.0 <2.0.0", v)).toBeUndefined(); // the release is BELOW the lower bound
-    expect(widenRange("=1.25.0", v)).toBeUndefined();
+    assert.equal(widenRange(">=1.0.0 <1.26.0", v), ">=1.0.0 <2.0.0");
+    assert.equal(widenRange(">=1.27.0 <2.0.0", v), undefined); // the release is BELOW the lower bound
+    assert.equal(widenRange("=1.25.0", v), undefined);
   });
 });
 
@@ -224,33 +238,44 @@ describe("planning a bump", () => {
       to: TAG,
       github: gh,
     });
-    expect(plan.sha).toBe(NEW);
-    expect(plan.repos.map((r) => [r.slug, r.status])).toEqual([
-      ["acme/api", "bump"],
-      ["acme/web", "up-to-date"],
-      ["acme/lib", "no-callers"],
-      ["acme/dark", "unreachable"],
-      ["acme/off (disabled)", "no-callers"],
-    ]);
+    assert.equal(plan.sha, NEW);
+    assert.deepEqual(
+      plan.repos.map((r) => [r.slug, r.status]),
+      [
+        ["acme/api", "bump"],
+        ["acme/web", "up-to-date"],
+        ["acme/lib", "no-callers"],
+        ["acme/dark", "unreachable"],
+        ["acme/off (disabled)", "no-callers"],
+      ],
+    );
     const api = plan.repos[0]!;
     if (api.status !== "bump") throw new Error("unreachable");
-    expect(api.files.map((f) => f.file)).toEqual([
-      ".github/workflows/release.yml",
-    ]);
-    expect(api.base).toBe("main");
+    assert.deepEqual(
+      api.files.map((f) => f.file),
+      [".github/workflows/release.yml"],
+    );
+    assert.equal(api.base, "main");
     const text = renderBump(plan, undefined);
-    expect(text).toContain("dry run, nothing is written");
-    expect(text).toContain(
-      ".github/workflows/release.yml:5  111111111111 -> 999999999999",
+    assert.ok(text.includes("dry run, nothing is written"), text);
+    assert.ok(
+      text.includes(
+        ".github/workflows/release.yml:5  111111111111 -> 999999999999",
+      ),
+      text,
     );
-    expect(text).toContain(
-      "acme/dark: UNREACHABLE — GET /repos/acme/dark -> HTTP 404",
+    assert.ok(
+      text.includes(
+        "acme/dark: UNREACHABLE — GET /repos/acme/dark -> HTTP 404",
+      ),
+      text,
     );
-    expect(text).toContain(
-      "acme/off (disabled): no caller workflow pins the engine",
+    assert.ok(
+      text.includes("acme/off (disabled): no caller workflow pins the engine"),
+      text,
     );
-    expect(bumpIncomplete(plan, undefined)).toBe(true); // an unreachable repository is not a clean bump
-    expect(writes).toEqual([]);
+    assert.equal(bumpIncomplete(plan, undefined), true); // an unreachable repository is not a clean bump
+    assert.deepEqual(writes, []);
   });
 
   it("lists a repository --repos leaves out as not selected, not nothing", async () => {
@@ -261,10 +286,13 @@ describe("planning a bump", () => {
       github: gh,
       only: ["acme/web"],
     });
-    expect(plan.repos.map((r) => [r.slug, r.status])).toEqual([
-      ["acme/api", "not-selected"],
-      ["acme/web", "up-to-date"],
-    ]);
+    assert.deepEqual(
+      plan.repos.map((r) => [r.slug, r.status]),
+      [
+        ["acme/api", "not-selected"],
+        ["acme/web", "up-to-date"],
+      ],
+    );
   });
 
   it("blocks a repository whose declared range excludes the release, and raises the bound with --widen-range", async () => {
@@ -282,11 +310,13 @@ describe("planning a bump", () => {
       to: TAG,
       github: fakeBump(repos).gh,
     });
-    expect(blocked.repos[0]).toMatchObject({ status: "blocked" });
-    expect((blocked.repos[0] as { reason: string }).reason).toContain(
-      ".devcontainer/devcontainer.json declares engine >=1.20.0 <1.26.0, which excludes v1.26.0",
+    assertParts(blocked.repos[0], { status: "blocked" });
+    assert.ok(
+      (blocked.repos[0] as { reason: string }).reason.includes(
+        ".devcontainer/devcontainer.json declares engine >=1.20.0 <1.26.0, which excludes v1.26.0",
+      ),
     );
-    expect(bumpIncomplete(blocked, undefined)).toBe(true);
+    assert.equal(bumpIncomplete(blocked, undefined), true);
 
     const widened = await planBump({
       fleetFile: file,
@@ -299,11 +329,11 @@ describe("planning a bump", () => {
     const dev = r.files.find(
       (f) => f.file === ".devcontainer/devcontainer.json",
     )!;
-    expect(dev.range).toEqual({
+    assert.deepEqual(dev.range, {
       from: ">=1.20.0 <1.26.0",
       to: ">=1.20.0 <2.0.0",
     });
-    expect(dev.text).toContain(">=1.20.0 <2.0.0");
+    assert.ok(dev.text.includes(">=1.20.0 <2.0.0"), dev.text);
   });
 
   it("leaves a range that already contains the release alone", async () => {
@@ -321,22 +351,26 @@ describe("planning a bump", () => {
     });
     const r = plan.repos[0]!;
     if (r.status !== "bump") throw new Error("expected a bump");
-    expect(r.files.map((f) => f.file)).toEqual([
-      ".github/workflows/release.yml",
-    ]);
+    assert.deepEqual(
+      r.files.map((f) => f.file),
+      [".github/workflows/release.yml"],
+    );
   });
 
   it("refuses a tag that does not exist, and a --to that is not a release", async () => {
     const { gh } = fakeBump(FLEET);
-    await expect(
+    await assert.rejects(
       planBump({ fleetFile: FLEET_FILE(), to: "v9.9.9", github: gh }),
-    ).rejects.toThrow(/cannot resolve release v9\.9\.9/);
-    await expect(
+      { message: /cannot resolve release v9\.9\.9/ },
+    );
+    await assert.rejects(
       planBump({ fleetFile: FLEET_FILE(), to: "main", github: gh }),
-    ).rejects.toThrow(/not a release tag/);
-    await expect(
+      { message: /not a release tag/ },
+    );
+    await assert.rejects(
       planBump({ fleetFile: FLEET_FILE(), to: "v1.2.3+build", github: gh }),
-    ).rejects.toThrow(/not a release tag/);
+      { message: /not a release tag/ },
+    );
   });
 
   it("branches from the default branch when an entry pins a commit", async () => {
@@ -354,13 +388,16 @@ describe("planning a bump", () => {
       to: TAG,
       github: gh,
     });
-    expect(plan.repos[0]).toMatchObject({ status: "bump", base: "trunk" });
+    assertParts(plan.repos[0], {
+      status: "bump",
+      base: "trunk",
+    });
   });
 });
 
 /** A fleet whose repositories come from a `discover` rule (plus any explicit entries). */
 function discoverFleet(autoJoin: "join" | "plan-only", repos = ""): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bump-"));
+  const dir = tempDir("bump-");
   const file = path.join(dir, "factory.yml");
   fs.writeFileSync(
     file,
@@ -393,24 +430,32 @@ describe("planning a bump over discovered entries", () => {
       fetchText: org.fetchText,
       env: {},
     });
-    expect(plan.repos.map((r) => [r.slug, r.status, r.source])).toEqual([
-      ["acme/web", "up-to-date", "explicit"],
-      // the listing also names api (topic orchestrator): a discovered entry like any other
-      ["acme/api", "bump", "discovered"],
-      ["acme/tagged", "bump", "discovered"],
-    ]);
-    expect(plan.discovery).toHaveLength(1);
-    expect(plan.discovery![0]).toMatchObject({
+    assert.deepEqual(
+      plan.repos.map((r) => [r.slug, r.status, r.source]),
+      [
+        ["acme/web", "up-to-date", "explicit"],
+        // the listing also names api (topic orchestrator): a discovered entry like any other
+        ["acme/api", "bump", "discovered"],
+        ["acme/tagged", "bump", "discovered"],
+      ],
+    );
+    assert.equal(plan.discovery?.length, 1);
+    assertParts(plan.discovery![0], {
       status: "ok",
       joined: ["acme/api", "acme/tagged"],
     });
+    assert.equal(plan.discovery![0]!.joined.length, 2);
     const text = renderBump(plan, undefined);
-    expect(text).toContain("acme/tagged [discovered]: 1 file(s) on main");
-    expect(text).toContain(
-      "discover acme topic orchestrator: 2 found, 2 joined",
+    assert.ok(
+      text.includes("acme/tagged [discovered]: 1 file(s) on main"),
+      text,
     );
-    expect(bumpIncomplete(plan, undefined)).toBe(false);
-    expect(writes).toEqual([]);
+    assert.ok(
+      text.includes("discover acme topic orchestrator: 2 found, 2 joined"),
+      text,
+    );
+    assert.equal(bumpIncomplete(plan, undefined), false);
+    assert.deepEqual(writes, []);
   });
 
   it("opens a pull request for a discovered repository, and an explicit entry for the same repository wins", async () => {
@@ -422,19 +467,25 @@ describe("planning a bump over discovered entries", () => {
       fetchText: withOrgListing(undefined, "acme", ORG).fetchText,
       env: {},
     });
-    expect(plan.repos.map((r) => [r.slug, r.source])).toEqual([
-      ["acme/api", "explicit"],
-      ["acme/tagged", "discovered"],
-    ]);
+    assert.deepEqual(
+      plan.repos.map((r) => [r.slug, r.source]),
+      [
+        ["acme/api", "explicit"],
+        ["acme/tagged", "discovered"],
+      ],
+    );
     const outcomes = await openBumpPrs(plan, gh);
-    expect(outcomes.map((o) => [o.slug, o.result])).toEqual([
-      ["acme/api", "opened"],
-      ["acme/tagged", "opened"],
-    ]);
-    expect(writes.filter((w) => w.op === "pull").map((w) => w.repo)).toEqual([
-      "acme/api",
-      "acme/tagged",
-    ]);
+    assert.deepEqual(
+      outcomes.map((o) => [o.slug, o.result]),
+      [
+        ["acme/api", "opened"],
+        ["acme/tagged", "opened"],
+      ],
+    );
+    assert.deepEqual(
+      writes.filter((w) => w.op === "pull").map((w) => w.repo),
+      ["acme/api", "acme/tagged"],
+    );
   });
 
   it("lists what a plan-only rule found as pending: not bumped, not silent", async () => {
@@ -446,15 +497,20 @@ describe("planning a bump over discovered entries", () => {
       fetchText: withOrgListing(undefined, "acme", ORG).fetchText,
       env: {},
     });
-    expect(plan.repos.map((r) => [r.slug, r.status, r.source])).toEqual([
-      ["acme/web", "up-to-date", "explicit"],
-      ["acme/api", "pending", "discovered"],
-      ["acme/tagged", "pending", "discovered"],
-    ]);
-    expect(renderBump(plan, undefined)).toContain(
-      "acme/tagged [discovered]: found by a discover rule, not joined",
+    assert.deepEqual(
+      plan.repos.map((r) => [r.slug, r.status, r.source]),
+      [
+        ["acme/web", "up-to-date", "explicit"],
+        ["acme/api", "pending", "discovered"],
+        ["acme/tagged", "pending", "discovered"],
+      ],
     );
-    expect(bumpIncomplete(plan, undefined)).toBe(false);
+    assert.ok(
+      renderBump(plan, undefined).includes(
+        "acme/tagged [discovered]: found by a discover rule, not joined",
+      ),
+    );
+    assert.equal(bumpIncomplete(plan, undefined), false);
   });
 
   it("reports an unreachable listing per rule, still plans the explicit entries, and counts the bump as incomplete", async () => {
@@ -467,15 +523,20 @@ describe("planning a bump over discovered entries", () => {
         .fetchText,
       env: {},
     });
-    expect(plan.repos.map((r) => [r.slug, r.status])).toEqual([
-      ["acme/web", "up-to-date"],
-    ]);
-    expect(plan.discovery![0]).toMatchObject({ status: "unreachable" });
-    expect(renderBump(plan, undefined)).toContain(
-      "discover acme topic orchestrator: UNREACHABLE",
+    assert.deepEqual(
+      plan.repos.map((r) => [r.slug, r.status]),
+      [["acme/web", "up-to-date"]],
     );
-    expect(renderBump(plan, undefined)).toContain("nothing removed");
-    expect(bumpIncomplete(plan, undefined)).toBe(true);
+    assertParts(plan.discovery![0], {
+      status: "unreachable",
+    });
+    assert.ok(
+      renderBump(plan, undefined).includes(
+        "discover acme topic orchestrator: UNREACHABLE",
+      ),
+    );
+    assert.ok(renderBump(plan, undefined).includes("nothing removed"));
+    assert.equal(bumpIncomplete(plan, undefined), true);
   });
 
   it("reports every rule unreachable when the run has no listing seam, instead of reading nothing", async () => {
@@ -485,9 +546,11 @@ describe("planning a bump over discovered entries", () => {
       to: TAG,
       github: gh,
     });
-    expect(plan.repos).toEqual([]);
-    expect(plan.discovery![0]).toMatchObject({ status: "unreachable" });
-    expect(bumpIncomplete(plan, undefined)).toBe(true);
+    assert.deepEqual(plan.repos, []);
+    assertParts(plan.discovery![0], {
+      status: "unreachable",
+    });
+    assert.equal(bumpIncomplete(plan, undefined), true);
   });
 
   it("the verb lists discovered repositories through the same GitHub seam and exits 1 on an unreachable rule", async () => {
@@ -516,16 +579,17 @@ describe("planning a bump over discovered entries", () => {
     };
     const out: string[] = [];
     io.out = (s) => out.push(s);
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--fleet", discoverFleet("join")],
         io,
       ),
-    ).toBe(1);
-    expect(out.join("\n")).toContain(
-      "discover acme topic orchestrator: UNREACHABLE",
+      1,
     );
-    expect(org.listCalls.length).toBeGreaterThan(0);
+    assert.ok(
+      out.join("\n").includes("discover acme topic orchestrator: UNREACHABLE"),
+    );
+    assert.ok(org.listCalls.length > 0);
   });
 });
 
@@ -547,20 +611,18 @@ describe("opening the pull requests", () => {
       github: gh,
     });
     const outcomes = await openBumpPrs(plan, gh);
-    expect(outcomes).toEqual([
+    assert.deepEqual(outcomes, [
       {
         slug: "acme/api",
         result: "opened",
         url: "https://github.com/acme/api/pull/7",
       },
     ]);
-    expect(writes.map((w) => `${w.op} ${w.repo}`)).toEqual([
-      "branch acme/api",
-      "write acme/api",
-      "write acme/api",
-      "pull acme/api",
-    ]);
-    expect(writes[0]!.detail).toEqual({
+    assert.deepEqual(
+      writes.map((w) => `${w.op} ${w.repo}`),
+      ["branch acme/api", "write acme/api", "write acme/api", "pull acme/api"],
+    );
+    assert.deepEqual(writes[0]!.detail, {
       branch: bumpBranch(TAG),
       from: "a1" + "0".repeat(38),
     });
@@ -570,22 +632,28 @@ describe("opening the pull requests", () => {
       title: string;
       body: string;
     };
-    expect(pull).toMatchObject({
+    assertParts(pull, {
       head: "orchestrator/bump-v1.26.0",
       base: "main",
       title: "chore(deps): move orchestrator to v1.26.0",
     });
-    expect(pull.body).toContain(NEW);
-    expect(pull.body).toContain("release.yml");
+    assert.ok(pull.body.includes(NEW), pull.body);
+    assert.ok(pull.body.includes("release.yml"), pull.body);
     const wrote = writes[1]!.detail as { content: string; file: string };
-    expect(wrote.content).toContain(`@${NEW} # v1.26.0`);
+    assert.ok(wrote.content.includes(`@${NEW} # v1.26.0`), wrote.content);
     // nothing for the repository that was already current
-    expect(writes.some((w) => w.repo === "acme/web")).toBe(false);
-    const text = renderBump(plan, outcomes);
-    expect(text).toContain(
-      "acme/api: pull request opened https://github.com/acme/api/pull/7",
+    assert.equal(
+      writes.some((w) => w.repo === "acme/web"),
+      false,
     );
-    expect(text).not.toContain("dry run");
+    const text = renderBump(plan, outcomes);
+    assert.ok(
+      text.includes(
+        "acme/api: pull request opened https://github.com/acme/api/pull/7",
+      ),
+      text,
+    );
+    assert.ok(!text.includes("dry run"), text);
   });
 
   it("does not open a second pull request when the branch's is still open, and reports a failure per repository", async () => {
@@ -613,7 +681,7 @@ describe("opening the pull requests", () => {
       github: failing,
     });
     const outcomes = await openBumpPrs(plan, failing);
-    expect(outcomes).toEqual([
+    assert.deepEqual(outcomes, [
       {
         slug: "acme/api",
         result: "exists",
@@ -625,8 +693,8 @@ describe("opening the pull requests", () => {
         reason: "POST /git/refs -> HTTP 403",
       },
     ]);
-    expect(writes).toEqual([]);
-    expect(bumpIncomplete(plan, outcomes)).toBe(true);
+    assert.deepEqual(writes, []);
+    assert.equal(bumpIncomplete(plan, outcomes), true);
   });
 
   describe("a branch left without a pull request (bump-pr-lifecycle.ts)", () => {
@@ -645,14 +713,17 @@ describe("opening the pull requests", () => {
         },
       };
       const plan = await planBump({ fleetFile: api(), to: TAG, github: dying });
-      expect(await openBumpPrs(plan, dying)).toEqual([
+      assert.deepEqual(await openBumpPrs(plan, dying), [
         {
           slug: "acme/api",
           result: "failed",
           reason: "PUT /contents -> HTTP 502",
         },
       ]);
-      expect(writes.map((w) => w.op)).toEqual(["branch"]);
+      assert.deepEqual(
+        writes.map((w) => w.op),
+        ["branch"],
+      );
 
       // The next run finds the branch and no pull request.
       dead = false;
@@ -662,21 +733,22 @@ describe("opening the pull requests", () => {
         github: dying,
       });
       const outcomes = await openBumpPrs(again, dying);
-      expect(outcomes).toEqual([
+      assert.deepEqual(outcomes, [
         {
           slug: "acme/api",
           result: "opened",
           url: "https://github.com/acme/api/pull/7",
         },
       ]);
-      expect(writes.map((w) => w.op)).toEqual([
-        "branch",
-        "reset",
-        "write",
-        "pull",
-      ]);
-      expect(writes[1]!.detail).toEqual({ branch: bumpBranch(TAG), to: BASE });
-      expect(bumpIncomplete(again, outcomes)).toBe(false);
+      assert.deepEqual(
+        writes.map((w) => w.op),
+        ["branch", "reset", "write", "pull"],
+      );
+      assert.deepEqual(writes[1]!.detail, {
+        branch: bumpBranch(TAG),
+        to: BASE,
+      });
+      assert.equal(bumpIncomplete(again, outcomes), false);
     });
 
     it("a run that died after the files and before the pull request is resumed the same way", async () => {
@@ -690,16 +762,13 @@ describe("opening the pull requests", () => {
         },
       };
       const plan = await planBump({ fleetFile: api(), to: TAG, github: dying });
-      expect((await openBumpPrs(plan, dying))[0]!.result).toBe("failed");
+      assert.equal((await openBumpPrs(plan, dying))[0]!.result, "failed");
       dead = false;
-      expect((await openBumpPrs(plan, dying))[0]!.result).toBe("opened");
-      expect(writes.map((w) => w.op)).toEqual([
-        "branch",
-        "write",
-        "reset",
-        "write",
-        "pull",
-      ]);
+      assert.equal((await openBumpPrs(plan, dying))[0]!.result, "opened");
+      assert.deepEqual(
+        writes.map((w) => w.op),
+        ["branch", "write", "reset", "write", "pull"],
+      );
     });
 
     it("a pull request closed unmerged leaves the branch: the next bump resets it and opens a new one", async () => {
@@ -711,15 +780,21 @@ describe("opening the pull requests", () => {
         },
       });
       const plan = await planBump({ fleetFile: api(), to: TAG, github: gh });
-      expect(await openBumpPrs(plan, gh)).toEqual([
+      assert.deepEqual(await openBumpPrs(plan, gh), [
         {
           slug: "acme/api",
           result: "opened",
           url: "https://github.com/acme/api/pull/7",
         },
       ]);
-      expect(writes.map((w) => w.op)).toEqual(["reset", "write", "pull"]);
-      expect(writes[0]!.detail).toEqual({ branch: bumpBranch(TAG), to: BASE });
+      assert.deepEqual(
+        writes.map((w) => w.op),
+        ["reset", "write", "pull"],
+      );
+      assert.deepEqual(writes[0]!.detail, {
+        branch: bumpBranch(TAG),
+        to: BASE,
+      });
     });
 
     it("an open pull request wins over the branch: nothing is reset or written", async () => {
@@ -731,14 +806,14 @@ describe("opening the pull requests", () => {
         },
       });
       const plan = await planBump({ fleetFile: api(), to: TAG, github: gh });
-      expect(await openBumpPrs(plan, gh)).toEqual([
+      assert.deepEqual(await openBumpPrs(plan, gh), [
         {
           slug: "acme/api",
           result: "exists",
           url: "https://github.com/acme/api/pull/3",
         },
       ]);
-      expect(writes).toEqual([]);
+      assert.deepEqual(writes, []);
     });
 
     it("a branch that cannot be reset is a failure with GitHub's answer, and nothing is written on it", async () => {
@@ -759,14 +834,14 @@ describe("opening the pull requests", () => {
         to: TAG,
         github: refusing,
       });
-      expect(await openBumpPrs(plan, refusing)).toEqual([
+      assert.deepEqual(await openBumpPrs(plan, refusing), [
         {
           slug: "acme/api",
           result: "failed",
           reason: "PATCH /git/refs -> HTTP 403",
         },
       ]);
-      expect(writes).toEqual([]);
+      assert.deepEqual(writes, []);
     });
   });
 });
@@ -815,40 +890,46 @@ describe("GitHub's REST API behind the seam", () => {
       (c) => (c.url.includes("/pulls?state=open") ? { body: [] } : undefined),
     ]);
     const gh = restGithub(ff.fetch, "tok");
-    expect(await gh.tagCommit(ENGINE_REPO, "v1.26.0")).toBe(A);
-    expect(await gh.listDir("acme/api", A, ".github/workflows")).toEqual([
+    assert.equal(await gh.tagCommit(ENGINE_REPO, "v1.26.0"), A);
+    assert.deepEqual(await gh.listDir("acme/api", A, ".github/workflows"), [
       ".github/workflows/a.yml",
     ]);
-    expect(await gh.readFile("acme/api", A, "missing")).toBeUndefined();
-    expect(
+    assert.equal(await gh.readFile("acme/api", A, "missing"), undefined);
+    assert.equal(
       await gh.findPull("acme/api", "orchestrator/bump-v1.26.0"),
-    ).toBeUndefined();
+      undefined,
+    );
     await gh.createBranch("acme/api", "bump", A);
     await gh.writeFile("acme/api", "bump", "f.yml", "text\n", "msg");
-    expect(
+    assert.equal(
       await gh.openPull("acme/api", {
         head: "bump",
         base: "main",
         title: "t",
         body: "b",
       }),
-    ).toBe("https://github.com/acme/api/pull/1");
-    expect(
+      "https://github.com/acme/api/pull/1",
+    );
+    assert.equal(
       ff.calls.every((c) => c.headers.Authorization === "Bearer tok"),
-    ).toBe(true);
+      true,
+    );
     const put = ff.calls.find((c) => c.method === "PUT")!;
-    expect(JSON.parse(put.body!)).toEqual({
+    assert.deepEqual(JSON.parse(put.body!), {
       message: "msg",
       content: Buffer.from("text\n").toString("base64"),
       branch: "bump",
       sha: "blob1",
     });
-    expect(
+    assert.deepEqual(
       ff.calls.filter((c) => c.method !== "GET").map((c) => c.method),
-    ).toEqual(["POST", "PUT", "POST"]);
-    expect(
-      ff.calls.find((c) => c.url.includes("pulls?state=open"))!.url,
-    ).toContain("head=acme%3Aorchestrator%2Fbump-v1.26.0");
+      ["POST", "PUT", "POST"],
+    );
+    assert.ok(
+      ff.calls
+        .find((c) => c.url.includes("pulls?state=open"))!
+        .url.includes("head=acme%3Aorchestrator%2Fbump-v1.26.0"),
+    );
   });
 
   it("reads whether a branch exists (a 404 is `no`, any other failure is raised) and resets one with a forced update", async () => {
@@ -868,17 +949,18 @@ describe("GitHub's REST API behind the seam", () => {
       (c) => (c.method === "PATCH" ? { body: {} } : undefined),
     ]);
     const gh = restGithub(ff.fetch, "tok");
-    expect(await gh.branchExists("acme/api", "orchestrator/bump")).toBe(true);
-    expect(await gh.branchExists("acme/api", "gone")).toBe(false);
-    await expect(gh.branchExists("acme/api", "denied")).rejects.toThrow(
-      "GET /repos/acme/api/git/ref/heads/denied -> HTTP 403",
-    );
+    assert.equal(await gh.branchExists("acme/api", "orchestrator/bump"), true);
+    assert.equal(await gh.branchExists("acme/api", "gone"), false);
+    await assert.rejects(gh.branchExists("acme/api", "denied"), {
+      message: /GET \/repos\/acme\/api\/git\/ref\/heads\/denied -> HTTP 403/,
+    });
     await gh.resetBranch("acme/api", "orchestrator/bump", A);
     const patch = ff.calls.find((c) => c.method === "PATCH")!;
-    expect(patch.url).toBe(
+    assert.equal(
+      patch.url,
       "https://api.github.com/repos/acme/api/git/refs/heads/orchestrator/bump",
     );
-    expect(JSON.parse(patch.body!)).toEqual({ sha: A, force: true });
+    assert.deepEqual(JSON.parse(patch.body!), { sha: A, force: true });
   });
 
   it("raises a failure with the method, path and status", async () => {
@@ -886,9 +968,9 @@ describe("GitHub's REST API behind the seam", () => {
       fakeFetch([() => ({ status: 403, body: {} })]).fetch,
       undefined,
     );
-    await expect(gh.defaultBranch("acme/api")).rejects.toThrow(
-      "GET /repos/acme/api -> HTTP 403",
-    );
+    await assert.rejects(gh.defaultBranch("acme/api"), {
+      message: /GET \/repos\/acme\/api -> HTTP 403/,
+    });
   });
 });
 
@@ -966,29 +1048,34 @@ describe("orchestrator fleet bump (the verb)", () => {
 
   it("is a dry run by default: it lists the files and pins and makes no write call", async () => {
     const v = verb({}, one);
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--fleet", fleetFile(entry("acme/api"))],
         v.io,
       ),
-    ).toBe(0);
-    expect(v.out.join("\n")).toContain("dry run");
-    expect(v.out.join("\n")).toContain("acme/api: 1 file(s) on main");
-    expect(v.calls.filter((c) => c.method !== "GET")).toEqual([]);
+      0,
+    );
+    assert.ok(v.out.join("\n").includes("dry run"));
+    assert.ok(v.out.join("\n").includes("acme/api: 1 file(s) on main"));
+    assert.deepEqual(
+      v.calls.filter((c) => c.method !== "GET"),
+      [],
+    );
   });
 
   it("opens the pull requests only with --open-prs and a token, and refuses --open-prs without one or with --dry-run", async () => {
     const file = fleetFile(entry("acme/api"));
     const none = verb({}, one);
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--fleet", file, "--open-prs"],
         none.io,
       ),
-    ).toBe(2);
-    expect(none.err.join("\n")).toContain("FACTORY_GITHUB_TOKEN");
+      2,
+    );
+    assert.ok(none.err.join("\n").includes("FACTORY_GITHUB_TOKEN"));
     const both = verb({ FACTORY_GITHUB_TOKEN: "t" }, one);
-    expect(
+    assert.equal(
       await run(
         [
           "fleet",
@@ -1002,28 +1089,34 @@ describe("orchestrator fleet bump (the verb)", () => {
         ],
         both.io,
       ),
-    ).toBe(2);
+      2,
+    );
     const v = verb({ FACTORY_GITHUB_TOKEN: "tok" }, one);
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--fleet", file, "--open-prs"],
         v.io,
       ),
-    ).toBe(0);
-    expect(v.out.join("\n")).toContain(
-      "pull request opened https://github.com/acme/api/pull/9",
+      0,
     );
-    expect(
+    assert.ok(
+      v.out
+        .join("\n")
+        .includes("pull request opened https://github.com/acme/api/pull/9"),
+    );
+    assert.deepEqual(
       v.calls.filter((c) => c.method !== "GET").map((c) => c.method),
-    ).toEqual(["POST", "PUT", "POST"]);
-    expect(
+      ["POST", "PUT", "POST"],
+    );
+    assert.equal(
       await run(["fleet", "bump", "--fleet", file], verb({}, one).io),
-    ).toBe(2);
+      2,
+    );
   });
 
   it("exits 1 when a repository could not be read, and says so", async () => {
     const v = verb({}, one);
-    expect(
+    assert.equal(
       await run(
         [
           "fleet",
@@ -1035,8 +1128,9 @@ describe("orchestrator fleet bump (the verb)", () => {
         ],
         v.io,
       ),
-    ).toBe(1);
-    expect(v.out.join("\n")).toContain("acme/gone: UNREACHABLE");
+      1,
+    );
+    assert.ok(v.out.join("\n").includes("acme/gone: UNREACHABLE"));
   });
 });
 
@@ -1065,46 +1159,59 @@ jobs:
 
   it("rewrites an ENGINE_REF/TOOLKIT_REF env value and an engine_ref input that are commits, and nothing else", () => {
     const r = rewritePins("deploy.yml", ENV_CALLER(OLD), NEW, TAG);
-    expect(r.changes.map((c) => c.line)).toEqual([4, 5, 10]);
-    expect(r.text).toContain(`  ENGINE_REF: ${NEW} # ${TAG}`);
-    expect(r.text).toContain(`  TOOLKIT_REF: ${NEW} # ${TAG}`);
-    expect(r.text).toContain(`      engine_ref: ${NEW} # ${TAG}`);
-    expect(r.text).toContain("SOME_REF: main");
-    expect(r.text).toContain("ref: ${{ env.ENGINE_REF }}");
+    assert.deepEqual(
+      r.changes.map((c) => c.line),
+      [4, 5, 10],
+    );
+    assert.ok(r.text.includes(`  ENGINE_REF: ${NEW} # ${TAG}`), r.text);
+    assert.ok(r.text.includes(`  TOOLKIT_REF: ${NEW} # ${TAG}`), r.text);
+    assert.ok(r.text.includes(`      engine_ref: ${NEW} # ${TAG}`), r.text);
+    assert.ok(r.text.includes("SOME_REF: main"), r.text);
+    assert.ok(r.text.includes("ref: ${{ env.ENGINE_REF }}"), r.text);
     // a second pass over the rewritten text (the pin AND the comment in place) changes nothing
-    expect(rewritePins("deploy.yml", r.text, NEW, TAG).changes).toEqual([]);
+    assert.deepEqual(rewritePins("deploy.yml", r.text, NEW, TAG).changes, []);
   });
 
   it("moves the root package.json's dependency on the engine repository in both forms pnpm writes, and names the lockfile", async () => {
     const { dependencyPins, rewriteDependencyPins, lockedDependencyCommit } =
-      await import("../src/fleet/dependency-pin.js");
-    expect(dependencyPins(PKG(OLD))).toEqual([
+      await import("../src/fleet/dependency-pin.ts");
+    assert.deepEqual(dependencyPins(PKG(OLD)), [
       { name: "@acme/common", pin: OLD, path: "packages/common" },
     ]);
     const plus = PKG(OLD).replace(
       `"express"`,
       `"@acme/ui": "git+https://github.com/clankerlabs/HQ.git#main&path:packages/ui",\n    "express"`,
     );
-    expect(dependencyPins(plus).map((d) => d.pin)).toEqual([OLD, "main"]);
+    assert.deepEqual(
+      dependencyPins(plus).map((d) => d.pin),
+      [OLD, "main"],
+    );
     const r = rewriteDependencyPins("package.json", plus, NEW);
-    expect(r.changes.map((c) => `${c.name}:${c.from.slice(0, 4)}`)).toEqual([
-      "@acme/common:1111",
-      "@acme/ui:main",
-    ]);
-    expect(r.text).toContain(
-      `"@acme/common": "github:clankerlabs/HQ#${NEW}&path:packages/common"`,
+    assert.deepEqual(
+      r.changes.map((c) => `${c.name}:${c.from.slice(0, 4)}`),
+      ["@acme/common:1111", "@acme/ui:main"],
     );
-    expect(r.text).toContain(
-      `"@acme/ui": "git+https://github.com/clankerlabs/HQ.git#${NEW}&path:packages/ui"`,
+    assert.ok(
+      r.text.includes(
+        `"@acme/common": "github:clankerlabs/HQ#${NEW}&path:packages/common"`,
+      ),
+      r.text,
     );
-    expect(r.text).toContain(`"express": "^5.0.0"`);
+    assert.ok(
+      r.text.includes(
+        `"@acme/ui": "git+https://github.com/clankerlabs/HQ.git#${NEW}&path:packages/ui"`,
+      ),
+      r.text,
+    );
+    assert.ok(r.text.includes(`"express": "^5.0.0"`), r.text);
     // a repository that is not the engine's is nobody's business
-    expect(
+    assert.deepEqual(
       dependencyPins(`{"dependencies":{"x":"github:someone/else#${OLD}"}}`),
-    ).toEqual([]);
+      [],
+    );
     const lock = `packages:\n\n  '@acme/common@git+https://git@github.com:clankerlabs/HQ.git#${OLD}&path:packages/common':\n    resolution: {commit: ${OLD}, path: packages/common, repo: git@github.com:clankerlabs/HQ.git, type: git}\n    version: 0.0.0\n`;
-    expect(lockedDependencyCommit(lock, "packages/common")).toBe(OLD);
-    expect(lockedDependencyCommit(lock, "packages/ui")).toBeUndefined();
+    assert.equal(lockedDependencyCommit(lock, "packages/common"), OLD);
+    assert.equal(lockedDependencyCommit(lock, "packages/ui"), undefined);
   });
 
   it("plans the package.json beside the workflows, tells the lockfile apart, and counts a repository pinned by its dependency alone", async () => {
@@ -1128,33 +1235,38 @@ jobs:
       github: gh,
     });
     const api = plan.repos[0]!;
-    expect(api.status).toBe("bump");
+    assert.equal(api.status, "bump");
     if (api.status !== "bump") return;
-    expect(api.files.map((f) => f.file)).toEqual([
-      ".github/workflows/deploy.yml",
-      "package.json",
-    ]);
+    assert.deepEqual(
+      api.files.map((f) => f.file),
+      [".github/workflows/deploy.yml", "package.json"],
+    );
     const pkg = api.files[1]!;
-    expect(pkg.dependencies).toEqual([
+    assert.deepEqual(pkg.dependencies, [
       { file: "package.json", name: "@acme/common", from: OLD, to: NEW },
     ]);
-    expect(pkg.lockfile).toBe("pnpm-lock.yaml");
+    assert.equal(pkg.lockfile, "pnpm-lock.yaml");
     const text = renderBump(plan, undefined);
-    expect(text).toContain(
-      "package.json  @acme/common  111111111111 -> 999999999999",
+    assert.ok(
+      text.includes("package.json  @acme/common  111111111111 -> 999999999999"),
+      text,
     );
-    expect(text).toContain("then: pnpm install (refreshes pnpm-lock.yaml)");
+    assert.ok(
+      text.includes("then: pnpm install (refreshes pnpm-lock.yaml)"),
+      text,
+    );
     // no lockfile beside it: nothing to refresh
     const pkgOnly = plan.repos[1]!;
-    expect(pkgOnly.status).toBe("bump");
+    assert.equal(pkgOnly.status, "bump");
     if (pkgOnly.status === "bump")
-      expect(pkgOnly.files.map((f) => [f.file, f.lockfile])).toEqual([
-        ["package.json", undefined],
-      ]);
+      assert.deepEqual(
+        pkgOnly.files.map((f) => [f.file, f.lockfile]),
+        [["package.json", undefined]],
+      );
   });
 
   it("bumps ONE checkout in place with --dir: a dry run first, the files written with --write, the tag resolved or given as --sha", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bump-local-"));
+    const dir = tempDir("bump-local-");
     fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, ".github", "workflows", "deploy.yml"),
@@ -1188,65 +1300,78 @@ jobs:
     };
     // dry run: the plan, nothing on disk
     const dry = io();
-    expect(
+    assert.equal(
       await run(["fleet", "bump", "--to", TAG, "--dir", dir], dry.io),
-    ).toBe(0);
-    expect(dry.out.join("\n")).toContain(
-      "dry run, nothing is written (--write",
+      0,
     );
-    expect(dry.out.join("\n")).toContain(
-      `${path.basename(dir)}: 2 file(s) on the working tree`,
+    assert.ok(
+      dry.out.join("\n").includes("dry run, nothing is written (--write"),
     );
-    expect(dry.calls.length).toBe(1); // the tag lookup
-    expect(fs.readFileSync(path.join(dir, "package.json"), "utf8")).toBe(
+    assert.ok(
+      dry.out
+        .join("\n")
+        .includes(`${path.basename(dir)}: 2 file(s) on the working tree`),
+    );
+    assert.equal(dry.calls.length, 1); // the tag lookup
+    assert.equal(
+      fs.readFileSync(path.join(dir, "package.json"), "utf8"),
       PKG(OLD),
     );
     // --sha: no GitHub at all; --write: the files
     const wet = io();
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--dir", dir, "--write", "--sha", NEW],
         wet.io,
       ),
-    ).toBe(0);
-    expect(wet.calls).toEqual([]);
-    expect(wet.out.join("\n")).toContain("2 file(s) written in");
-    expect(wet.out.join("\n")).toContain(
-      "then: pnpm install (refreshes pnpm-lock.yaml)",
+      0,
     );
-    expect(fs.readFileSync(path.join(dir, "package.json"), "utf8")).toBe(
+    assert.deepEqual(wet.calls, []);
+    assert.ok(wet.out.join("\n").includes("2 file(s) written in"));
+    assert.ok(
+      wet.out
+        .join("\n")
+        .includes("then: pnpm install (refreshes pnpm-lock.yaml)"),
+    );
+    assert.equal(
+      fs.readFileSync(path.join(dir, "package.json"), "utf8"),
       PKG(NEW),
     );
-    expect(
-      fs.readFileSync(
-        path.join(dir, ".github", "workflows", "deploy.yml"),
-        "utf8",
-      ),
-    ).toContain(`ENGINE_REF: ${NEW} # ${TAG}`);
+    assert.ok(
+      fs
+        .readFileSync(
+          path.join(dir, ".github", "workflows", "deploy.yml"),
+          "utf8",
+        )
+        .includes(`ENGINE_REF: ${NEW} # ${TAG}`),
+    );
     // again: nothing to do
     const again = io();
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--dir", dir, "--sha", NEW],
         again.io,
       ),
-    ).toBe(0);
-    expect(again.out.join("\n")).toContain(`already on ${TAG}`);
+      0,
+    );
+    assert.ok(again.out.join("\n").includes(`already on ${TAG}`));
     // the fleet form's flags are refused with --dir, and a bad --sha too
     const bad = io();
-    expect(
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--dir", dir, "--open-prs"],
         bad.io,
       ),
-    ).toBe(2);
-    expect(
+      2,
+    );
+    assert.equal(
       await run(
         ["fleet", "bump", "--to", TAG, "--dir", dir, "--sha", "abc"],
         bad.io,
       ),
-    ).toBe(1);
-    expect(bad.err.join("\n")).toContain("not a 40-character commit");
+      1,
+    );
+    assert.ok(bad.err.join("\n").includes("not a 40-character commit"));
   });
 });
 
@@ -1256,21 +1381,22 @@ describe("the release a set renders its pipelines from", () => {
 
   it("moves standard.values.engineRef and says which release beside it", () => {
     const r = rewriteValuePin("orchestrator.config.ts", CONFIG(OLD), NEW, TAG);
-    expect(r.found).toBe(true);
-    expect(r.changes).toEqual([
+    assert.equal(r.found, true);
+    assert.deepEqual(r.changes, [
       { file: "orchestrator.config.ts", line: 5, from: OLD, to: NEW },
     ]);
-    expect(r.text).toContain(`engineRef: "${NEW}", // ${TAG}`);
-    expect(r.text).toContain('stage: "staging"');
+    assert.ok(r.text.includes(`engineRef: "${NEW}", // ${TAG}`), r.text);
+    assert.ok(r.text.includes('stage: "staging"'), r.text);
   });
 
   it("changes nothing for a config already on the release, and finds nothing in one without the value", () => {
     const again = rewriteValuePin("c.ts", CONFIG(NEW, " // v1.26.0"), NEW, TAG);
-    expect(again.found).toBe(true);
-    expect(again.changes).toEqual([]);
-    expect(
+    assert.equal(again.found, true);
+    assert.deepEqual(again.changes, []);
+    assert.equal(
       rewriteValuePin("c.ts", "export default {};\n", NEW, TAG).found,
-    ).toBe(false);
+      false,
+    );
   });
 
   it("a plan moves the config's pin and tells the person to render again", async () => {
@@ -1287,12 +1413,13 @@ describe("the release a set renders its pipelines from", () => {
     });
     const api = plan.repos[0]!;
     if (api.status !== "bump") throw new Error("unreachable");
-    expect(api.files.map((f) => [f.file, f.render])).toEqual([
-      ["orchestrator.config.ts", true],
-    ]);
-    expect(renderBump(plan, undefined)).toContain(
-      "then: hq standard sync --write",
+    assert.deepEqual(
+      api.files.map((f) => [f.file, f.render]),
+      [["orchestrator.config.ts", true]],
     );
-    expect(writes).toEqual([]);
+    assert.ok(
+      renderBump(plan, undefined).includes("then: hq standard sync --write"),
+    );
+    assert.deepEqual(writes, []);
   });
 });

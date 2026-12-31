@@ -3,8 +3,8 @@ import {
   mailError,
   type ClientLimits,
   type MailErrorCode,
-} from "../contract.js";
-import type { MailDeps, MailEnv } from "./types.js";
+} from "../contract.ts";
+import type { MailDeps, MailEnv } from "./types.ts";
 
 /** The HTTP status each error code answers with. */
 const ERROR_STATUS: Record<MailErrorCode, number> = {

@@ -1,13 +1,15 @@
+import assert from "node:assert/strict";
+import { afterEach, before, describe, it, mock } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as pulumi from "@pulumi/pulumi";
-import { orchestratorRepo } from "../../src/infra/repo-entry.js";
-import { ENV_FILE_VARIABLE } from "../../src/infra/env-file.js";
-import { installMocks } from "../helpers/host-pulumi-mock.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { orchestratorRepo } from "../../src/infra/repo-entry.ts";
+import { ENV_FILE_VARIABLE } from "../../src/infra/env-file.ts";
+import { installMocks } from "../helpers/host-pulumi-mock.ts";
 
 function config(body: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "entry-"));
+  const dir = tempDir("entry-");
   const file = path.join(dir, "config.cjs");
   fs.writeFileSync(
     file,
@@ -19,7 +21,7 @@ function config(body: string): string {
 const ctx = { app: "x", stage: "staging" };
 
 describe("orchestratorRepo's reserved __env", () => {
-  beforeAll(async () => {
+  before(async () => {
     await installMocks();
   });
   afterEach(() => {
@@ -27,10 +29,7 @@ describe("orchestratorRepo's reserved __env", () => {
   });
 
   it("is written to the named 0600 file, once resolved, and never returned as an output", async () => {
-    const file = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "entry-out-")),
-      "env.json",
-    );
+    const file = path.join(tempDir("entry-out-"), "env.json");
     process.env[ENV_FILE_VARIABLE] = file;
     const mod = config(
       '() => ({ stage: "staging", __env: { URL: Promise.resolve("postgres://h/db?a=1"), PLAIN: "v" } })',
@@ -40,15 +39,15 @@ describe("orchestratorRepo's reserved __env", () => {
       {},
       ctx,
     );
-    expect(Object.keys(out).sort()).toEqual(["_envWritten", "stage"]);
+    assert.deepEqual(Object.keys(out).sort(), ["_envWritten", "stage"]);
     await new Promise((resolve) =>
       (out._envWritten as pulumi.Output<boolean>).apply(resolve),
     );
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), {
       URL: "postgres://h/db?a=1",
       PLAIN: "v",
     });
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   });
 
   it("writes nothing when no file is named (a diff), and still drops __env from the outputs", async () => {
@@ -60,17 +59,17 @@ describe("orchestratorRepo's reserved __env", () => {
       {},
       ctx,
     );
-    expect(out).toEqual({ stage: "staging" });
+    assert.deepEqual(out, { stage: "staging" });
   });
 });
 
 describe("a preview stage's resources", () => {
-  beforeAll(async () => {
+  before(async () => {
     await installMocks();
   });
 
   function previewConfig(): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "entry-preview-"));
+    const dir = tempDir("entry-preview-");
     const file = path.join(dir, "config.cjs");
     fs.writeFileSync(
       file,
@@ -80,18 +79,22 @@ describe("a preview stage's resources", () => {
   }
 
   it("get a transform that removes every protect and retain mark; a listed stage gets none", async () => {
-    const spy = jest
-      .spyOn(pulumi.runtime, "registerResourceTransform")
-      .mockImplementation(() => undefined);
+    const spy = mock.method(
+      pulumi.runtime,
+      "registerResourceTransform",
+      () => undefined,
+    );
     try {
       const out = await orchestratorRepo(
         { configModule: previewConfig(), stage: "pr-12" },
         {},
         { app: "x", stage: "pr-12" },
       );
-      expect(out).toEqual({ stage: "pr-12", preview: true, protect: false });
-      expect(spy).toHaveBeenCalledTimes(1);
-      const transform = spy.mock.calls[0]![0] as (args: never) =>
+      assert.deepEqual(out, { stage: "pr-12", preview: true, protect: false });
+      assert.equal(spy.mock.callCount(), 1);
+      const transform = spy.mock.calls[0]!.arguments[0] as unknown as (
+        args: never,
+      ) =>
         | {
             opts: Record<string, unknown>;
           }
@@ -103,25 +106,26 @@ describe("a preview stage's resources", () => {
         props: {},
         opts: { protect: true, retainOnDelete: true, parent: undefined },
       };
-      expect(transform(marked as never)!.opts).toMatchObject({
+      assertParts(transform(marked as never)!.opts, {
         protect: false,
         retainOnDelete: false,
       });
       // providers and components are left alone
-      expect(
+      assert.equal(
         transform({ ...marked, type: "pulumi:providers:cloudflare" } as never),
-      ).toBeUndefined();
-      expect(transform({ ...marked, custom: false } as never)).toBeUndefined();
+        undefined,
+      );
+      assert.equal(transform({ ...marked, custom: false } as never), undefined);
 
-      spy.mockClear();
+      spy.mock.resetCalls();
       await orchestratorRepo(
         { configModule: previewConfig(), stage: "production" },
         {},
         { app: "x", stage: "production" },
       );
-      expect(spy).not.toHaveBeenCalled();
+      assert.equal(spy.mock.callCount(), 0);
     } finally {
-      spy.mockRestore();
+      spy.mock.restore();
     }
   });
 });

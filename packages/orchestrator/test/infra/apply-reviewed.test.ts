@@ -1,10 +1,11 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as path from "node:path";
-import { run, type Io } from "../../src/cli.js";
-import { initRepo } from "../../src/init.js";
-import { planDigest } from "../../src/infra/plan-digest.js";
-import { fakeInfra, previewed } from "../helpers/fake-infra.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../../src/cli.ts";
+import { initRepo } from "../../src/init/init.ts";
+import { planDigest } from "../../src/infra/plan-digest.ts";
+import { fakeInfra, previewed } from "../helpers/fake-infra.ts";
 
 /**
  * Apply what was reviewed: `infra diff` prints the digest of its steps and
@@ -30,7 +31,7 @@ const STEPS = [
 const DIGEST = planDigest(STEPS, { stage: "staging", app: "shop" });
 
 function harness(steps: Parameters<typeof previewed>[0]) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reviewed-"));
+  const dir = tempDir("reviewed-");
   const r = initRepo({
     dir,
     name: "shop",
@@ -55,7 +56,7 @@ function harness(steps: Parameters<typeof previewed>[0]) {
     env: {
       REPLICATOR_STATE_TOKEN: "token-value",
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
-      ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+      ORCHESTRATOR_WORKDIR: tempDir("wd-"),
     },
     infra,
     // The outputs are published to the state account: an accepting fake of it.
@@ -74,9 +75,9 @@ function harness(steps: Parameters<typeof previewed>[0]) {
 describe("infra diff prints the digest of its plan", () => {
   it("as the last line, after the summary", async () => {
     const h = harness(STEPS);
-    expect(await h.verb("diff")).toBe(0);
-    expect(h.out.at(-2)).toBe("shop/staging: 2 step(s), policy ok");
-    expect(h.out.at(-1)).toBe(`plan digest: ${DIGEST}`);
+    assert.equal(await h.verb("diff"), 0);
+    assert.equal(h.out.at(-2), "shop/staging: 2 step(s), policy ok");
+    assert.equal(h.out.at(-1), `plan digest: ${DIGEST}`);
   });
 
   it("is the same on every run of the same plan", async () => {
@@ -84,7 +85,7 @@ describe("infra diff prints the digest of its plan", () => {
     const b = harness(STEPS);
     await a.verb("diff");
     await b.verb("diff");
-    expect(a.out.at(-1)).toBe(b.out.at(-1));
+    assert.equal(a.out.at(-1), b.out.at(-1));
   });
 
   it("is not printed when the policy refuses the diff", async () => {
@@ -95,48 +96,54 @@ describe("infra diff prints the digest of its plan", () => {
         urn: `${URN}::assets`,
       },
     ]);
-    expect(await h.verb("diff")).toBe(1);
-    expect(h.out.join("\n")).not.toContain("plan digest");
+    assert.equal(await h.verb("diff"), 1);
+    assert.ok(!h.out.join("\n").includes("plan digest"));
   });
 });
 
 describe("infra deploy --approve", () => {
   it("applies nothing and exits 1 when the plan is not the approved one", async () => {
     const h = harness(STEPS);
-    expect(await h.verb("deploy", "--approve", "0123456789abcdef")).toBe(1);
-    expect(h.calls.applied()).toEqual([]);
+    assert.equal(await h.verb("deploy", "--approve", "0123456789abcdef"), 1);
+    assert.deepEqual(h.calls.applied(), []);
     const text = h.err.join("\n");
-    expect(text).toContain(
-      `error: the plan changed since it was approved (approved 0123456789abcdef, now ${DIGEST})`,
+    assert.ok(
+      text.includes(
+        `error: the plan changed since it was approved (approved 0123456789abcdef, now ${DIGEST})`,
+      ),
+      text,
     );
-    expect(text).toContain("create cloudflare:index/r2Bucket:R2Bucket assets");
+    assert.ok(
+      text.includes("create cloudflare:index/r2Bucket:R2Bucket assets"),
+      text,
+    );
   });
 
   it("applies the plan whose digest it was given", async () => {
     const h = harness(STEPS);
-    expect(await h.verb("deploy", "--approve", DIGEST)).toBe(0);
-    expect(h.calls.applied()).toHaveLength(1);
+    assert.equal(await h.verb("deploy", "--approve", DIGEST), 0);
+    assert.equal(h.calls.applied().length, 1);
   });
 
   it("applies as before without it", async () => {
     const h = harness(STEPS);
-    expect(await h.verb("deploy")).toBe(0);
-    expect(h.calls.applied()).toHaveLength(1);
+    assert.equal(await h.verb("deploy"), 0);
+    assert.equal(h.calls.applied().length, 1);
   });
 
   it("refuses a stale digest for an empty plan too", async () => {
     const h = harness([]);
-    expect(await h.verb("deploy", "--approve", DIGEST)).toBe(1);
-    expect(h.calls.applied()).toEqual([]);
-    expect(h.err.join("\n")).toContain("no steps");
+    assert.equal(await h.verb("deploy", "--approve", DIGEST), 1);
+    assert.deepEqual(h.calls.applied(), []);
+    assert.ok(h.err.join("\n").includes("no steps"));
   });
 
   it("is an option of deploy alone", async () => {
     for (const verb of ["diff", "remove", "drift"]) {
       const h = harness(STEPS);
-      expect(await h.verb(verb, "--approve", DIGEST)).not.toBe(0);
-      expect(h.calls.all()).toEqual([]);
-      expect(h.err.join("\n")).toContain("approve");
+      assert.notEqual(await h.verb(verb, "--approve", DIGEST), 0);
+      assert.deepEqual(h.calls.all(), []);
+      assert.ok(h.err.join("\n").includes("approve"));
     }
   });
 });

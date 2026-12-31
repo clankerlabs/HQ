@@ -1,81 +1,76 @@
-import { MEMBER_VOLUME_KEYS } from "./storage.js";
-import { idleNote, idleScript, parseIdle } from "./idle.js";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { MEMBER_VOLUME_KEYS } from "./storage.ts";
+import { idleNote, idleScript, parseIdle } from "./idle.ts";
 import {
   diskScript,
   parseDisk,
   podUsageMib,
   renderMib,
   type DiskReport,
-} from "./disk.js";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import type { HostSpec } from "../schema/host.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { normaliseRepoUrl } from "../schema/fleet.js";
-import { hostDir } from "../host/layout.js";
-import {
-  openHostStack,
-  resolveSshTarget,
-  targetFromOutputs,
-} from "../host/engine.js";
-import { shellQuote } from "../host/converge.js";
-import type { SshTarget } from "../transport/ssh.js";
+} from "./disk.ts";
+import type { HostSpec } from "../schema/host.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { normaliseRepoUrl } from "../schema/fleet.ts";
+import { hostDir } from "../host/layout.ts";
+import { openHostStack, targetFromOutputs } from "../host/stack.ts";
+import { resolveSshTarget } from "../host/ssh-target.ts";
+import { shellQuote } from "../host/converge.ts";
+import type { SshTarget } from "../transport/ssh.ts";
 import {
   parseFleetText,
   readFleetFile,
   resolveFleetHost,
   type FleetRead,
-} from "../fleet/read.js";
+} from "../fleet/read.ts";
 import {
   fleetHostNames,
   fleetView,
   isMultiHost,
   placementFor,
-} from "../fleet/placement.js";
-import { placementTeamsFor } from "../fleet/team-membership.js";
-import type { OrgTokenSource } from "./org-token.js";
-import { renderDiscoveryLine, type RetainedMember } from "../fleet/discover.js";
-import type { ContainerDeps } from "./deps.js";
-import { podPaths, sleepDir, type PodPaths } from "./layout.js";
+} from "../fleet/placement.ts";
+import { placementTeamsFor } from "../fleet/team-membership.ts";
+import type { OrgTokenSource } from "./org-token.ts";
+import { renderDiscoveryLine, type RetainedMember } from "../fleet/discover.ts";
+import type { ContainerDeps } from "./deps.ts";
+import { podPaths, sleepDir, type PodPaths } from "./layout.ts";
 import {
   DEFAULT_OFFBOARD_AFTER_DAYS,
   daysSince,
   membershipEffects,
   membershipOf,
-} from "./pod-membership-lifecycle.js";
-import { podInputFromRead } from "./input.js";
+} from "./pod-membership-lifecycle.ts";
+import { podInputFromRead } from "./load-input.ts";
 import {
   parseSleepReport,
   renderSleepReport,
   sleepInstallScript,
   sleepRefusal,
   sleepRemoveScript,
-} from "./sleep.js";
-import { serverIsOff } from "../host/power.js";
-import { ActionNeededError } from "../action-needed.js";
-import type { PodSleep } from "../schema/fleet.js";
-import { removeContainerDns } from "./dns.js";
-import { tailscaleClient } from "./tailscale.js";
+} from "./sleep.ts";
+import { serverIsOff } from "../host/power.ts";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import type { PodSleep } from "../schema/fleet.ts";
+import { removeContainerDns } from "./dns.ts";
+import { tailscaleClient } from "./tailscale.ts";
+import { isPodInput, type ContainerInput } from "./container-input.ts";
 import {
-  isPodInput,
   isPodRecord,
-  parsePodState,
-  PodAsleepError,
-  PodGoneError,
   podRecordPatchScript,
+  recordHostnames,
+  type AnyContainerRecord,
+  type PodRecord,
+  type PodRecordMember,
+} from "./pod-record.ts";
+import { parsePodState, PodAsleepError, PodGoneError } from "./pod-state.ts";
+import {
   podCloseScript,
   podTeardownFinishScript,
   podTeardownScript,
-  provision,
-  provisionPod,
-  recordHostnames,
-  removePodDevices,
-  teardown,
-  type AnyContainerRecord,
-  type ContainerInput,
-  type PodRecord,
-  type PodRecordMember,
-} from "./lifecycle.js";
+} from "./pod-teardown.ts";
+import { provision, teardown } from "./single-container.ts";
+import { provisionPod } from "./pod-provision.ts";
+import { removePodDevices } from "./pod-devices.ts";
 
 /**
  * `orchestrator fleet sync --host <id> [factory.yml]`: converge every
@@ -102,7 +97,7 @@ import {
  * `syncPods` below: one UNATTENDED `provisionPod` per v2 record at the
  * fleet's shas (a repo ADDED to the fleet joins every pod; a REMOVED one is
  * dropped by `--remove-orphans`, its volumes kept unless its own policy
- * said not to), a v1 record is `needs-migration` (reported, NEVER touched —
+ * said not to), a single container's record is `single-container` (reported, NEVER touched —
  * there is no automatic conversion; its developer removes it manually). A fleet
  * WITHOUT `pod:` runs the loop above, byte for byte (`syncContainers`).
  *
@@ -171,8 +166,8 @@ type FleetSyncOutcome =
   | "torn-down"
   | "skipped-unauthorised"
   | "skipped-unmanaged"
-  /** A v1 single container under a POD fleet: left as it is — no automatic conversion; its developer removes it manually. */
-  | "needs-migration"
+  /** A single container under a POD fleet: left as it is — no automatic conversion; its developer removes it manually. */
+  | "single-container"
   /** A POD converged without restarting anything, but a running container's files or image moved: its developer's `provision` applies it. */
   | "stale"
   /** A teardown or purge removed the pod while this sync was queued: it is left as it is, never rebuilt. */
@@ -194,7 +189,7 @@ type FleetSyncPodMember =
     }
   | { kind: "workspace"; slug: string; name: string; sha: string };
 
-/** What a POD row carries beyond the v1 columns: its members after the sync (or as recorded) and the selection. */
+/** What a POD row carries beyond the common columns: its members after the sync (or as recorded) and the selection. */
 interface FleetSyncPod {
   members: FleetSyncPodMember[];
   /** The slug the apex reaches — the host's choice after a converge, the record's otherwise. */
@@ -484,7 +479,7 @@ async function fleetSyncHost(
     };
   }
   const t = targetFromOutputs(spec, await opened.stack.outputs());
-  // Over the tailnet when the host spec says so (host/engine.ts
+  // Over the tailnet when the host spec says so (host/ssh-target.ts
   // `resolveSshTarget`); the ephemeral runner node, if one was joined, is
   // left by the workflow's last step.
   const { target } = await resolveSshTarget(spec, deps, opened.secrets, t);
@@ -724,7 +719,7 @@ const NOBODY_AUTHORISED = /is not authorised for any repo in /;
  *                        with NO enabled container entry left has no pod to
  *                        converge to → `torn-down` from the record (the
  *                        whole-pod script, DNS, the one device).
- *   1 (a v1 container) → `needs-migration`: reported, NEVER touched — there
+ *   1 (a single container) → `single-container`: reported, NEVER touched — there
  *                        is no automatic conversion; its developer removes
  *                        it manually before a pod can be provisioned there.
  */
@@ -752,8 +747,8 @@ async function syncPods(c: {
         project: d.project,
         user: d.user,
         repo,
-        outcome: "needs-migration",
-        detail: `a v1 single container (${d.record.repo.slug || repo}) under a pod fleet — left as is; ${d.user || "its developer"} removes it manually before a pod can be provisioned there`,
+        outcome: "single-container",
+        detail: `a single container (${d.record.repo.slug || repo}) under a pod fleet — left as is; ${d.user || "its developer"} removes it manually before a pod can be provisioned there`,
       });
       return out;
     }
@@ -1314,7 +1309,7 @@ async function teardownPodRecord(c: {
       deps,
     });
   const ts = tailscaleClient(spec, secrets, deps.fetch);
-  // The device by its recorded id even when the record holds no hostname (an older engine's): the name falls back to
+  // The device by its recorded id even when the record holds no hostname: the name falls back to
   // the project, which is what a pod's device is called, and the id is what removes it.
   const heldRecord =
     held.record && isPodRecord(held.record) ? held.record : record;
@@ -1355,10 +1350,14 @@ async function teardownPodRecord(c: {
 }
 
 export class FleetSyncError extends Error {
-  constructor(readonly result: FleetSyncResult) {
+  readonly result: FleetSyncResult;
+
+  constructor(result: FleetSyncResult) {
     super(
       `fleet sync: ${result.items.filter((i) => i.outcome === "failed").length} container(s) failed — see the summary`,
     );
+    this.result = result;
+
     this.name = "FleetSyncError";
   }
 }
@@ -1389,10 +1388,10 @@ function renderPodMemberCell(m: FleetSyncPodMember): string {
 }
 
 /**
- * The job summary. A pod-less fleet renders the five v1 columns exactly as
+ * The job summary. A pod-less fleet renders the five common columns exactly as
  * before; when any row is a POD the table gains a Members
  * column — one line per member, `service:sshPort@sha`, workspaces marked
- * `(workspace)` — and a Selected column, with `—` on the v1/v0 rows.
+ * `(workspace)` — and a Selected column, with `—` on the rows of no pod.
  */
 function renderFleetSummary(
   host: string,
@@ -1425,7 +1424,7 @@ function renderFleetSummary(
   ];
   const cell = (s: string) => s.replace(/\|/g, "\\|");
   for (const i of items) {
-    // A pod's detail carries its warnings; the v1 cell keeps its width.
+    // A pod's detail carries its warnings; the detail cell keeps its width.
     const detail =
       cell(i.detail).slice(0, pods ? 400 : 200) +
       (i.idleDays === undefined ? "" : `; ${cell(idleNote(i.idleDays))}`);

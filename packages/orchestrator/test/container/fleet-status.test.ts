@@ -1,17 +1,19 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run } from "../../src/cli.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run } from "../../src/cli.ts";
 import {
   applyRecords,
   fleetStatus,
   renderFleetStatus,
   statusScript,
   type FleetStatusRow,
-} from "../../src/container/fleet-status.js";
-import { parseDiscovery } from "../../src/container/fleet-sync.js";
-import type { Route } from "../helpers/fake-fetch.js";
-import { containerFake, FIXTURES } from "./helpers.js";
+} from "../../src/container/fleet-status.ts";
+import { parseDiscovery } from "../../src/container/fleet-sync.ts";
+import type { Route } from "../helpers/fake-fetch.ts";
+import { containerFake, FIXTURES } from "./helpers.ts";
 
 /**
  * `orchestrator fleet status`: each entry once — owner, kind, resolved sha,
@@ -26,7 +28,7 @@ const SHA_FOUND = "d4".repeat(20);
 
 const dc = (name: string, port: number) =>
   JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:4",
+    image: "ghcr.io/clankerlabs/factory-base:5",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: name } },
@@ -80,7 +82,7 @@ ${ACCESS}discover:
 ${ACCESS}`;
 
 function fleetFile(text = FLEET): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-status-"));
+  const dir = tempDir("fleet-status-");
   fs.mkdirSync(path.join(dir, "hosts"));
   fs.copyFileSync(
     path.join(FIXTURES, "hosts", "acme-hel1.yml"),
@@ -149,23 +151,24 @@ const tagged = [
 describe("fleet status", () => {
   it("--offline reads the file alone: no GitHub, no host; every entry unresolved, ports by position, a discover rule said to be unexpanded", async () => {
     const r = await fleetStatus({ fleetPath: fleetFile(), offline: true });
-    expect(r.offline).toBe(true);
-    expect(r.records).toBe(false);
-    expect(
+    assert.equal(r.offline, true);
+    assert.equal(r.records, false);
+    assert.deepEqual(
       r.entries.map((e) => [e.slug, e.kind, e.state, e.sshPort, e.owner]),
-    ).toEqual([
-      ["acme/web", "container", "unresolved", 2201, "platform"],
-      ["acme/api", "container", "unresolved", 2202, "platform"],
-      ["acme/notes", "workspace", "unresolved", null, undefined],
-      ["acme/off", "container", "disabled", 2203, undefined],
-    ]);
-    expect(r.warnings[0]).toContain(
-      "1 discover rule(s) not expanded (--offline)",
+      [
+        ["acme/web", "container", "unresolved", 2201, "platform"],
+        ["acme/api", "container", "unresolved", 2202, "platform"],
+        ["acme/notes", "workspace", "unresolved", null, undefined],
+        ["acme/off", "container", "disabled", 2203, undefined],
+      ],
+    );
+    assert.ok(
+      r.warnings[0]?.includes("1 discover rule(s) not expanded (--offline)"),
     );
     const text = renderFleetStatus(r);
-    expect(text).toContain("owner platform");
-    expect(text).toContain("no owner");
-    expect(text).toContain("offline: refs and pods not consulted");
+    assert.ok(text.includes("owner platform"), text);
+    assert.ok(text.includes("no owner"), text);
+    assert.ok(text.includes("offline: refs and pods not consulted"), text);
   });
 
   it("online with the host's records: shas, how many pods hold each entry and at which sha, the newest sync, departed members, pending and discovered entries", async () => {
@@ -201,9 +204,9 @@ describe("fleet status", () => {
       f.calls.filter((c) => c.method !== "GET" && c.method !== undefined);
     const before = f.sshScripts.length;
     const r = await fleetStatus({ fleetPath: file }, f.deps);
-    expect(r.records).toBe(true);
+    assert.equal(r.records, true);
     const row = (slug: string) => r.entries.find((e) => e.slug === slug)!;
-    expect(row("acme/web")).toMatchObject({
+    assertParts(row("acme/web"), {
       sha: SHA_WEB,
       state: "behind",
       source: "explicit",
@@ -212,39 +215,42 @@ describe("fleet status", () => {
       pods: { holding: 2, current: 1, users: ["alice", "bob"] },
       lastSync: new Date(1_790_100_000 * 1000).toISOString(),
     });
-    expect(row("acme/api")).toMatchObject({
+    assertParts(row("acme/api"), {
       state: "in sync",
       pods: { holding: 1, current: 1 },
     });
-    expect(row("acme/notes")).toMatchObject({
+    assertParts(row("acme/notes"), {
       kind: "workspace",
       state: "not provisioned",
       sha: SHA_NEW,
     });
-    expect(row("acme/off")).toMatchObject({
+    assertParts(row("acme/off"), {
       state: "disabled",
       enabled: false,
     });
     // `plan-only` rule: found, shown, not joined; the repository a pod still holds is departed.
-    expect(row("acme/found")).toMatchObject({
+    assertParts(row("acme/found"), {
       state: "pending",
       source: "discovered",
       joined: false,
     });
-    expect(row("acme/later")).toMatchObject({ state: "pending" });
-    expect(row("acme/gone")).toMatchObject({
+    assertParts(row("acme/later"), { state: "pending" });
+    assertParts(row("acme/gone"), {
       state: "departed",
       pods: { holding: 1, current: 0, users: ["alice"] },
     });
-    expect(r.pods.map((p) => [p.project, p.members, p.syncedAt])).toEqual([
-      ["dev-alice", 3, new Date(1_790_000_000 * 1000).toISOString()],
-      ["dev-bob", 1, new Date(1_790_100_000 * 1000).toISOString()],
-    ]);
+    assert.deepEqual(
+      r.pods.map((p) => [p.project, p.members, p.syncedAt]),
+      [
+        ["dev-alice", 3, new Date(1_790_000_000 * 1000).toISOString()],
+        ["dev-bob", 1, new Date(1_790_100_000 * 1000).toISOString()],
+      ],
+    );
     // Reads only: nothing written to GitHub, one read-only script on the host.
-    expect(writes()).toEqual([]);
-    expect(f.sshScripts.length - before).toBe(1);
-    expect(f.sshScripts.at(-1)!.script).toContain("_syncedAt");
-    expect(f.sshScripts.at(-1)!.script).not.toMatch(/docker|rm |compose/);
+    assert.deepEqual(writes(), []);
+    assert.equal(f.sshScripts.length - before, 1);
+    assert.ok(f.sshScripts.at(-1)!.script.includes("_syncedAt"));
+    assert.doesNotMatch(f.sshScripts.at(-1)!.script, /docker|rm |compose/);
   });
 
   it("a joined rule's repository is `discovered`; an unreachable listing is flagged on what it still holds and never reported as removed", async () => {
@@ -261,13 +267,16 @@ describe("fleet status", () => {
       frontDoor: 2201,
     });
     const ok = await fleetStatus({ fleetPath: fleetFile(joined) }, f.deps);
-    expect(ok.entries.find((e) => e.slug === "acme/found")).toMatchObject({
-      source: "discovered",
-      joined: true,
-      sha: SHA_FOUND,
-      state: "not provisioned",
-      sshPort: 2204,
-    });
+    assertParts(
+      ok.entries.find((e) => e.slug === "acme/found"),
+      {
+        source: "discovered",
+        joined: true,
+        sha: SHA_FOUND,
+        state: "not provisioned",
+        sshPort: 2204,
+      },
+    );
 
     const down = await containerFake({
       github: GITHUB,
@@ -285,14 +294,17 @@ describe("fleet status", () => {
       frontDoor: 2201,
     });
     const bad = await fleetStatus({ fleetPath: fleetFile(joined) }, down.deps);
-    expect(bad.discovery[0]!.status).toBe("unreachable");
-    expect(bad.entries.find((e) => e.slug === "acme/found")).toMatchObject({
-      state: "departed",
-      unreachable: true,
-      pods: { holding: 1 },
-    });
-    expect(renderFleetStatus(bad)).toContain("UNREACHABLE");
-    expect(bad.warnings[0]).toContain("nothing removed");
+    assert.equal(bad.discovery[0]!.status, "unreachable");
+    assertParts(
+      bad.entries.find((e) => e.slug === "acme/found"),
+      {
+        state: "departed",
+        unreachable: true,
+        pods: { holding: 1 },
+      },
+    );
+    assert.ok(renderFleetStatus(bad).includes("UNREACHABLE"));
+    assert.ok(bad.warnings[0]?.includes("nothing removed"));
   });
 
   it("--no-records skips the host (GitHub only)", async () => {
@@ -307,12 +319,15 @@ describe("fleet status", () => {
       { fleetPath: fleetFile(), records: false },
       f.deps,
     );
-    expect(f.sshScripts.length).toBe(before);
-    expect(r.records).toBe(false);
-    expect(r.entries.find((e) => e.slug === "acme/web")).toMatchObject({
-      state: "ok",
-      sha: SHA_WEB,
-    });
+    assert.equal(f.sshScripts.length, before);
+    assert.equal(r.records, false);
+    assertParts(
+      r.entries.find((e) => e.slug === "acme/web"),
+      {
+        state: "ok",
+        sha: SHA_WEB,
+      },
+    );
   });
 
   it("an entry whose file does not resolve is `unreadable` with its errors", async () => {
@@ -329,8 +344,8 @@ describe("fleet status", () => {
       f.deps,
     );
     const web = r.entries.find((e) => e.slug === "acme/web")!;
-    expect(web.state).toBe("unreadable");
-    expect(web.errors?.join()).toMatch(/devcontainer/);
+    assert.equal(web.state, "unreadable");
+    assert.match(web.errors!.join(), /devcontainer/);
   });
 
   it("the CLI prints the table, or JSON with --json, and --offline needs no deps", async () => {
@@ -341,26 +356,27 @@ describe("fleet status", () => {
       err: () => undefined,
       env: {},
     });
-    expect(code).toBe(0);
-    expect(out.join("\n")).toContain("acme/web@main");
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes("acme/web@main"));
     const j: string[] = [];
     await run(["fleet", "status", "--fleet", file, "--offline", "--json"], {
       out: (s) => j.push(s),
       err: () => undefined,
       env: {},
     });
-    expect(JSON.parse(j.join("")).entries).toHaveLength(4);
+    assert.equal(JSON.parse(j.join("")).entries.length, 4);
   });
 
   it("statusScript only reads (stat, jq); applyRecords is pure and leaves pending/disabled rows alone", () => {
-    expect(
+    assert.match(
       statusScript({
         id: "h",
         machine: { provider: "hetzner" },
         runtime: "compose",
         transport: { provider: "ssh" },
       } as never),
-    ).toMatch(/stat -c %Y/);
+      /stat -c %Y/,
+    );
     const rows: FleetStatusRow[] = [
       {
         slug: "a/p",
@@ -382,6 +398,6 @@ describe("fleet status", () => {
       ),
       [],
     );
-    expect(out.rows.find((r) => r.slug === "a/p")!.state).toBe("pending");
+    assert.equal(out.rows.find((r) => r.slug === "a/p")!.state, "pending");
   });
 });

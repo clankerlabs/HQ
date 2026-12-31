@@ -1,6 +1,6 @@
 // A GitHub token in, a gateway token out: the identity, the gates, the mint. The GitHub token is used for that one check
 // and never kept.
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { agentIdFor } from "../shared/names.ts";
 import { admit, assertGateUsable } from "./gates.ts";
 import { gated, githubSettings } from "./settings.ts";

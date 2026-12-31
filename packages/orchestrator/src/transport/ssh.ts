@@ -1,19 +1,19 @@
-import { lineBuffer } from "../lines.js";
+import { lineBuffer } from "../shared/lines.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
-import { sharedMasker } from "../providers/secrets/mask.js";
-import { SSH_ADDRESS_PATTERN, SSH_LOGIN_PATTERN } from "../schema/refs.js";
+import { sharedMasker } from "../providers/secrets/mask.ts";
+import { SSH_ADDRESS_PATTERN, SSH_LOGIN_PATTERN } from "../schema/refs.ts";
 import {
   HostKeyError,
   firstHostKeyLine,
   isHostKeyRefusal,
-} from "../host/hostkey.js";
-import type { ContainerEngineId } from "../schema/host.js";
-import { withEngine } from "../runtime/compose/engine.js";
-import { phase } from "../host/phase.js";
-import { pollLifecycle } from "./poll-lifecycle.js";
+} from "../host/hostkey.ts";
+import type { ContainerEngineId } from "../schema/host.ts";
+import { withEngine } from "../runtime/compose/engine.ts";
+import { phase } from "../host/phase.ts";
+import { pollLifecycle } from "./poll-lifecycle.ts";
 
 /**
  * The SSH seam for the converge. One shape, injected (tests fake it):

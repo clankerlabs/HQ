@@ -1,14 +1,10 @@
 // AT REST every value of a connection is AES-GCM ciphertext under a key HKDF-derived from GATEWAY_CONNECT_KEY (32 bytes in
 // hex; a credential file like the broker key), with a random IV and the (login, name) pair as associated data: a copied
 // data volume holds nothing readable, and a row moved to another person does not decrypt.
-import type { Settings } from "../env.ts";
+import { isObject } from "@clankerlabs/common/core/values";
+import type { Settings } from "../shared/env.ts";
 import { base64url, randomBytes, unbase64, utf8 } from "../shared/encoding.ts";
-import {
-  isObject,
-  type JsonObject,
-  parseJson,
-  string,
-} from "../shared/json.ts";
+import { type JsonObject, parseJson, string } from "../shared/json.ts";
 
 const HKDF_INFO = "gateway-connect-v1";
 

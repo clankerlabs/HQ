@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The read-plan-apply loop of `provision` and `sync`. A verb reads the pod's record on the host,
@@ -106,11 +109,14 @@ export const podRecordReadStart = (): PodRecordRead => ({
 
 /** A (state, event) pair the table refuses: a bug in the verb, never a host answer. */
 export class PodRecordReadRefused extends Error {
-  constructor(
-    readonly state: PodRecordReadState,
-    readonly event: PodRecordReadEvent,
-  ) {
+  readonly state: PodRecordReadState;
+  readonly event: PodRecordReadEvent;
+
+  constructor(state: PodRecordReadState, event: PodRecordReadEvent) {
     super(`pod record read: ${event} is not allowed while ${state}`);
+    this.state = state;
+    this.event = event;
+
     this.name = "PodRecordReadRefused";
   }
 }

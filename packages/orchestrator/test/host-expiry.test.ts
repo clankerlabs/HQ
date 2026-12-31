@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
 import {
   DEFAULT_TTL_SECONDS,
   MAX_TTL_SECONDS,
@@ -14,9 +16,9 @@ import {
   parseTtl,
   readExpiry,
   timerScript,
-} from "../src/host/expiry.js";
-import { localRunner } from "../src/transport/local.js";
-import { ActionNeededError } from "../src/action-needed.js";
+} from "../src/host/expiry.ts";
+import { localRunner } from "../src/transport/local.ts";
+import { ActionNeededError } from "../src/shared/action-needed.ts";
 
 /**
  * A host that should not outlive its run carries its own end: `host up --ephemeral --ttl` writes
@@ -44,73 +46,89 @@ const specOf = (): HostSpec =>
     transport: { provider: "local" },
     ingress: { provider: "none" },
     access: { provider: "none" },
+    image: { namespace: "localhost/hq" },
     secrets: { provider: "orchestrator" },
     state: { backend: "file" },
   } as never);
 
 describe("--ttl", () => {
   it("reads a whole number and one unit", () => {
-    expect(parseTtl("45s")).toBe(45);
-    expect(parseTtl("90m")).toBe(5400);
-    expect(parseTtl("2h")).toBe(7200);
-    expect(parseTtl("1d")).toBe(86400);
-    expect(parseTtl("7d")).toBe(MAX_TTL_SECONDS);
-    expect(DEFAULT_TTL_SECONDS).toBe(14400);
+    assert.equal(parseTtl("45s"), 45);
+    assert.equal(parseTtl("90m"), 5400);
+    assert.equal(parseTtl("2h"), 7200);
+    assert.equal(parseTtl("1d"), 86400);
+    assert.equal(parseTtl("7d"), MAX_TTL_SECONDS);
+    assert.equal(DEFAULT_TTL_SECONDS, 14400);
   });
 
-  it.each(["", "2", "h", "0h", "1.5h", "-1h", "2 hours", "1w", "1h30m"])(
-    "refuses %j",
-    (text) => {
-      expect(() => parseTtl(text)).toThrow(ActionNeededError);
-      expect(() => parseTtl(text)).toThrow(/--ttl/);
-    },
-  );
+  for (const text of [
+    "",
+    "2",
+    "h",
+    "0h",
+    "1.5h",
+    "-1h",
+    "2 hours",
+    "1w",
+    "1h30m",
+  ])
+    it(`refuses ${JSON.stringify(text)}`, () => {
+      assert.throws(() => parseTtl(text), ActionNeededError);
+      assert.throws(() => parseTtl(text), { message: /--ttl/ });
+    });
 
   it("refuses more than seven days, and says what a longer life is", () => {
-    expect(() => parseTtl("8d")).toThrow(/more than 7d.*not an ephemeral host/);
-    expect(() => parseTtl("169h")).toThrow(/more than 7d/);
+    assert.throws(() => parseTtl("8d"), {
+      message: /more than 7d.*not an ephemeral host/,
+    });
+    assert.throws(() => parseTtl("169h"), { message: /more than 7d/ });
   });
 });
 
 describe("the status the host prints", () => {
   it("reads each state", () => {
-    expect(parseStatus("unarmed\n")).toEqual({ state: "unarmed" });
-    expect(parseStatus("armed 2026-12-18T14:03:00Z\n")).toEqual({
+    assert.deepEqual(parseStatus("unarmed\n"), { state: "unarmed" });
+    assert.deepEqual(parseStatus("armed 2026-12-18T14:03:00Z\n"), {
       state: "armed",
       expiresAt: "2026-12-18T14:03:00Z",
     });
-    expect(parseStatus("noise\nexpired 2026-12-18T14:03:00Z\n")).toEqual({
+    assert.deepEqual(parseStatus("noise\nexpired 2026-12-18T14:03:00Z\n"), {
       state: "expired",
       expiresAt: "2026-12-18T14:03:00Z",
     });
   });
 
   it("refuses an answer that is none of them", () => {
-    expect(() => parseStatus("armed tomorrow")).toThrow(/not a state/);
-    expect(() => parseStatus("")).toThrow(/not a state/);
+    assert.throws(() => parseStatus("armed tomorrow"), {
+      message: /not a state/,
+    });
+    assert.throws(() => parseStatus(""), { message: /not a state/ });
   });
 });
 
 describe("the scripts, as text", () => {
   it("arm: writes the moment from the host's own clock, then a timer of its own session", () => {
     const script = armScript(specOf(), 7200);
-    expect(script).toContain("+ 7200 ))");
-    expect(script).toContain("setsid sh -c");
-    expect(script).toContain("flock");
+    assert.ok(script.includes("+ 7200 ))"), script);
+    assert.ok(script.includes("setsid sh -c"), script);
+    assert.ok(script.includes("flock"), script);
     // The runner's end-of-job cleanup finds processes by this variable: the timer starts without it.
-    expect(script).toContain("env -u RUNNER_TRACKING_ID setsid sh -c");
-    expect(script).toContain(expiryDir(specOf()));
+    assert.ok(
+      script.includes("env -u RUNNER_TRACKING_ID setsid sh -c"),
+      script,
+    );
+    assert.ok(script.includes(expiryDir(specOf())), script);
     // The program is an argument of the timer, not a file: no host file for it.
-    expect(script).not.toMatch(/cat > /);
+    assert.doesNotMatch(script, /cat > /);
   });
 
   it("timer: sweeps the scratch of `pod run`, then stops (never removes) the host's containers", () => {
     const timer = timerScript(specOf());
-    expect(timer).toContain("label=hq.host=$host");
-    expect(timer).toContain('.runs"');
-    expect(timer).toContain("docker stop -t 10");
-    expect(timer).not.toMatch(/docker (rm|volume|image)/);
-    expect(timer.indexOf("rm -rf")).toBeLessThan(timer.indexOf("docker stop"));
+    assert.ok(timer.includes("label=hq.host=$host"), timer);
+    assert.ok(timer.includes('.runs"'), timer);
+    assert.ok(timer.includes("docker stop -t 10"), timer);
+    assert.doesNotMatch(timer, /docker (rm|volume|image)/);
+    assert.ok(timer.indexOf("rm -rf") < timer.indexOf("docker stop"));
   });
 });
 
@@ -132,7 +150,7 @@ describe("a host that stops itself", () => {
   };
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "expiry-"));
+    root = tempDir("expiry-");
     bin = path.join(root, "bin");
     data = path.join(root, "data");
     fs.mkdirSync(bin);
@@ -192,53 +210,68 @@ esac
         stdio: "ignore",
       },
     );
-    expect(
+    assert.equal(
       await until(
         () =>
           fs.existsSync(path.join(root, "job.out")) &&
           fs.readFileSync(path.join(root, "job.out"), "utf8").includes("armed"),
         10_000,
       ),
-    ).toBe(true);
+      true,
+    );
     process.kill(-job.pid!, "SIGKILL");
-    expect(
+    assert.equal(
       await until(
         () => spawnSync("kill", ["-0", String(job.pid)]).status !== 0,
         5000,
       ),
-    ).toBe(true);
+      true,
+    );
 
     // The job is gone; the host is not stopped yet, and a timer is waiting.
-    expect(fs.readFileSync(stateFile(), "utf8").trim()).toBe("armed");
-    expect(calls().some((c) => c.startsWith("stop"))).toBe(false);
+    assert.equal(fs.readFileSync(stateFile(), "utf8").trim(), "armed");
+    assert.equal(
+      calls().some((c) => c.startsWith("stop")),
+      false,
+    );
 
     // At the TTL the timer stops what is on the host, whoever is left to ask.
-    expect(
+    assert.equal(
       await until(
         () =>
           fs.existsSync(stateFile()) &&
           fs.readFileSync(stateFile(), "utf8").trim() === "expired",
         20_000,
       ),
-    ).toBe(true);
+      true,
+    );
     const seen = calls();
-    expect(seen).toContain("exec -u 0 pod1 rm -rf -- /home/developer/.runs");
-    expect(seen.some((c) => /^stop -t 10 .*pod1/.test(c))).toBe(true);
-    expect(seen.some((c) => /^stop -t 10 .*traefik/.test(c))).toBe(true);
+    assert.ok(seen.includes("exec -u 0 pod1 rm -rf -- /home/developer/.runs"));
+    assert.equal(
+      seen.some((c) => /^stop -t 10 .*pod1/.test(c)),
+      true,
+    );
+    assert.equal(
+      seen.some((c) => /^stop -t 10 .*traefik/.test(c)),
+      true,
+    );
     // The scratch of the runs went before the containers did.
-    expect(seen.findIndex((c) => c.startsWith("exec -u 0 pod1"))).toBeLessThan(
-      seen.findIndex((c) => c.startsWith("stop")),
+    assert.ok(
+      seen.findIndex((c) => c.startsWith("exec -u 0 pod1")) <
+        seen.findIndex((c) => c.startsWith("stop")),
     );
     // Stopped, never removed.
-    expect(seen.some((c) => /^(rm|volume|network|image)\b/.test(c))).toBe(
+    assert.equal(
+      seen.some((c) => /^(rm|volume|network|image)\b/.test(c)),
       false,
     );
     const status = await readExpiry(spec, deps());
-    expect(status.state).toBe("expired");
-    expect(fs.readFileSync(path.join(expiryDir(spec), "log"), "utf8")).toMatch(
+    assert.equal(status.state, "expired");
+    assert.match(
+      fs.readFileSync(path.join(expiryDir(spec), "log"), "utf8"),
       /stopped: .*pod1/,
     );
-  }, 60_000);
+  });
 
   it("the timer is not one of the processes a runner's end-of-job cleanup finds", async () => {
     // A GitHub Actions runner ends, at the end of a job, every process whose environment holds the job's
@@ -250,8 +283,9 @@ esac
       env: { ...process.env, RUNNER_TRACKING_ID: tracking },
       encoding: "utf8",
     });
-    expect(armed.stdout).toMatch(/^armed /);
-    expect(await until(() => /timer started/.test(readLog()), 10_000)).toBe(
+    assert.match(armed.stdout, /^armed /);
+    assert.equal(
+      await until(() => /timer started/.test(readLog()), 10_000),
       true,
     );
     const pid = /timer started \(pid (\d+)\)/.exec(readLog())![1]!;
@@ -263,64 +297,68 @@ esac
       }
     };
     // The timer is alive, and its environment does not name the job.
-    expect(fs.existsSync(`/proc/${pid}`)).toBe(true);
-    expect(environ(pid)).not.toContain("RUNNER_TRACKING_ID");
+    assert.equal(fs.existsSync(`/proc/${pid}`), true);
+    assert.ok(!environ(pid).includes("RUNNER_TRACKING_ID"));
     // No process under the timer (its `sleep`) carries it either.
     const found = fs
       .readdirSync("/proc")
       .filter((p) => /^\d+$/.test(p) && environ(p).includes(tracking));
-    expect(found).not.toContain(pid);
+    assert.ok(!found.includes(pid));
     const children = spawnSync("pgrep", ["-P", pid], { encoding: "utf8" })
       .stdout.split("\n")
       .filter(Boolean);
-    for (const c of children) expect(found).not.toContain(c);
+    for (const c of children) assert.ok(!found.includes(c));
     await disarmExpiry(spec, deps());
-  }, 30_000);
+  });
 
   it("arming says when, and `host down` ends it: the timer stops without touching a container", async () => {
     const armed = await armExpiry(spec, deps(), 3600);
-    expect(armed.expiresAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-    expect(await readExpiry(spec, deps())).toEqual({
+    assert.match(armed.expiresAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.deepEqual(await readExpiry(spec, deps()), {
       state: "armed",
       expiresAt: armed.expiresAt,
     });
     await disarmExpiry(spec, deps());
-    expect(await readExpiry(spec, deps())).toEqual({ state: "unarmed" });
+    assert.deepEqual(await readExpiry(spec, deps()), { state: "unarmed" });
     // The timer reads the folder every few seconds and ends when `expires_at` is gone.
-    expect(await until(() => /disarmed/.test(readLog()), 30_000)).toBe(true);
-    expect(calls().some((c) => c.startsWith("stop"))).toBe(false);
+    assert.equal(await until(() => /disarmed/.test(readLog()), 30_000), true);
+    assert.equal(
+      calls().some((c) => c.startsWith("stop")),
+      false,
+    );
     // Disarming a host that was never armed is nothing.
     await disarmExpiry(spec, deps());
-  }, 60_000);
+  });
 
   it("arming again moves the moment and starts no second timer", async () => {
     await armExpiry(spec, deps(), 3600);
     const first = (await readExpiry(spec, deps())) as { expiresAt: string };
     await armExpiry(spec, deps(), 7200);
     const second = (await readExpiry(spec, deps())) as { expiresAt: string };
-    expect(Date.parse(second.expiresAt)).toBeGreaterThan(
-      Date.parse(first.expiresAt) + 3000_000,
+    assert.ok(
+      Date.parse(second.expiresAt) > Date.parse(first.expiresAt) + 3000_000,
     );
     await sleep(500);
-    expect((readLog().match(/timer started/g) ?? []).length).toBe(1);
+    assert.equal((readLog().match(/timer started/g) ?? []).length, 1);
     await disarmExpiry(spec, deps());
-  }, 30_000);
+  });
 
   it("a host armed again after it expired is armed again", async () => {
     await armExpiry(spec, deps(), 2);
-    expect(
+    assert.equal(
       await until(
         () =>
           fs.existsSync(stateFile()) &&
           fs.readFileSync(stateFile(), "utf8").trim() === "expired",
         20_000,
       ),
-    ).toBe(true);
+      true,
+    );
     fs.rmSync(path.join(root, "stopped"), { force: true });
     await armExpiry(spec, deps(), 3600);
-    expect((await readExpiry(spec, deps())).state).toBe("armed");
+    assert.equal((await readExpiry(spec, deps())).state, "armed");
     await disarmExpiry(spec, deps());
-  }, 40_000);
+  });
 
   function readLog(): string {
     try {
@@ -359,13 +397,14 @@ const realDocker = (() => {
       transport: { provider: "local" },
       ingress: { provider: "none" },
       access: { provider: "none" },
+      image: { namespace: "localhost/hq" },
       secrets: { provider: "orchestrator" },
       state: { backend: "file" },
     } as never);
     const saved = process.env.XDG_DATA_HOME;
 
     beforeEach(() => {
-      data = fs.mkdtempSync(path.join(os.tmpdir(), "expiry-real-"));
+      data = tempDir("expiry-real-");
       process.env.XDG_DATA_HOME = data;
     });
 
@@ -396,32 +435,35 @@ const realDocker = (() => {
         ],
         { encoding: "utf8" },
       );
-      expect(run.status).toBe(0);
+      assert.equal(run.status, 0);
       const running = () =>
         spawnSync("docker", ["inspect", "-f", "{{.State.Running}}", name], {
           encoding: "utf8",
         }).stdout.trim() === "true";
-      expect(running()).toBe(true);
+      assert.equal(running(), true);
 
       await armExpiry(spec, { ssh: localRunner, log: () => {} }, 3);
-      expect(running()).toBe(true);
+      assert.equal(running(), true);
       const state = path.join(expiryDir(spec), "state");
-      expect(
+      assert.equal(
         await until(
           () =>
             fs.existsSync(state) &&
             fs.readFileSync(state, "utf8").trim() === "expired",
           60_000,
         ),
-      ).toBe(true);
-      expect(running()).toBe(false);
+        true,
+      );
+      assert.equal(running(), false);
       // Stopped, still there.
-      expect(
+      assert.equal(
         spawnSync("docker", ["inspect", name], { stdio: "ignore" }).status,
-      ).toBe(0);
-      expect(
+        0,
+      );
+      assert.match(
         fs.readFileSync(path.join(expiryDir(spec), "log"), "utf8"),
-      ).toMatch(/removed \/home\/developer\/\.runs in /);
-    }, 120_000);
+        /removed \/home\/developer\/\.runs in /,
+      );
+    });
   },
 );

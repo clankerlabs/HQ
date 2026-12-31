@@ -37,9 +37,16 @@ fail() {
   exit "$code"
 }
 sock="${FACTORY_BROKER_SOCKET:-/run/factory/broker.sock}"
-[ -S "$sock" ] || { echo "factory-gateway: no broker socket at $sock" >&2; fail 1 "$@"; }
+[ -S "$sock" ] || {
+  echo "factory-gateway: no broker socket at $sock" >&2
+  fail 1 "$@"
+}
 label="${FACTORY_GATEWAY_LABEL:-pod}"
-case "$label" in *[!A-Za-z0-9_-]*) echo "factory-gateway: bad agent label '$label'" >&2; fail 1 "$@" ;; esac
+case "$label" in *[!A-Za-z0-9_-]*)
+  echo "factory-gateway: bad agent label '$label'" >&2
+  fail 1 "$@"
+  ;;
+esac
 # The pod's broker holds the capability and adds it; this asks for the label's token and reads the status
 # the broker answered with, so "could not be reached" (504, or no answer) stays apart from "refused".
 answer="$(curl -sS -m 25 --unix-socket "$sock" -w '\n%{http_code}' -X POST "http://broker/agent-token?name=$label" 2>/dev/null)"
@@ -49,7 +56,8 @@ code="${answer##*
 answer="${answer%
 *}"
 if [ "$rc" -ne 0 ] || [ "$code" = 504 ] || [ "$code" = 000 ]; then
-  echo "factory-gateway: the broker could not be reached (offline?)" >&2; fail 2 "$@"
+  echo "factory-gateway: the broker could not be reached (offline?)" >&2
+  fail 2 "$@"
 fi
 if [ "$code" != 200 ]; then
   echo "factory-gateway: the broker refused (can the developer push a repository of the pod?)" >&2
@@ -57,15 +65,20 @@ if [ "$code" != 200 ]; then
 fi
 token="$(printf '%s' "$answer" | jq -r '.token // empty')"
 base="$(printf '%s' "$answer" | jq -r '.base // empty')"
-[ -n "$token" ] && [ -n "$base" ] || { echo "factory-gateway: the broker answered without a token or a server address" >&2; fail 1 "$@"; }
+[ -n "$token" ] && [ -n "$base" ] || {
+  echo "factory-gateway: the broker answered without a token or a server address" >&2
+  fail 1 "$@"
+}
 GATEWAY_TOKEN="$token"
 # The token goes to the server it is minted for: the broker's answer. A server named
 # in the environment is honoured only when it is https (or the same address).
 if [ -n "${GATEWAY_SERVER:-}" ] && [ "$GATEWAY_SERVER" != "$base" ]; then
   case "$GATEWAY_SERVER" in
     https://?*) ;;
-    *) echo "factory-gateway: ignoring GATEWAY_SERVER (not an https:// URL); using the broker's address" >&2
-       GATEWAY_SERVER="$base" ;;
+    *)
+      echo "factory-gateway: ignoring GATEWAY_SERVER (not an https:// URL); using the broker's address" >&2
+      GATEWAY_SERVER="$base"
+      ;;
   esac
 fi
 GATEWAY_SERVER="${GATEWAY_SERVER:-$base}"

@@ -12,7 +12,7 @@
 //
 // The decision's event is named by the state asked for (`DECIDE`), and the words said on the board
 // for a move are `SAID`, both keyed by the lifecycle's own states, so a state added here without
-// them fails test/review-lifecycle.test.mjs. The table test is that file.
+// them fails test/review-lifecycle.test.ts. The table test is that file.
 import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 export type ReviewState = "open" | "changes_requested" | "approved" | "closed";

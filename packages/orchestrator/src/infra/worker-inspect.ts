@@ -17,6 +17,8 @@
  * header.
  */
 
+import { isObject } from "@clankerlabs/common/core/values";
+import { textsOf } from "../shared/values.ts";
 const API = "https://api.cloudflare.com/client/v4";
 
 interface WorkerExportInfo {
@@ -64,11 +66,7 @@ export interface InspectInput {
   fetch?: typeof fetch;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
-const strs = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
 /** One GET; the answer's `result`, or an Error naming the status and Cloudflare's own messages. */
 async function get(
@@ -86,13 +84,13 @@ async function get(
     body = undefined;
   }
   const messages =
-    isObj(body) && Array.isArray(body.errors)
+    isObject(body) && Array.isArray(body.errors)
       ? body.errors
-          .map((e) => (isObj(e) ? str(e.message) : ""))
+          .map((e) => (isObject(e) ? str(e.message) : ""))
           .filter(Boolean)
           .join("; ")
       : "";
-  if (!res.ok || (isObj(body) && body.success === false)) {
+  if (!res.ok || (isObject(body) && body.success === false)) {
     const hint =
       res.status === 401 || res.status === 403
         ? " (the token needs Workers Scripts: Read on this account)"
@@ -101,16 +99,16 @@ async function get(
       `Cloudflare answered HTTP ${res.status}${messages ? `: ${messages}` : ""}${hint}`,
     );
   }
-  return isObj(body) ? body.result : undefined;
+  return isObject(body) ? body.result : undefined;
 }
 
 /** A script's exported classes: an object keyed by class name, or a list of `{name, …}`. */
 function parseExports(v: unknown): WorkerExportInfo[] {
   const rows: [string, Record<string, unknown>][] = [];
   if (Array.isArray(v)) {
-    for (const o of v) if (isObj(o)) rows.push([str(o.name), o]);
-  } else if (isObj(v)) {
-    for (const [k, o] of Object.entries(v)) if (isObj(o)) rows.push([k, o]);
+    for (const o of v) if (isObject(o)) rows.push([str(o.name), o]);
+  } else if (isObject(v)) {
+    for (const [k, o] of Object.entries(v)) if (isObject(o)) rows.push([k, o]);
   }
   return rows
     .map(([name, o]) => ({
@@ -128,15 +126,15 @@ function parseWorker(o: Record<string, unknown>): InspectedWorker {
     name: str(o.id),
     migrationTag: str(o.migration_tag),
     compatibilityDate: str(o.compatibility_date),
-    compatibilityFlags: strs(o.compatibility_flags),
-    handlers: strs(o.handlers),
+    compatibilityFlags: textsOf(o.compatibility_flags),
+    handlers: textsOf(o.handlers),
     exports,
     durableObjects: exports.filter(
       (e) => e.storage !== "" || /durable/i.test(e.type),
     ),
     routes: Array.isArray(o.routes)
       ? o.routes
-          .map((r) => (isObj(r) ? str(r.pattern) : ""))
+          .map((r) => (isObject(r) ? str(r.pattern) : ""))
           .filter(Boolean)
           .sort()
       : [],
@@ -158,7 +156,7 @@ export async function inspectWorkers(
     f,
   );
   const all = (Array.isArray(listed) ? listed : [])
-    .filter(isObj)
+    .filter(isObject)
     .map(parseWorker)
     .filter((w) => w.name !== "")
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -175,7 +173,7 @@ export async function inspectWorkers(
     );
     const names = new Set(workers.map((w) => w.name));
     customDomains = (Array.isArray(domains) ? domains : [])
-      .filter(isObj)
+      .filter(isObject)
       .map((d) => ({
         hostname: str(d.hostname),
         service: str(d.service),

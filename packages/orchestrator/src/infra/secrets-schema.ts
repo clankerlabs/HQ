@@ -1,10 +1,10 @@
-import type { AppDefinition, SecretGenerator } from "../index.js";
+import type { AppDefinition, SecretGenerator } from "../index.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { decodeSecretName } from "./names.js";
-import { storedSecret } from "./secrets.js";
-import type { RepoInfra } from "./repo.js";
+import { decodeSecretName } from "./names.ts";
+import { storedSecret } from "./secrets.ts";
+import type { RepoInfra } from "./repo.ts";
 
 /**
  * A repository's DECLARED secrets: the `secrets` block of its `orchestrator.app`

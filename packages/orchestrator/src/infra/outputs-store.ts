@@ -1,4 +1,4 @@
-import type { StateObjects } from "../providers/state/objects.js";
+import type { StateObjects } from "../providers/state/objects.ts";
 
 /**
  * The plain outputs a stage published, kept beside its state so another app in

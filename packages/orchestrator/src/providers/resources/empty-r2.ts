@@ -1,11 +1,12 @@
 import * as crypto from "node:crypto";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
+import { sha256 } from "../../shared/values.ts";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
 
 /**
  * Empty an R2 bucket (delete every object, abort every multipart upload)
  * — SigV4
  * over the S3 API with no dependency. It is called from exactly one place:
- * `orchestrator resources destroy` (host/engine.ts), between flipping `protect`
+ * `orchestrator resources destroy` (host/resources-destroy.ts), between flipping `protect`
  * off and leaving the bucket out of the program. It is NOT a Pulumi delete
  * hook: a hook would run it on every `pulumi destroy` and make a routine
  * teardown a data wipe.
@@ -31,7 +32,7 @@ function hmac(key: crypto.BinaryLike, data: string): Buffer {
   return crypto.createHmac("sha256", key).update(data, "utf8").digest();
 }
 function hex(data: string | Buffer): string {
-  return crypto.createHash("sha256").update(data).digest("hex");
+  return sha256(data);
 }
 
 /** SigV4 headers for one request. Exported for the test that pins the canonical form. */

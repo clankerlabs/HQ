@@ -1,6 +1,6 @@
 // A watcher's tail, as `vb tail` takes it on a command line: `firehose --label status=needs-agent`. Parsed strictly, so a
 // flag it does not know is an error of whoever registers the watcher and never a filter quietly left out.
-import { messageOf } from "../shared/http.ts";
+import { messageOf } from "@clankerlabs/common/core/values";
 import { type Filters, hasCriteria } from "./filters.ts";
 
 /** What a tail shows: the events its filters match, or with none of them every event about a message. */

@@ -1,18 +1,18 @@
-import type { HostSpec } from "../schema/host.js";
-import { machineProvider } from "../providers/machine/index.js";
-import type { Step } from "./dns-gate.js";
-import { GATEWAY_COMPOSE_PROJECT } from "../schema/gateway-config.js";
+import type { HostSpec } from "../schema/host.ts";
+import { machineProvider } from "../providers/machine/index.ts";
+import type { Step } from "./dns-gate.ts";
+import { GATEWAY_COMPOSE_PROJECT } from "../schema/gateway-config.ts";
 import {
   CLOUDFLARED_CONTAINER,
   CLOUDFLARED_GATEWAY_CONTAINER,
   TAILNET_CONTAINER,
   TAILNET_STATE_VOLUME,
-} from "./layout.js";
-import { tunnelRole } from "./gateway-tunnel.js";
-import { ingressProvider } from "../providers/ingress/index.js";
-import { shellQuote } from "./shell.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
-import { containerEngineOf } from "../runtime/compose/engine.js";
+} from "./layout.ts";
+import { tunnelRole } from "./gateway-tunnel.ts";
+import { ingressProvider } from "../providers/ingress/index.ts";
+import { shellQuote } from "./shell.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
+import { containerEngineOf } from "../runtime/compose/engine.ts";
 
 /** The network every route on the host shares (`host up` creates it; host/converge.ts). */
 const TRAEFIK_NETWORK = "traefik-public";

@@ -33,11 +33,19 @@
  * the server-size table (`host-requirements.ts`, data per provider, a named
  * follow-up).
  */
-import { describe, it, expect } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const SRC = path.resolve(__dirname, "..", "packages", "orchestrator", "src");
+const SRC = path.resolve(
+  import.meta.dirname,
+  "..",
+  "packages",
+  "orchestrator",
+  "src",
+);
 
 const ALLOWED = new Set([
   "schema/host.ts",
@@ -66,8 +74,11 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
   const files = walk(SRC);
 
   it("finds its files at all", () => {
-    expect(files.length).toBeGreaterThan(40);
-    expect(files.some((f) => f.endsWith("host/engine.ts"))).toBe(true);
+    assert.ok(files.length > 40);
+    assert.equal(
+      files.some((f) => f.endsWith("host/stack.ts")),
+      true,
+    );
   });
 
   it("no conditional compares machine.provider with a vendor name outside the seam", () => {
@@ -86,7 +97,7 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("no conditional compares ingress.provider with a way in outside the seam", () => {
@@ -103,7 +114,7 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("no conditional compares access.provider with a way of reaching machines outside the seam", () => {
@@ -120,14 +131,17 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("nothing outside src/runtime/ branches on the runtime (it asks the runtime seam)", () => {
     const RUNTIME =
       /\bruntime\s*[!=]==?|[!=]==?\s*[\w.]*\bruntime\b|switch\s*\([^)]*\bruntime\b/;
     const all = walkAll(SRC);
-    expect(all.some((f) => f.endsWith("runtime/index.ts"))).toBe(true);
+    assert.equal(
+      all.some((f) => f.endsWith("runtime/index.ts")),
+      true,
+    );
     const hits: string[] = [];
     for (const f of all) {
       const rel = path.relative(SRC, f).split(path.sep).join("/");
@@ -139,14 +153,15 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
           if (RUNTIME.test(line)) hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("no provider credential variable is named outside the seams (each seam states its own: providers/program-env.ts)", () => {
     // What a provider package reads from the environment. The files allowed
     // to name one are the binary's own driver code (`infra/`), the setup and
     // import helpers (a table of which stored secret a variable fills), and
-    // the pod's object-store sidecar, which speaks the S3 protocol.
+    // the pod's object-store sidecar, which speaks the S3 protocol. The static-site
+    // publisher (`deploy/`) is a Pages client: the token is what it hands to the upload.
     const NAMES =
       /\b(HCLOUD_TOKEN|CLOUDFLARE_API_TOKEN|UPSTASH_EMAIL|UPSTASH_API_KEY|AWS_REGION|AWS_DEFAULT_REGION)\b/;
     const hits: string[] = [];
@@ -155,9 +170,10 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
       if (
         rel.startsWith("infra/") ||
         rel.startsWith("setup/") ||
+        rel.startsWith("deploy/") ||
         rel.startsWith("schema/") ||
-        rel === "secrets-import.ts" ||
-        rel === "init-host.ts" ||
+        rel === "host/secrets-import.ts" ||
+        rel === "init/init-host.ts" ||
         rel === "pod/build.ts"
       )
         continue;
@@ -168,7 +184,7 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
           if (NAMES.test(line)) hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("no value import reaches a DNS or ingress vendor's module outside the seam (types, and container/dns.ts's re-export for its callers, are the exceptions)", () => {
@@ -190,7 +206,7 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("no host verb names the state home or backend: it asks `state.home` (a repository's own environments, infra/repo.ts, still do and are the named exception)", () => {
@@ -200,7 +216,8 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
       if (rel === "infra/repo.ts" || rel === "infra/state.ts") continue;
       // The schema declares the backends and refuses a block that does not
       // fit one; experimental.ts lists the one that has not run live.
-      const declares = rel === "schema/host.ts" || rel === "experimental.ts";
+      const declares =
+        rel === "schema/host.ts" || rel === "validate/experimental.ts";
       fs.readFileSync(f, "utf8")
         .split("\n")
         .forEach((line, i) => {
@@ -211,6 +228,6 @@ describe("machine vendors and runtimes are chosen only inside their seams", () =
             hits.push(`${rel}:${i + 1}  ${line.trim()}`);
         });
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 });

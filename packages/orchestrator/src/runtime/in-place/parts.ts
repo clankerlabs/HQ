@@ -1,18 +1,18 @@
-import { shellQuote as q } from "../../host/shell.js";
+import { shellQuote as q } from "../../host/shell.ts";
 import {
   REDIS_REST_PORT,
   REDIS_URL,
   S3_ACCESS_KEY_ID,
   S3_PORT,
   S3_REGION,
-} from "../../container/env.js";
+} from "../../container/env.ts";
 import {
   REDIS_COMMAND,
   s3RootCredentialEnv,
   s3ServerScript,
-} from "../../pod/build.js";
-import type { InPlaceModel } from "./model.js";
-import { servicePins } from "./pins.js";
+} from "../../pod/build.ts";
+import type { InPlaceModel } from "./model.ts";
+import { servicePins } from "./pins.ts";
 
 /**
  * The parts of the setup script that are the same shape on every fleet (`render.ts` places them): the

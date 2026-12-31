@@ -42,6 +42,12 @@ access:
       clientId: secret:tailscaleOAuthClientId
       clientSecret: secret:tailscaleOAuthClientSecret
 
+image:
+  # Where this host's images come from: the namespace your own image pipeline pushes to, and the
+  # repository and branch whose signature the host accepts on them.
+  namespace: ghcr.io/acme
+  signedBy: acme/hq@main
+
 secrets:
   provider: orchestrator
 
@@ -53,7 +59,7 @@ state:
 # credentials from. One gateway for the whole team.
 gateway:
   host: api.example.dev
-  imageTag: "v4.2.2"
+  imageTag: "v5.0.0"
   appFrom: {}
   # An extra gate: only active members of this organisation sign in.
   githubOrg: acme

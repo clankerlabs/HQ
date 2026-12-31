@@ -7,7 +7,7 @@
 // `createAuth` is `@clankerlabs/common/auth/better-auth`: it imports `better-auth` (ESM-only),
 // which this entry never does, so a product's CommonJS test runner can load the gate
 // without the login library.
-export { AUTH_BASE_PATH } from "./base-path.js";
+export { AUTH_BASE_PATH } from "./base-path.ts";
 export {
   AccessGateRefusedError,
   ORG_REFUSAL_CODE,
@@ -21,10 +21,10 @@ export {
   type AdmitInput,
   type GateAccount,
   type GateContext,
-} from "./access-gate.js";
+} from "./access-gate.ts";
 export {
   SIGN_UP_REFUSED_ERROR,
   SignUpRefusedError,
   providerOfUserCreation,
   refuseSignUpFromSignInOnlyProviders,
-} from "./sign-in-only.js";
+} from "./sign-in-only.ts";

@@ -33,7 +33,7 @@ import { accessStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import { AuthError } from "../auth/errors.ts";
 import { githubSettings, podSettings } from "../auth/settings.ts";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { boundedBody } from "../shared/body.ts";
 import { bearer, envelope, json, Refused } from "../shared/http.ts";
 import { type JsonObject, readObject, string } from "../shared/json.ts";

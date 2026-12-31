@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { z } from "zod";
 // The engine's own pin file, inlined where the engine is bundled (the infrastructure program runs from
 // a work folder, away from the checkout), so the host scripts that read it need no file at run time.
-import ENGINE_PIN_FILE from "../../../../images/sources.json";
+import ENGINE_PIN_FILE from "../../../../images/sources.json" with { type: "json" };
 
 /**
  * The pin files: EVERY URL the engine's builds and host scripts download from, each with its checksum

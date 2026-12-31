@@ -1,64 +1,41 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import YAML from "yaml";
-import { run, type Io } from "../src/cli.js";
-import { loadHostSpec } from "../src/host/engine.js";
-import { renderGatewaySection } from "../src/host/converge.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
+import { renderGatewaySection } from "../src/host/converge.ts";
 import {
   gatewayEnv,
   gatewaySecretFiles,
   renderGatewayCompose,
   renderGatewayEnvFile,
   renderGatewayRoute,
-} from "../src/host/gateway.js";
-import { readHostFiles } from "../src/host/files.js";
-import type { OpenStackArgs, StackHandle } from "../src/host/engine.js";
+} from "../src/host/gateway.ts";
+import { readHostFiles } from "../src/host/files.ts";
+import type { OpenStackArgs, StackHandle } from "../src/host/deps.ts";
 import {
   engineRevision,
   hostImages,
   machineImages,
-} from "../src/host/images.js";
-import { hostGatewayImage, REPLICA } from "../src/replica.js";
+} from "../src/host/images.ts";
+import { hostGatewayImage, REPLICA } from "../src/replica/replica.ts";
+import { type HostSpec } from "../src/schema/host.ts";
+import type { SshTarget } from "../src/transport/ssh.ts";
+import { isMachineImage, registryHost } from "../src/schema/safe.ts";
 import {
-  HostSpecSchema,
-  type HostSpec,
-  type HostSpecInput,
-} from "../src/schema/host.js";
-import type { SshTarget } from "../src/transport/ssh.js";
-import { isMachineImage, registryHost } from "../src/schema/safe.js";
-import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
-import { hermeticStateEnv } from "./helpers/state-env.js";
+  freshSpec,
+  REPO_ROOT,
+  localHost,
+  hostIssues,
+} from "./helpers/specs.ts";
+import { hermeticStateEnv } from "./helpers/state-env.ts";
 
 /** The folders every stage of this file keeps its state in: its own, gone when the file ends. */
 const STATE_ENV = hermeticStateEnv();
-
-/**
- * Images built on the machine (`hq host images`): a host that names its images under `localhost/`
- * runs what was built there, and nothing is pulled for them. The acceptance: the build script, the
- * refusals around it, the pull policy of every compose file that names such an image, and the
- * gateway's rollout checking the image is there instead of pulling it.
- */
-const thisMachine = (over: Record<string, unknown> = {}): HostSpec =>
-  HostSpecSchema.parse({
-    id: "local",
-    namePrefix: "local",
-    machine: { provider: "existing" },
-    runtime: "compose",
-    transport: { provider: "local" },
-    ingress: { provider: "none" },
-    access: { provider: "none" },
-    secrets: { provider: "orchestrator" },
-    state: { backend: "file" },
-    image: { namespace: "localhost/hq" },
-    ...over,
-  } as HostSpecInput);
-
-const issues = (input: Record<string, unknown>) =>
-  (HostSpecSchema.safeParse(input).error?.issues ?? []).map(
-    (i) => `${i.path.join(".")}: ${i.message}`,
-  );
 
 /**
  * An automation that records each stage it opens and what it does there. With `held`, the stage holds
@@ -136,11 +113,11 @@ function recordingAutomation(opts: { held?: string; lost?: boolean } = {}) {
 
 describe("an image under localhost/", () => {
   it("is a registry of its own to Docker, and a port makes it an ordinary registry", () => {
-    expect(registryHost("localhost/hq/factory-base:4")).toBe("localhost");
-    expect(isMachineImage("localhost/hq/factory-base:4")).toBe(true);
-    expect(isMachineImage("localhost:5000/hq/factory-base:4")).toBe(false);
-    expect(isMachineImage("ghcr.io/acme/factory-base:4")).toBe(false);
-    expect(registryHost("library/node:22")).toBe("docker.io");
+    assert.equal(registryHost("localhost/hq/factory-base:5"), "localhost");
+    assert.equal(isMachineImage("localhost/hq/factory-base:5"), true);
+    assert.equal(isMachineImage("localhost:5000/hq/factory-base:5"), false);
+    assert.equal(isMachineImage("ghcr.io/acme/factory-base:5"), false);
+    assert.equal(registryHost("library/node:22"), "docker.io");
   });
 
   it("belongs to a host that is the machine, with no pull token", () => {
@@ -156,13 +133,15 @@ describe("an image under localhost/", () => {
       state: { backend: "file" },
       image: { namespace: "localhost/hq" },
     };
-    expect(issues(server)).toContainEqual(
-      expect.stringMatching(
-        /^image\.namespace: .*only a host that is that machine can run it/,
+    assert.ok(
+      hostIssues(server).some((x) =>
+        /^image\.namespace: .*only a host that is that machine can run it/.test(
+          x,
+        ),
       ),
     );
-    expect(
-      issues({
+    assert.ok(
+      hostIssues({
         ...server,
         machine: { provider: "existing" },
         runtime: "compose",
@@ -172,22 +151,22 @@ describe("an image under localhost/", () => {
           namespace: "localhost/hq",
           pull: { tokenFrom: "secret:REGISTRY_TOKEN" },
         },
-      }),
-    ).toContainEqual(expect.stringMatching(/^image\.pull: .*never pulled/));
+      }).some((x) => /^image\.pull: .*never pulled/.test(x)),
+    );
   });
 });
 
 describe("hq host images", () => {
   it("builds the base image, and the gateway's when the host runs one", () => {
     const base = `localhost/hq/factory-base:${REPLICA.baseImageFloat}`;
-    expect(machineImages(thisMachine())).toEqual([
+    assert.deepEqual(machineImages(localHost()), [
       { ref: base, dockerfile: "images/base/Dockerfile" },
     ]);
     const withGateway = {
-      ...thisMachine(),
+      ...localHost(),
       gateway: { host: "gw.local.example", imageTag: "v1.2.3" },
     } as HostSpec;
-    expect(machineImages(withGateway)).toEqual([
+    assert.deepEqual(machineImages(withGateway), [
       { ref: base, dockerfile: "images/base/Dockerfile" },
       {
         ref: "localhost/hq/factory-gateway:v1.2.3",
@@ -198,13 +177,14 @@ describe("hq host images", () => {
       ...withGateway,
       gateway: { ...withGateway.gateway!, remote: true },
     } as HostSpec;
-    expect(machineImages(remote)).toHaveLength(1);
+    assert.equal(machineImages(remote).length, 1);
   });
 
   it("names a Dockerfile that exists in the engine for every image", () => {
-    for (const i of machineImages(thisMachine()))
-      expect(fs.existsSync(path.join(REPO_ROOT, i.dockerfile))).toBe(true);
-    expect(fs.existsSync(path.join(REPO_ROOT, "apps/gateway/Dockerfile"))).toBe(
+    for (const i of machineImages(localHost()))
+      assert.equal(fs.existsSync(path.join(REPO_ROOT, i.dockerfile)), true);
+    assert.equal(
+      fs.existsSync(path.join(REPO_ROOT, "apps/gateway/Dockerfile")),
       true,
     );
   });
@@ -212,81 +192,81 @@ describe("hq host images", () => {
   it("the landing's docker tab says as many images as its own first command makes `host images` build", async () => {
     // The tab of apps/hqrepo, its note and its comments: what a visitor reads before running the commands.
     const page = fs.readFileSync(
-      path.join(REPO_ROOT, "apps/hqrepo/src/HqRepo.tsx"),
+      path.join(REPO_ROOT, "apps/hqrepo/src/page/hq-repo.tsx"),
       "utf8",
     );
     const tab = page.match(
       /id: "docker",\s*label: "[^"]+",\s*note: "([^"]+)",\s*steps: \[([\s\S]*?)\n {4}\],/,
     );
-    expect(tab).not.toBeNull();
+    assert.notEqual(tab, null);
     const [, note, steps] = tab!;
     const commands = [...steps!.matchAll(/command: "([^"]+)"/g)].map(
       (m) => m[1]!,
     );
     const init = commands[0]!;
-    expect(init).toMatch(/^hq init host /);
+    assert.match(init, /^hq init host /);
     // Run that command as written, then ask the engine what `host images` builds for the spec it wrote.
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "hqrepo-tab-"));
+    const repo = tempDir("hqrepo-tab-");
     const io: Io = {
       out: () => {},
       err: () => {},
       env: { FACTORY_ROOT: repo } as NodeJS.ProcessEnv,
     };
-    expect(await run(init.replace(/^hq /, "").split(" "), io)).toBe(0);
+    assert.equal(await run(init.replace(/^hq /, "").split(" "), io), 0);
     // `--profile docker` without `--id` writes the host `local`.
     const id = init.match(/--id (\S+)/)?.[1] ?? "local";
     const n = machineImages(loadHostSpec(id, path.join(repo, ".hq"))).length;
-    expect(commands).toContain(`hq host images --host ${id}`);
+    assert.ok(commands.includes(`hq host images --host ${id}`));
     const words = [
       note!,
       ...[...steps!.matchAll(/comment: "([^"]+)"/g)].map((m) => m[1]!),
     ].join("\n");
     const counts = ["", "one", "two", "three"];
-    if (n === 1) expect(words).not.toMatch(/\bimages\b/);
+    if (n === 1) assert.doesNotMatch(words, /\bimages\b/);
     else {
-      expect(words).toContain(`${counts[n]} images`);
+      assert.ok(words.includes(`${counts[n]} images`), words);
       for (const [, said] of words.matchAll(/\b(one|two|three) images\b/g))
-        expect(said).toBe(counts[n]);
+        assert.equal(said, counts[n]);
     }
   });
 
   it("is the host's images stage, built from the engine checkout and pushed nowhere", async () => {
     const rec = recordingAutomation();
-    const built = await hostImages(thisMachine(), {
+    const built = await hostImages(localHost(), {
       ...rec.deps,
       engineRoot: "/src/engine",
       revision: () => "0123abc",
     });
-    expect(built).toEqual([machineImages(thisMachine())[0]!.ref]);
-    expect(rec.opened).toHaveLength(1);
+    assert.deepEqual(built, [machineImages(localHost())[0]!.ref]);
+    assert.equal(rec.opened.length, 1);
     const { entry } = rec.opened[0]!;
-    expect(entry.stage).toBe("local-images");
-    expect(entry.exportName).toBe("orchestratorImages");
-    expect(entry.input).toEqual({
+    assert.equal(entry.stage, "local-images");
+    assert.equal(entry.exportName, "orchestratorImages");
+    assert.deepEqual(entry.input, {
       context: "/src/engine",
       revision: "0123abc",
-      images: machineImages(thisMachine()),
+      images: machineImages(localHost()),
       args: {},
       egress: { proxy: false, machineNetwork: false },
     });
     // A new stage has nothing to read back.
-    expect(rec.ops).toEqual(["export", "preview", "up"]);
+    assert.deepEqual(rec.ops, ["export", "preview", "up"]);
   });
 
   it("reads the machine back first: an image the converge pruned is built again, one still there is not", async () => {
-    const ref = machineImages(thisMachine())[0]!.ref;
+    const ref = machineImages(localHost())[0]!.ref;
     const lost = recordingAutomation({ held: ref, lost: true });
-    await hostImages(thisMachine(), { ...lost.deps, revision: () => "r" });
-    expect(lost.ops).toEqual(["export", "refresh", "preview", "up"]);
+    await hostImages(localHost(), { ...lost.deps, revision: () => "r" });
+    assert.deepEqual(lost.ops, ["export", "refresh", "preview", "up"]);
     const kept = recordingAutomation({ held: ref });
-    await hostImages(thisMachine(), { ...kept.deps, revision: () => "r" });
-    expect(kept.ops).toEqual(["export", "refresh", "preview"]);
+    await hostImages(localHost(), { ...kept.deps, revision: () => "r" });
+    assert.deepEqual(kept.ops, ["export", "refresh", "preview"]);
   });
 
   it("builds on a Podman machine with the script, bound to podman, and opens no stage", async () => {
     const rec = recordingAutomation();
     const ran: { target: SshTarget; script: string }[] = [];
-    const refs = await hostImages(thisMachine({ containerEngine: "podman" }), {
+    const refs = await hostImages(localHost({ containerEngine: "podman" }), {
       ...rec.deps,
       ssh: {
         run: async (target, script) => {
@@ -297,23 +277,27 @@ describe("hq host images", () => {
       },
       engineRoot: "/src/engine",
     });
-    expect(refs).toEqual(machineImages(thisMachine()).map((i) => i.ref));
-    expect(rec.opened).toHaveLength(0);
-    expect(ran).toHaveLength(1);
-    expect(ran[0]!.target.containerEngine).toBe("podman");
-    expect(ran[0]!.script).toContain("docker build");
+    assert.deepEqual(
+      refs,
+      machineImages(localHost()).map((i) => i.ref),
+    );
+    assert.equal(rec.opened.length, 0);
+    assert.equal(ran.length, 1);
+    assert.equal(ran[0]!.target.containerEngine, "podman");
+    assert.ok(ran[0]!.script.includes("docker build"));
   });
 
   it("labels each image with the engine's commit, as the release does", () => {
     for (const f of ["images/base/Dockerfile", "apps/gateway/Dockerfile"]) {
       const text = fs.readFileSync(path.join(REPO_ROOT, f), "utf8");
-      expect(text).toMatch(
+      assert.match(
+        text,
         /^ARG REVISION\nLABEL org\.opencontainers\.image\.revision=\$REVISION\n$/m,
       );
     }
     // The revision is read from a checkout this test makes, so it holds wherever the engine is unpacked
     // (the public copy is not a git checkout).
-    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "hq-revision-"));
+    const checkout = tempDir("hq-revision-");
     try {
       const git = (...args: string[]) =>
         execFileSync(
@@ -337,40 +321,43 @@ describe("hq host images", () => {
         ).trim();
       git("init", "--quiet");
       git("commit", "--quiet", "--allow-empty", "--message", "one commit");
-      expect(engineRevision(checkout)).toMatch(/^[0-9a-f]{40}$/);
-      expect(engineRevision(checkout)).toBe(git("rev-parse", "HEAD"));
-      expect(engineRevision(path.join(checkout, "nothing-here"))).toBe(
+      assert.match(engineRevision(checkout), /^[0-9a-f]{40}$/);
+      assert.equal(engineRevision(checkout), git("rev-parse", "HEAD"));
+      assert.equal(
+        engineRevision(path.join(checkout, "nothing-here")),
         "unknown",
       );
     } finally {
       fs.rmSync(checkout, { recursive: true, force: true });
     }
-    expect(engineRevision("/nonexistent-hq-test")).toBe("unknown");
+    assert.equal(engineRevision("/nonexistent-hq-test"), "unknown");
   });
 
   it("carries the revision it is given into the images' build input, whatever the checkout", async () => {
     const rec = recordingAutomation();
-    await hostImages(thisMachine(), {
+    await hostImages(localHost(), {
       ...rec.deps,
       engineRoot: "/not/a/git/checkout",
       revision: (root) => `rev-of:${root}`,
     });
-    expect((rec.opened[0]!.entry.input as { revision: string }).revision).toBe(
+    assert.equal(
+      (rec.opened[0]!.entry.input as { revision: string }).revision,
       "rev-of:/not/a/git/checkout",
     );
   });
 
   it("refuses a host whose images come from a registry", async () => {
     const rec = recordingAutomation();
-    await expect(
+    await assert.rejects(
       hostImages(
-        thisMachine({
+        localHost({
           image: { namespace: "ghcr.io/acme", signedBy: "acme/hq@main" },
         }),
         rec.deps,
       ),
-    ).rejects.toThrow(/come from ghcr\.io, so your image pipeline builds them/);
-    expect(rec.opened).toHaveLength(0);
+      { message: /come from ghcr\.io, so your image pipeline builds them/ },
+    );
+    assert.equal(rec.opened.length, 0);
   });
 });
 
@@ -390,9 +377,9 @@ describe("the gateway of a host whose images are built on it", () => {
       FILES.gatewayCompose,
       "ghcr.io/acme/factory-gateway",
     );
-    expect(YAML.parse(machine).services.gateway.pull_policy).toBe("never");
-    expect(YAML.parse(registry).services.gateway.pull_policy).toBeUndefined();
-    expect(machine).toContain(`image: ${image}:`);
+    assert.equal(YAML.parse(machine).services.gateway.pull_policy, "never");
+    assert.equal(YAML.parse(registry).services.gateway.pull_policy, undefined);
+    assert.ok(machine.includes(`image: ${image}:`), machine);
   });
 
   it("checks the image is on the machine instead of pulling it", () => {
@@ -414,10 +401,13 @@ describe("the gateway of a host whose images are built on it", () => {
       route: renderGatewayRoute(spec, FILES.gatewayRoute),
       envFile: renderGatewayEnvFile(env),
     });
-    expect(s).not.toMatch(/compose .* pull/);
-    expect(s).toContain("docker image inspect");
-    expect(s).toContain(
-      "the image is not on this machine (build it with hq host images --host",
+    assert.doesNotMatch(s, /compose .* pull/);
+    assert.ok(s.includes("docker image inspect"), s);
+    assert.ok(
+      s.includes(
+        "the image is not on this machine (build it with hq host images --host",
+      ),
+      s,
     );
   });
 });

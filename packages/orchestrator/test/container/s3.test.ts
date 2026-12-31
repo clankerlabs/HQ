@@ -1,24 +1,28 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as yaml from "yaml";
-import { provision, provisionPod } from "../../src/container/lifecycle.js";
-import { composeDocument, podComposeDocument } from "../helpers/compose.js";
+import { provision } from "../../src/container/single-container.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { composeDocument, podComposeDocument } from "../helpers/compose.ts";
 import {
   S3_IMAGE,
   S3_INIT_IMAGE,
   s3InitScript,
   s3ServerScript,
-} from "../../src/pod/build.js";
+} from "../../src/pod/build.ts";
 import {
   renderS3EnvFile,
   s3Endpoint,
   s3Exports,
-} from "../../src/container/env.js";
-import { renderRoutes } from "../../src/container/routes.js";
-import { podPaths } from "../../src/container/layout.js";
-import { planContainer, planPod } from "../../src/plan.js";
-import { ContainerConfigSchema } from "../../src/schema/container-config.js";
-import { acmeHost, memberFile, podRead } from "../helpers/pod-read.js";
-import { containerConfigInput } from "../helpers/container-config.js";
+} from "../../src/container/env.ts";
+import { renderRoutes } from "../../src/container/routes.ts";
+import { podPaths } from "../../src/container/layout.ts";
+import { planContainer, planPod } from "../../src/plan/plan.ts";
+import { ContainerConfigSchema } from "../../src/schema/container-config.ts";
+import { acmeHost, memberFile, podRead } from "../helpers/pod-read.ts";
+import { containerConfigInput } from "../helpers/container-config.ts";
 import {
   containerFake,
   defaultPodEntries,
@@ -26,7 +30,7 @@ import {
   heredocFile,
   loadInput,
   podInputFor,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * `services.s3`: an object store per container (a local one in place of a shared
@@ -95,14 +99,14 @@ describe("services.s3", () => {
       reservedNames: ["FACTORY_USER"],
       manifest: input.manifest,
     });
-    expect(Object.keys(none.services as object)).toEqual(["app"]);
-    expect(Object.keys(none.volumes as object)).not.toContain("s3-data");
+    assert.deepEqual(Object.keys(none.services as object), ["app"]);
+    assert.ok(!Object.keys(none.volumes as object).includes("s3-data"));
 
     const doc = composeDocument({
       ...base,
       manifest: withS3(input, { buckets: ["uploads", "avatars"] }).manifest,
     });
-    expect(Object.keys(doc.services as object)).toEqual([
+    assert.deepEqual(Object.keys(doc.services as object), [
       "app",
       "s3",
       "s3-init",
@@ -114,7 +118,7 @@ describe("services.s3", () => {
       AWS_ACCESS_KEY_ID: "factory",
       AWS_SECRET_ACCESS_KEY: "${FACTORY_S3_SECRET_ACCESS_KEY:-}",
     };
-    expect(services.s3).toEqual({
+    assert.deepEqual(services.s3, {
       image: S3_IMAGE,
       restart: "unless-stopped",
       network_mode: "service:app",
@@ -129,7 +133,7 @@ describe("services.s3", () => {
       mem_limit: "512m",
       memswap_limit: "512m",
     });
-    expect(services["s3-init"]).toMatchObject({
+    assertParts(services["s3-init"], {
       image: S3_INIT_IMAGE,
       network_mode: "service:app",
       depends_on: ["s3"],
@@ -142,69 +146,84 @@ describe("services.s3", () => {
     // The store binds ONE port and takes no credential on its command line.
     const server = s3ServerScript();
     shParses(server);
-    expect(server).not.toMatch(/\$/);
-    expect(server).toContain("mkdir -p /data/buckets");
-    expect(server).toContain(
-      "exec /usr/local/bin/versitygw --port=:9000 --region=auto posix /data/buckets",
+    assert.doesNotMatch(server, /\$/);
+    assert.ok(server.includes("mkdir -p /data/buckets"), server);
+    assert.ok(
+      server.includes(
+        "exec /usr/local/bin/versitygw --port=:9000 --region=auto posix /data/buckets",
+      ),
+      server,
     );
-    expect(server).not.toContain("9001");
-    for (const name of Object.values(CREDS)) expect(server).not.toContain(name);
+    assert.ok(!server.includes("9001"), server);
+    for (const name of Object.values(CREDS))
+      assert.ok(!server.includes(name), server);
     // No restart policy on the one-shot: it exits 0 and stays exited until the next `up`.
-    expect(services["s3-init"]!.restart).toBeUndefined();
+    assert.equal(services["s3-init"]!.restart, undefined);
     const entrypoint = services["s3-init"]!.entrypoint as string[];
-    expect(entrypoint.slice(0, 2)).toEqual(["/bin/sh", "-ec"]);
+    assert.deepEqual(entrypoint.slice(0, 2), ["/bin/sh", "-ec"]);
     const script = entrypoint[2]!;
     // Compose interpolates the entrypoint string before the shell runs it:
     // every shell `$` must be `$$` (nothing left for compose to read from
     // the engine's environment), and what compose hands the shell parses.
-    expect(script.replace(/\$\$/g, "")).not.toMatch(/\$/);
+    assert.doesNotMatch(script.replace(/\$\$/g, ""), /\$/);
     const interpolated = script.replace(/\$\$/g, "$");
     shParses(interpolated);
-    expect(interpolated).toContain('[ "$i" -lt 60 ]');
+    assert.ok(interpolated.includes('[ "$i" -lt 60 ]'), interpolated);
     // Path-style, loopback, and a create that a second `up` does not fail on.
-    expect(script).toContain(
-      "until aws --endpoint-url http://localhost:9000 s3api list-buckets",
+    assert.ok(
+      script.includes(
+        "until aws --endpoint-url http://localhost:9000 s3api list-buckets",
+      ),
+      script,
     );
     for (const b of ["uploads", "avatars"])
-      expect(script).toContain(
-        `aws --endpoint-url http://localhost:9000 s3api head-bucket --bucket ${b} >/dev/null 2>&1 || aws --endpoint-url http://localhost:9000 s3api create-bucket --bucket ${b} >/dev/null`,
+      assert.ok(
+        script.includes(
+          `aws --endpoint-url http://localhost:9000 s3api head-bucket --bucket ${b} >/dev/null 2>&1 || aws --endpoint-url http://localhost:9000 s3api create-bucket --bucket ${b} >/dev/null`,
+        ),
+        script,
       );
-    expect(Object.keys(doc.volumes as object)).toContain("s3-data");
+    assert.ok(Object.keys(doc.volumes as object).includes("s3-data"));
     // Both images are pinned to an immutable versioned tag AND its digest.
-    expect(S3_IMAGE).toMatch(
+    assert.match(
+      S3_IMAGE,
       /^ghcr\.io\/versity\/versitygw:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$/,
     );
-    expect(S3_INIT_IMAGE).toMatch(
+    assert.match(
+      S3_INIT_IMAGE,
       /^public\.ecr\.aws\/aws-cli\/aws-cli:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$/,
     );
     // Nothing reaches for MinIO any more: it cannot be pulled.
     for (const s of [JSON.stringify(doc), server, script])
-      expect(s.toLowerCase()).not.toContain("minio");
+      assert.ok(!s.toLowerCase().includes("minio"));
     // The plan carries the sixth key beside the five legacy ones.
-    expect(
+    assert.deepEqual(
       planContainer(withS3(input, {}).manifest, input.spec, "alice", input.zone)
         .volumes,
-    ).toEqual([
-      "repo-data",
-      "postgres-data",
-      "tailscale-state",
-      "ssh-keys",
-      "docker-data",
-      "s3-data",
-    ]);
+      [
+        "repo-data",
+        "postgres-data",
+        "tailscale-state",
+        "ssh-keys",
+        "docker-data",
+        "s3-data",
+      ],
+    );
     // The service without a minted secret is a bug, not a silent empty password.
-    expect(() =>
-      composeDocument({
-        ...base,
-        reservedNames: ["FACTORY_USER"],
-        manifest: withS3(input, {}).manifest,
-      }),
-    ).toThrow("no FACTORY_S3_SECRET_ACCESS_KEY was minted");
+    assert.throws(
+      () =>
+        composeDocument({
+          ...base,
+          reservedNames: ["FACTORY_USER"],
+          manifest: withS3(input, {}).manifest,
+        }),
+      { message: /no FACTORY_S3_SECRET_ACCESS_KEY was minted/ },
+    );
     // The init script never takes a name the schema would not: the bucket
     // list is argv in a shell line.
-    expect(() => s3InitScript(["ok", "no;rm -rf /"])).toThrow(
-      "is not a bucket name",
-    );
+    assert.throws(() => s3InitScript(["ok", "no;rm -rf /"]), {
+      message: /is not a bucket name/,
+    });
   });
 
   it("exports the loopback endpoint, the fixed key id, the minted secret and each bucket under the manifest's names", async () => {
@@ -214,7 +233,7 @@ describe("services.s3", () => {
       exports: FULL_EXPORTS,
     }).manifest;
     const plan = { portHostnames: {} };
-    expect(s3Exports(m, "sek", plan)).toEqual([
+    assert.deepEqual(s3Exports(m, "sek", plan), [
       {
         name: "R2_ENDPOINT",
         value: "http://localhost:9000",
@@ -224,8 +243,10 @@ describe("services.s3", () => {
       { name: "R2_SECRET_ACCESS_KEY", value: "sek", source: "services" },
       { name: "R2_BUCKET_NAME", value: "uploads", source: "services" },
     ]);
-    expect(() => s3Exports(m, undefined, plan)).toThrow("no secret was minted");
-    expect(s3Exports(input.manifest, undefined, plan)).toEqual([]);
+    assert.throws(() => s3Exports(m, undefined, plan), {
+      message: /no secret was minted/,
+    });
+    assert.deepEqual(s3Exports(input.manifest, undefined, plan), []);
   });
 
   it("`public: <port>` publishes the store: exports.endpoint is that port's https hostname (the origin every presigned URL carries), the sidecar stays on loopback, and the four refusals name what is wrong", async () => {
@@ -244,11 +265,12 @@ describe("services.s3", () => {
       exports: FULL_EXPORTS,
     };
     const plan = planContainer(published, input.spec, "alice", input.zone);
-    expect(plan.portHostnames.s3).toBe("s3-dev-alice.acme.example");
-    expect(s3Endpoint(published, plan)).toBe(
+    assert.equal(plan.portHostnames.s3, "s3-dev-alice.acme.example");
+    assert.equal(
+      s3Endpoint(published, plan),
       "https://s3-dev-alice.acme.example",
     );
-    expect(s3Exports(published, "sek", plan)[0]).toEqual({
+    assert.deepEqual(s3Exports(published, "sek", plan)[0], {
       name: "R2_ENDPOINT",
       value: "https://s3-dev-alice.acme.example",
       source: "services",
@@ -266,14 +288,15 @@ describe("services.s3", () => {
     const router = Object.values(routes.http.routers).find((r) =>
       r.rule.includes("s3-dev-alice.acme.example"),
     );
-    expect(router).toBeDefined();
-    expect(
+    assert.notEqual(router, undefined);
+    assert.equal(
       Object.values(routes.http.services).some((svc) =>
         svc.loadBalancer.servers.some(
           (x) => x.url === "http://dev-alice-app-1:9000",
         ),
       ),
-    ).toBe(true);
+      true,
+    );
     // Loopback in the compose regardless: the sidecar never binds anything else.
     const doc = composeDocument({
       manifest: published,
@@ -283,12 +306,12 @@ describe("services.s3", () => {
     }) as {
       services: Record<string, { network_mode?: string; ports?: unknown }>;
     };
-    expect(doc.services.s3!.network_mode).toBe("service:app");
-    expect(doc.services.s3!.ports).toBeUndefined();
+    assert.equal(doc.services.s3!.network_mode, "service:app");
+    assert.equal(doc.services.s3!.ports, undefined);
     // A plan that rendered no hostname for the port is a bug, not a loopback fallback.
-    expect(() => s3Endpoint(published, { portHostnames: {} })).toThrow(
-      "rendered no hostname",
-    );
+    assert.throws(() => s3Endpoint(published, { portHostnames: {} }), {
+      message: /rendered no hostname/,
+    });
 
     // The schema's refusals, each beside the one shape it accepts.
     const base = containerConfigInput();
@@ -305,17 +328,24 @@ describe("services.s3", () => {
       const r = ContainerConfigSchema.safeParse(doc);
       return r.success ? "ok" : r.error.issues.map((i) => i.message).join("\n");
     };
-    expect(await run({ name: "s3", port: 9000, public: true }, "s3")).toBe(
+    assert.equal(
+      await run({ name: "s3", port: 9000, public: true }, "s3"),
       "ok",
     );
-    expect(await run(undefined, "s3")).toContain(
-      "`s3` is not a declared port — services.s3.public names the public port (on 9000)",
+    assert.ok(
+      (await run(undefined, "s3")).includes(
+        "`s3` is not a declared port — services.s3.public names the public port (on 9000)",
+      ),
     );
-    expect(await run({ name: "s3", port: 9001, public: true }, "s3")).toContain(
-      "port `s3` is 9001; the store listens on 9000",
+    assert.ok(
+      (await run({ name: "s3", port: 9001, public: true }, "s3")).includes(
+        "port `s3` is 9001; the store listens on 9000",
+      ),
     );
-    expect(await run({ name: "s3", port: 9000 }, "s3")).toContain(
-      "port `s3` is private — services.s3.public needs `public: true`",
+    assert.ok(
+      (await run({ name: "s3", port: 9000 }, "s3")).includes(
+        "port `s3` is private — services.s3.public needs `public: true`",
+      ),
     );
     const asDefault = structuredClone(base) as unknown as {
       ports: Record<string, unknown>[];
@@ -330,11 +360,14 @@ describe("services.s3", () => {
     });
     asDefault.services.s3 = { exports: {}, public: "s3" };
     const d = ContainerConfigSchema.safeParse(asDefault);
-    expect(d.success).toBe(false);
-    expect(
-      d.success ? "" : d.error.issues.map((i) => i.message).join("\n"),
-    ).toContain(
-      "port `s3` is the default port — the apex answers with the app, not the store",
+    assert.equal(d.success, false);
+    assert.ok(
+      (d.success
+        ? ""
+        : d.error.issues.map((i) => i.message).join("\n")
+      ).includes(
+        "port `s3` is the default port — the apex answers with the app, not the store",
+      ),
     );
   });
 
@@ -353,41 +386,53 @@ describe("services.s3", () => {
       },
     });
     const r = await provision(f.input, f.deps);
-    expect(r.env.file.map((e) => e.name)).toEqual(
-      expect.arrayContaining([
+    assert.deepEqual(
+      [
         "S3_ENDPOINT",
         "S3_ACCESS_KEY_ID",
         "S3_SECRET_ACCESS_KEY",
         "S3_BUCKET",
-      ]),
+      ].filter((x) => !r.env.file.map((e) => e.name).includes(x)),
+      [],
     );
     const script = findScript(f, "docker-compose.dev-alice.yml");
     const dir = "/opt/factory/containers/dev-alice";
     const compose = heredocFile(script, `${dir}/docker-compose.dev-alice.yml`);
-    expect(compose).not.toContain(SECRET);
-    expect(compose).toContain(
-      "ROOT_SECRET_ACCESS_KEY: ${FACTORY_S3_SECRET_ACCESS_KEY:-}",
+    assert.ok(!compose.includes(SECRET), compose);
+    assert.ok(
+      compose.includes(
+        "ROOT_SECRET_ACCESS_KEY: ${FACTORY_S3_SECRET_ACCESS_KEY:-}",
+      ),
+      compose,
     );
-    expect(compose).toContain(
-      "AWS_SECRET_ACCESS_KEY: ${FACTORY_S3_SECRET_ACCESS_KEY:-}",
+    assert.ok(
+      compose.includes(
+        "AWS_SECRET_ACCESS_KEY: ${FACTORY_S3_SECRET_ACCESS_KEY:-}",
+      ),
+      compose,
     );
     const doc = yaml.parse(compose.replace(/^#.*\n/gm, "")) as {
       services: Record<string, unknown>;
     };
-    expect(Object.keys(doc.services)).toEqual(["app", "s3", "s3-init"]);
+    assert.deepEqual(Object.keys(doc.services), ["app", "s3", "s3-init"]);
     const envFile = heredocFile(script, `${dir}/env`);
-    expect(envFile).toContain(`S3_SECRET_ACCESS_KEY='${SECRET}'`);
-    expect(envFile).toContain("S3_ENDPOINT='http://localhost:9000'");
-    expect(envFile).toContain("S3_ACCESS_KEY_ID='factory'");
-    expect(envFile).toContain("S3_BUCKET='uploads'");
+    assert.ok(envFile.includes(`S3_SECRET_ACCESS_KEY='${SECRET}'`), envFile);
+    assert.ok(envFile.includes("S3_ENDPOINT='http://localhost:9000'"), envFile);
+    assert.ok(envFile.includes("S3_ACCESS_KEY_ID='factory'"), envFile);
+    assert.ok(envFile.includes("S3_BUCKET='uploads'"), envFile);
     const composeEnv = heredocFile(script, `${dir}/compose.env`);
-    expect(composeEnv).toContain(`FACTORY_S3_SECRET_ACCESS_KEY='${SECRET}'`);
-    for (const line of f.logs) expect(line).not.toContain(SECRET);
+    assert.ok(
+      composeEnv.includes(`FACTORY_S3_SECRET_ACCESS_KEY='${SECRET}'`),
+      composeEnv,
+    );
+    for (const line of f.logs) assert.ok(!line.includes(SECRET), line);
     // The base fixture (no services.s3) mints nothing.
     const plain = await containerFake();
     const p = await provision(plain.input, plain.deps);
-    expect(p.env.reserved.map((e) => e.name)).not.toContain(
-      "FACTORY_S3_SECRET_ACCESS_KEY",
+    assert.ok(
+      !p.env.reserved
+        .map((e) => e.name)
+        .includes("FACTORY_S3_SECRET_ACCESS_KEY"),
     );
   });
 
@@ -441,7 +486,7 @@ describe("services.s3", () => {
       >;
       volumes: Record<string, unknown>;
     };
-    expect(Object.keys(doc.services)).toEqual([
+    assert.deepEqual(Object.keys(doc.services), [
       "net",
       "hello",
       "hello-s3",
@@ -449,63 +494,65 @@ describe("services.s3", () => {
       "other",
     ]);
     for (const n of ["hello-s3", "hello-s3-init"])
-      expect(doc.services[n]!.network_mode).toBe("service:net");
-    expect(doc.services["hello-s3"]!.volumes).toEqual(["hello-s3-data:/data"]);
-    expect(doc.services["hello-s3-init"]!.depends_on).toEqual(["hello-s3"]);
-    expect(Object.keys(doc.volumes)).toContain("hello-s3-data");
-    expect(Object.keys(doc.volumes)).not.toContain("other-s3-data");
-    expect(pod.members.map((m) => m.volumes)).toEqual([
-      [
-        "hello-repo-data",
-        "hello-postgres-data",
-        "hello-ssh-keys",
-        "hello-docker-data",
-        "hello-s3-data",
-      ],
-      [
-        "other-repo-data",
-        "other-postgres-data",
-        "other-ssh-keys",
-        "other-docker-data",
-      ],
+      assert.equal(doc.services[n]!.network_mode, "service:net");
+    assert.deepEqual(doc.services["hello-s3"]!.volumes, [
+      "hello-s3-data:/data",
     ]);
+    assert.deepEqual(doc.services["hello-s3-init"]!.depends_on, ["hello-s3"]);
+    assert.ok(Object.keys(doc.volumes).includes("hello-s3-data"));
+    assert.ok(!Object.keys(doc.volumes).includes("other-s3-data"));
+    assert.deepEqual(
+      pod.members.map((m) => m.volumes),
+      [
+        [
+          "hello-repo-data",
+          "hello-postgres-data",
+          "hello-ssh-keys",
+          "hello-docker-data",
+          "hello-s3-data",
+        ],
+        [
+          "other-repo-data",
+          "other-postgres-data",
+          "other-ssh-keys",
+          "other-docker-data",
+        ],
+      ],
+    );
     // Both sidecars read s3.env and nothing else; the pair is in no environment block.
     for (const n of ["hello-s3", "hello-s3-init"]) {
-      expect(doc.services[n]!.env_file).toEqual([
+      assert.deepEqual(doc.services[n]!.env_file, [
         "/opt/factory/containers/dev-alice/hello/s3.env",
       ]);
       for (const secretName of [
         "ROOT_SECRET_ACCESS_KEY",
         "AWS_SECRET_ACCESS_KEY",
       ])
-        expect(doc.services[n]!.environment ?? {}).not.toHaveProperty(
-          secretName,
-        );
+        assert.ok(!(secretName in (doc.services[n]!.environment ?? {})));
     }
     // The store's `environment:` is absent entirely — its whole credential
     // is the env_file; the one-shot keeps only the two NON-secret values.
-    expect(doc.services["hello-s3"]!.environment).toBeUndefined();
-    expect(doc.services["hello-s3-init"]!.environment).toEqual({
+    assert.equal(doc.services["hello-s3"]!.environment, undefined);
+    assert.deepEqual(doc.services["hello-s3-init"]!.environment, {
       AWS_DEFAULT_REGION: "auto",
       AWS_EC2_METADATA_DISABLED: "true",
     });
     for (const [n, svc] of Object.entries(doc.services))
       if (n.endsWith("-s3") || n.endsWith("-s3-init"))
-        expect(svc.env_file ?? []).not.toContainEqual(
-          expect.stringContaining("compose.env"),
-        );
+        assert.ok(!(svc.env_file ?? []).some((x) => x.includes("compose.env")));
     // The password is a value in s3.env, never a compose `environment:` entry
     // or `${…}` interpolation (the init script names the VARIABLE, which
     // the sidecar reads from its env_file).
-    expect(JSON.stringify(doc)).not.toContain('ROOT_SECRET_ACCESS_KEY":');
-    expect(JSON.stringify(doc)).not.toContain("${");
-    expect(JSON.stringify(doc)).not.toContain("FACTORY_S3_SECRET_ACCESS_KEY");
+    assert.ok(!JSON.stringify(doc).includes('ROOT_SECRET_ACCESS_KEY":'));
+    assert.ok(!JSON.stringify(doc).includes("${"));
+    assert.ok(!JSON.stringify(doc).includes("FACTORY_S3_SECRET_ACCESS_KEY"));
     // What the writer puts in s3.env: the ONE root pair, under the gateway's
     // names and the CLI's — one file, two programs.
-    expect(renderS3EnvFile("s3-$x'y")).toBe(
+    assert.equal(
+      renderS3EnvFile("s3-$x'y"),
       `# The object store sidecars' root credential — written by the orchestrator container engine; 0600.\nROOT_ACCESS_KEY_ID='factory'\nROOT_SECRET_ACCESS_KEY="s3-$$x'y"\nAWS_ACCESS_KEY_ID='factory'\nAWS_SECRET_ACCESS_KEY="s3-$$x'y"\n`,
     );
-    expect(() => renderS3EnvFile("")).toThrow("cannot be empty");
+    assert.throws(() => renderS3EnvFile(""), { message: /cannot be empty/ });
   });
 
   it("a pod provision stages s3.env 0600 beside compose.env, reuses the secret the host already holds, and removes a member's s3.env when its file drops the service", async () => {
@@ -533,46 +580,66 @@ describe("services.s3", () => {
     const fresh = await containerFake();
     await provisionPod(podInputFor(fresh, { entries: entries() }), fresh.deps);
     const a = findScript(fresh, "pod-selected=");
-    expect(
+    assert.equal(
       heredocFile(a, "/opt/factory/containers/dev-alice/hello/s3.env.tmp"),
-    ).toBe(
       `# The object store sidecars' root credential — written by the orchestrator container engine; 0600.\nROOT_ACCESS_KEY_ID='factory'\nROOT_SECRET_ACCESS_KEY='${SECRET}'\nAWS_ACCESS_KEY_ID='factory'\nAWS_SECRET_ACCESS_KEY='${SECRET}'\n`,
     );
-    expect(a).toContain(
-      "install_mv '/opt/factory/containers/dev-alice/hello/s3.env' && M=1",
+    assert.ok(
+      a.includes(
+        "install_mv '/opt/factory/containers/dev-alice/hello/s3.env' && M=1",
+      ),
+      a,
     );
-    expect(a).not.toContain("/other/s3.env.tmp");
-    expect(a).toContain(
-      "if [ -f '/opt/factory/containers/dev-alice/other/s3.env' ]; then rm -f",
+    assert.ok(!a.includes("/other/s3.env.tmp"), a);
+    assert.ok(
+      a.includes(
+        "if [ -f '/opt/factory/containers/dev-alice/other/s3.env' ]; then rm -f",
+      ),
+      a,
     );
-    expect(
-      heredocFile(a, "/opt/factory/containers/dev-alice/hello/env.tmp"),
-    ).toContain(`S3_SECRET='${SECRET}'`);
+    assert.ok(
+      heredocFile(
+        a,
+        "/opt/factory/containers/dev-alice/hello/env.tmp",
+      ).includes(`S3_SECRET='${SECRET}'`),
+    );
     // The compose names the two sidecars on net, reading s3.env.
     const compose = heredocFile(
       a,
       "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml.tmp",
     );
-    expect(compose).toContain("hello-s3-init:");
-    expect(compose).toContain("/opt/factory/containers/dev-alice/hello/s3.env");
-    expect(compose).not.toContain(SECRET);
+    assert.ok(compose.includes("hello-s3-init:"), compose);
+    assert.ok(
+      compose.includes("/opt/factory/containers/dev-alice/hello/s3.env"),
+      compose,
+    );
+    assert.ok(!compose.includes(SECRET), compose);
 
     const kept = await containerFake({
       hostS3Secrets: { hello: "secret-from-the-host" },
     });
     await provisionPod(podInputFor(kept, { entries: entries() }), kept.deps);
     const state = findScript(kept, "pod-record-begin");
-    expect(state).toContain(
-      `if [ -f '/opt/factory/containers/dev-alice/hello/s3.env' ]; then printf 'pod-s3-secret=%s:%s\\n' 'hello' "$(sed -n 's/^ROOT_SECRET_ACCESS_KEY=//p'`,
+    assert.ok(
+      state.includes(
+        `if [ -f '/opt/factory/containers/dev-alice/hello/s3.env' ]; then printf 'pod-s3-secret=%s:%s\\n' 'hello' "$(sed -n 's/^ROOT_SECRET_ACCESS_KEY=//p'`,
+      ),
+      state,
     );
     const b = findScript(kept, "pod-selected=");
-    expect(
-      heredocFile(b, "/opt/factory/containers/dev-alice/hello/s3.env.tmp"),
-    ).toContain("ROOT_SECRET_ACCESS_KEY='secret-from-the-host'");
-    expect(
-      heredocFile(b, "/opt/factory/containers/dev-alice/hello/env.tmp"),
-    ).toContain("S3_SECRET='secret-from-the-host'");
-    expect(b).not.toContain(SECRET);
+    assert.ok(
+      heredocFile(
+        b,
+        "/opt/factory/containers/dev-alice/hello/s3.env.tmp",
+      ).includes("ROOT_SECRET_ACCESS_KEY='secret-from-the-host'"),
+    );
+    assert.ok(
+      heredocFile(
+        b,
+        "/opt/factory/containers/dev-alice/hello/env.tmp",
+      ).includes("S3_SECRET='secret-from-the-host'"),
+    );
+    assert.ok(!b.includes(SECRET), b);
   });
 
   it("the schema: an export bucket must be declared, a bucket is listed once, a bucket name is an S3 name, and an export name in two sets is refused", async () => {
@@ -585,40 +652,50 @@ describe("services.s3", () => {
       return ContainerConfigSchema.safeParse(doc);
     };
     const ok = await run({ exports: { endpoint: "S3_ENDPOINT" } });
-    expect(ok.success).toBe(true);
+    assert.equal(ok.success, true);
 
     const undeclared = await run({
       buckets: ["uploads"],
       exports: { buckets: { BUCKET: "avatars" } },
     });
-    expect(undeclared.success).toBe(false);
-    expect(
-      undeclared.success
+    assert.equal(undeclared.success, false);
+    assert.ok(
+      (undeclared.success
         ? ""
-        : undeclared.error.issues.map((i) => i.message).join("\n"),
-    ).toContain("bucket `avatars` is not in services.s3.buckets");
+        : undeclared.error.issues.map((i) => i.message).join("\n")
+      ).includes("bucket `avatars` is not in services.s3.buckets"),
+    );
 
     const twice = await run({ buckets: ["uploads", "uploads"] });
-    expect(twice.success).toBe(false);
-    expect(
-      twice.success ? "" : twice.error.issues.map((i) => i.message).join("\n"),
-    ).toContain("bucket `uploads` is listed twice");
+    assert.equal(twice.success, false);
+    assert.ok(
+      (twice.success
+        ? ""
+        : twice.error.issues.map((i) => i.message).join("\n")
+      ).includes("bucket `uploads` is listed twice"),
+    );
 
     const bad = await run({ buckets: ["Uploads_Dir"] });
-    expect(bad.success).toBe(false);
-    expect(
-      bad.success ? "" : bad.error.issues.map((i) => i.message).join("\n"),
-    ).toContain("a bucket name is 3–63 lowercase");
+    assert.equal(bad.success, false);
+    assert.ok(
+      (bad.success
+        ? ""
+        : bad.error.issues.map((i) => i.message).join("\n")
+      ).includes("a bucket name is 3–63 lowercase"),
+    );
 
     const collide = await run({ exports: { buckets: { NODE_ENV: "app" } } });
-    expect(collide.success).toBe(false);
+    assert.equal(collide.success, false);
     const collision = collide.success
       ? undefined
       : collide.error.issues.find(
           (issue) =>
             issue.path.join(".") === "services.s3.exports.buckets.NODE_ENV",
         );
-    expect(collision?.message).toContain("`NODE_ENV` is already declared");
-    expect(collision?.message).toContain("env.static");
+    assert.ok(
+      collision?.message?.includes("`NODE_ENV` is already declared"),
+      collision?.message,
+    );
+    assert.ok(collision?.message?.includes("env.static"), collision?.message);
   });
 });

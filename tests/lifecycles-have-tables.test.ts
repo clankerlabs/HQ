@@ -1,6 +1,9 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
+import { ROOT } from "./helpers/repository.ts";
 
 /**
  * Every lifecycle has its table. A source file that calls
@@ -11,7 +14,6 @@ import * as path from "node:path";
  *
  * With no lifecycle yet the scan finds nothing and passes; the fixture tests below prove it can fail.
  */
-const ROOT = path.resolve(__dirname, "..");
 
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST = /\.test\.(?:[cm]?[jt]sx?)$/;
@@ -121,7 +123,7 @@ export function findGaps(root: string): Gap[] {
 
 describe("every lifecycle has its table test", () => {
   it("the repository passes (vacuously until a lifecycle lands)", () => {
-    expect(findGaps(ROOT)).toEqual([]);
+    assert.deepEqual(findGaps(ROOT), []);
   });
 });
 
@@ -134,7 +136,7 @@ describe("the guard fails on a lifecycle without a table (break, then fix)", () 
   };
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "lifecycles-guard-"));
+    root = tempDir("lifecycles-guard-");
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -150,12 +152,12 @@ export const lamp = defineLifecycle({ name: "lamp", initial: "a", events: [], st
       "/** `defineLifecycle(spec)` */\nexport function defineLifecycle(spec) { return spec; }\n// defineLifecycle(x)\n",
     );
     put("apps/gateway/src/other.ts", "export const x = 1;\n");
-    expect(findGaps(root)).toEqual([]);
+    assert.deepEqual(findGaps(root), []);
   });
 
   it("fails on a lifecycle with no test at all", () => {
     put("apps/gateway/src/lamp.ts", lifecycle);
-    expect(findGaps(root)).toEqual([
+    assert.deepEqual(findGaps(root), [
       {
         file: path.join("apps", "gateway", "src", "lamp.ts"),
         reason: "defines a lifecycle but no lamp-lifecycle.test.* exists",
@@ -166,21 +168,21 @@ export const lamp = defineLifecycle({ name: "lamp", initial: "a", events: [], st
   it("fails on a test of that name that never calls expectTable", () => {
     put("apps/gateway/src/lamp.ts", lifecycle);
     put(
-      "apps/gateway/test/lamp-lifecycle.test.mjs",
+      "apps/gateway/test/lamp-lifecycle.test.ts",
       "// expectTable(lamp, {})\nit('x', () => {});\n",
     );
     const gaps = findGaps(root);
-    expect(gaps).toHaveLength(1);
-    expect(gaps[0]!.reason).toMatch(/never calls expectTable\(/);
+    assert.equal(gaps.length, 1);
+    assert.match(gaps[0]!.reason, /never calls expectTable\(/);
   });
 
   it("passes once a <base>-lifecycle.test.* calls expectTable", () => {
     put("apps/gateway/src/lamp.ts", lifecycle);
     put(
-      "apps/gateway/test/lamp-lifecycle.test.mjs",
+      "apps/gateway/test/lamp-lifecycle.test.ts",
       "import { expectTable } from '@clankerlabs/common/core/lifecycle-test';\nexpectTable(lamp, {});\n",
     );
-    expect(findGaps(root)).toEqual([]);
+    assert.deepEqual(findGaps(root), []);
   });
 
   it("accepts the lifecycle's own <base>.test.* when it calls expectTable", () => {
@@ -189,13 +191,14 @@ export const lamp = defineLifecycle({ name: "lamp", initial: "a", events: [], st
       "apps/client/src/lib/lamp.test.ts",
       "import { expectTable } from '@clankerlabs/common/core/lifecycle-test';\nexpectTable(lamp, {});\n",
     );
-    expect(findGaps(root)).toEqual([]);
+    assert.deepEqual(findGaps(root), []);
   });
 
   it("scans every package's src", () => {
     put("packages/orchestrator/src/host/lamp.ts", lifecycle);
-    expect(findGaps(root).map((g) => g.file)).toEqual([
-      path.join("packages", "orchestrator", "src", "host", "lamp.ts"),
-    ]);
+    assert.deepEqual(
+      findGaps(root).map((g) => g.file),
+      [path.join("packages", "orchestrator", "src", "host", "lamp.ts")],
+    );
   });
 });

@@ -11,8 +11,8 @@
  * a recreated Traefik to every one).
  */
 
-import { isLoopbackName, webOrigin } from "../schema/origin.js";
-import { servesOnTailnet } from "../schema/tailnet.js";
+import { isLoopbackName, webOrigin } from "../schema/origin.ts";
+import { servesOnTailnet } from "../schema/tailnet.ts";
 
 /** The compose key of the container's own network. */
 export const FRONT_NETWORK = "front";

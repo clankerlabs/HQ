@@ -1,6 +1,6 @@
 // The secret in a hook's address: `<128 random bits>.<a MAC of the hook's id and those bits>`, the MAC under a subkey of
 // GATEWAY_BROKER_SECRET. The Worker checks it before it names any object, so an address a stranger made up opens nothing.
-import type { Settings } from "../env.ts";
+import type { Settings } from "../shared/env.ts";
 import { hex, hmacHex, randomBytes, sameHex } from "../shared/encoding.ts";
 import { verifyWithAny } from "../shared/keys.ts";
 

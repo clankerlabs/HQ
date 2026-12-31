@@ -1,18 +1,20 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   InfraCommandError,
   InfraDriver,
   presentLine,
-} from "../../src/infra/driver.js";
+} from "../../src/infra/driver.ts";
 import {
   exported,
   fakeInfra,
   memorySecrets,
   previewed,
   type FakeCall,
-} from "../helpers/fake-infra.js";
+} from "../helpers/fake-infra.ts";
 
 const STATE = {
   engine: async () => ({ url: "file:///nowhere", env: {} }),
@@ -29,7 +31,7 @@ function driver(
     : never,
   secrets = memorySecrets(),
 ) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "drv-"));
+  const cwd = tempDir("drv-");
   const { io, calls } = fakeInfra({ ...(answer ? { answer } : {}), secrets });
   const d = new InfraDriver({
     app: "acme-host",
@@ -45,20 +47,20 @@ function driver(
 const words = (calls: FakeCall[]) => calls.map((c) => c.args.join(" "));
 const failed = async (p: Promise<unknown>): Promise<string> => {
   const e: unknown = await p.catch((x: unknown) => x);
-  expect(e).toBeInstanceOf(InfraCommandError);
+  assert.ok(e instanceof InfraCommandError);
   return (e as Error).message;
 };
 
 describe("the stage's environment file", () => {
   it("is read once, removed, and refused when the program wrote none", () => {
     const { d, cwd } = driver();
-    expect(() => d.readEnv()).toThrow(/wrote no environment/);
+    assert.throws(() => d.readEnv(), { message: /wrote no environment/ });
     fs.writeFileSync(d.envFile(), '{"A_B":"x y","C":"z"}\n');
-    expect(d.readEnv()).toEqual({ A_B: "x y", C: "z" });
-    expect(fs.existsSync(path.join(cwd, "stage-env.json"))).toBe(false);
+    assert.deepEqual(d.readEnv(), { A_B: "x y", C: "z" });
+    assert.equal(fs.existsSync(path.join(cwd, "stage-env.json")), false);
     fs.writeFileSync(d.envFile(), '{"STALE":"1"}\n');
     d.clearEnv();
-    expect(fs.existsSync(d.envFile())).toBe(false);
+    assert.equal(fs.existsSync(d.envFile()), false);
   });
 });
 
@@ -66,12 +68,12 @@ describe("InfraDriver", () => {
   it("names the stage, says where the state is and hands over its key in the environment only", async () => {
     const { d, calls } = driver();
     await d.deploy();
-    expect(new Set(calls.map((c) => c.stage))).toEqual(new Set(["dev-host"]));
+    assert.deepEqual(new Set(calls.map((c) => c.stage)), new Set(["dev-host"]));
     for (const c of calls) {
-      expect(c.env.PULUMI_BACKEND_URL).toBe("file:///state");
-      expect(c.env.PULUMI_CONFIG_PASSPHRASE).toBe("passphrase-of-dev-host");
-      expect(c.env.CLOUDFLARE_API_TOKEN).toBe("tok-secret-value");
-      expect(c.args.join(" ")).not.toMatch(/passphrase|tok-secret/);
+      assert.equal(c.env.PULUMI_BACKEND_URL, "file:///state");
+      assert.equal(c.env.PULUMI_CONFIG_PASSPHRASE, "passphrase-of-dev-host");
+      assert.equal(c.env.CLOUDFLARE_API_TOKEN, "tok-secret-value");
+      assert.doesNotMatch(c.args.join(" "), /passphrase|tok-secret/);
     }
   });
 
@@ -90,7 +92,7 @@ describe("InfraDriver", () => {
           ])}`
         : undefined,
     );
-    expect(await d.diff()).toEqual([
+    assert.deepEqual(await d.diff(), [
       { op: "same", urn: "u::a", type: "t:a" },
       {
         op: "replace",
@@ -101,7 +103,7 @@ describe("InfraDriver", () => {
       },
     ]);
     // A diff changes nothing: only the preview is read.
-    expect(words(calls)).toEqual(["preview --json"]);
+    assert.deepEqual(words(calls), ["preview --json"]);
   });
 
   it("a stage nothing was ever applied to has its stack made, once", async () => {
@@ -113,7 +115,7 @@ describe("InfraDriver", () => {
         : undefined;
     });
     await d.diff();
-    expect(words(calls)).toEqual([
+    assert.deepEqual(words(calls), [
       "preview --json",
       "stack select --create",
       "preview --json",
@@ -128,7 +130,7 @@ describe("InfraDriver", () => {
           })
         : undefined,
     );
-    expect(await d.diff()).toEqual([
+    assert.deepEqual(await d.diff(), [
       { op: "delete", urn: "u::a", type: "t:a" },
     ]);
   });
@@ -137,7 +139,7 @@ describe("InfraDriver", () => {
     const { d } = driver((c) =>
       c.args[0] === "preview" ? "hello" : undefined,
     );
-    await expect(d.diff()).rejects.toThrow(/no answer that can be read/);
+    await assert.rejects(d.diff(), { message: /no answer that can be read/ });
   });
 
   it("a failed diff says what each resource's error was, not the JSON", async () => {
@@ -162,10 +164,13 @@ describe("InfraDriver", () => {
         : undefined,
     );
     const message = await failed(d.diff());
-    expect(message).toContain("the diff failed (exit 255):");
-    expect(message).toContain("`host`: inputs to import do not match");
-    expect(message).not.toContain("reading");
-    expect(message).not.toContain("steps");
+    assert.ok(message.includes("the diff failed (exit 255):"), message);
+    assert.ok(
+      message.includes("`host`: inputs to import do not match"),
+      message,
+    );
+    assert.ok(!message.includes("reading"), message);
+    assert.ok(!message.includes("steps"), message);
   });
 
   it("a deploy answers the outputs in clear, without the program's own bookkeeping", async () => {
@@ -174,8 +179,8 @@ describe("InfraDriver", () => {
         ? JSON.stringify({ serverIp: "1.2.3.4", _envWritten: true })
         : undefined,
     );
-    expect(await d.deploy()).toEqual({ serverIp: "1.2.3.4" });
-    expect(words(calls)).toEqual([
+    assert.deepEqual(await d.deploy(), { serverIp: "1.2.3.4" });
+    assert.deepEqual(words(calls), [
       "up --yes --skip-preview",
       "stack output --json --show-secrets",
     ]);
@@ -188,17 +193,19 @@ describe("InfraDriver", () => {
         : undefined,
     );
     const message = await failed(d.deploy());
-    expect(message).toContain("the deploy failed (exit 1):");
-    expect(message).toContain("run hq infra refresh, then hq infra deploy");
-    expect(message).not.toMatch(/pulumi/);
+    assert.ok(message.includes("the deploy failed (exit 1):"), message);
+    assert.ok(
+      message.includes("run hq infra refresh, then hq infra deploy"),
+      message,
+    );
+    assert.doesNotMatch(message, /pulumi/);
   });
 
   it("rewords every command of the program that has a verb", () => {
-    expect(
+    assert.equal(
       presentLine(
         "pulumi cancel, pulumi preview, pulumi refresh, pulumi destroy",
       ),
-    ).toBe(
       "hq infra unlock, hq infra deploy, hq infra refresh, hq infra remove",
     );
   });
@@ -209,8 +216,8 @@ describe("InfraDriver", () => {
         ? undefined
         : { code: 255, stderr: "error: no stack named 'dev-host' found" },
     ).d;
-    expect(await none.exportState()).toEqual({ resources: [] });
-    expect(await none.outputs()).toEqual({});
+    assert.deepEqual(await none.exportState(), { resources: [] });
+    assert.deepEqual(await none.outputs(), {});
     await none.remove();
     await none.refresh();
     const denied = driver(() => ({ code: 1, stderr: "Forbidden" })).d;
@@ -221,7 +228,7 @@ describe("InfraDriver", () => {
   it("a removal deletes the stage's own state with its resources", async () => {
     const { d, calls } = driver();
     await d.remove();
-    expect(words(calls)).toEqual(["destroy --yes --skip-preview --remove"]);
+    assert.deepEqual(words(calls), ["destroy --yes --skip-preview --remove"]);
   });
 
   it("lifts the marks that keep a resource from its deletion, and changes nothing else", async () => {
@@ -234,8 +241,8 @@ describe("InfraDriver", () => {
         : undefined,
     );
     await d.releaseResources();
-    expect(calls[1]!.args).toEqual(["stack", "import"]);
-    expect(JSON.parse(calls[1]!.input!)).toEqual({
+    assert.deepEqual(calls[1]!.args, ["stack", "import"]);
+    assert.deepEqual(JSON.parse(calls[1]!.input!), {
       version: 3,
       deployment: {
         resources: [
@@ -256,20 +263,20 @@ describe("the stored values", () => {
         "dev-host": { Sboth: "stage", Sown: "mine" },
       }),
     );
-    expect(await d.listSecrets()).toEqual({
+    assert.deepEqual(await d.listSecrets(), {
       Sshared: "from-fallback",
       Sboth: "stage",
       Sown: "mine",
     });
-    expect(await d.listStageSecretNames()).toEqual(["Sboth", "Sown"]);
+    assert.deepEqual(await d.listStageSecretNames(), ["Sboth", "Sown"]);
     await d.setSecrets({ Snew: "1", Sboth: "2" });
     await d.setSecrets({ Sall: "2" }, { fallback: true });
     await d.removeSecrets(["Sown", "Sshared"]);
-    expect(secrets.stages).toEqual({
+    assert.deepEqual(secrets.stages, {
       _fallback: { Sshared: "from-fallback", Sboth: "fallback", Sall: "2" },
       "dev-host": { Sboth: "2", Snew: "1" },
     });
     // No command runs for any of it.
-    expect(calls).toEqual([]);
+    assert.deepEqual(calls, []);
   });
 });

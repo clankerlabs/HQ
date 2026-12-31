@@ -12,17 +12,17 @@ import {
   gatewayToolsProblems,
   hostServesApp,
   peerCeilingProblem,
-} from "./gateway-config.js";
-import { TailnetGroup } from "./access.js";
-import { PROFILES, profilesOf, shapeOf } from "../profiles.js";
-import { experimental } from "./experimental.js";
-import { EgressAllowEntry, ImageRef, isMachineImage } from "./safe.js";
-import { CA_FILE_PATTERN } from "../pod/egress.js";
+} from "./gateway-config.ts";
+import { TailnetGroup } from "./access.ts";
+import { PROFILES, profilesOf, shapeOf } from "../host/profiles.ts";
+import { experimental } from "./experimental.ts";
+import { EgressAllowEntry, ImageRef, isMachineImage } from "./safe.ts";
+import { CA_FILE_PATTERN } from "../pod/egress.ts";
 import {
   TAILNET_DEVICE_PATTERN,
   TAILNET_DOMAIN_PATTERN,
   tailnetGatewayHost,
-} from "./tailnet.js";
+} from "./tailnet.ts";
 import {
   SECRET_NAME_PATTERN,
   secretName,
@@ -36,7 +36,7 @@ import {
   IMAGE_SIGNER_PATTERN,
   Zone,
   parseImageSigner,
-} from "./refs.js";
+} from "./refs.ts";
 
 type SecretRefT = z.infer<typeof SecretRef>;
 
@@ -1276,9 +1276,7 @@ const UpstashCreate = z
     primaryRegion: z
       .string()
       .default("us-east-1")
-      .describe(
-        "Primary region of the global database (legacy `upstashRegion`).",
-      ),
+      .describe("Primary region of the global database."),
     credentialsFrom: z
       .object({
         email: SecretRef.default("secret:upstashEmail"),
@@ -1950,6 +1948,16 @@ function machineImageProblems(h: {
       message:
         "`image.baseRegistry` is where `hq host images` pulls the base of a build on this machine, and this host builds none (its images come from a registry): remove it, or name the images under `localhost/`",
     });
+  if (
+    h.image?.namespace === undefined &&
+    (h.image?.netImage === undefined ||
+      (h.gateway !== undefined && h.gateway.image === undefined))
+  )
+    out.push({
+      path: ["image", "namespace"],
+      message:
+        "a host names the registry namespace its images come from: the one your own image pipeline pushes to (`ghcr.io/acme`), or `localhost/hq` for images built on this machine",
+    });
   // A registry image runs only with a signature from the pipeline that built it, and only the host's
   // owner can say who signs the image they chose: whichever of the namespace, the net image and the
   // gateway image is a registry's names its registry, and the signer is never assumed for it.
@@ -2159,7 +2167,7 @@ export const HostSpecSchema = z
           )
           .optional()
           .describe(
-            "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Absent: this replica's own namespace (`replica.json`), kept as the default for one release; `hq doctor` warns while a host relies on it. `localhost/hq` (for a host on this machine: `transport.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
+            "The registry namespace this host's images come from: the one your own image pipeline pushes to (`ghcr.io/acme`). `gateway.image` defaults to `<namespace>/factory-gateway` and `image.netImage` to `<namespace>/factory-base:<float>`. Required unless `image.netImage` (and `gateway.image`, with a gateway) name the images in full. `localhost/hq` (for a host on this machine: `transport.provider: local`): the images are built on the machine with `hq host images` and never pulled.",
           ),
         netImage: z
           .string()
@@ -2182,7 +2190,7 @@ export const HostSpecSchema = z
           })
           .optional()
           .describe(
-            "The GitHub repository and the branch (`acme/hq@main`) whose image pipeline (`.github/workflows/images.yml`, rendered by the standard) builds and signs this host's images. The host pulls each image by digest and runs it only when that digest carries a Sigstore keyless signature from that workflow file, in that repository, on that branch (cosign, GitHub's OIDC issuer); an unsigned image, or one signed by any other workflow, repository or branch, is refused. Required when `image.namespace`, `image.netImage` or `gateway.image` names a registry; absent with none of them: this replica's own pipeline, which signs the images of the replica's namespace. Images built on this machine (`localhost/`) are not signed and not checked.",
+            "The GitHub repository and the branch (`acme/hq@main`) whose image pipeline (`.github/workflows/images.yml`, rendered by the standard) builds and signs this host's images. The host pulls each image by digest and runs it only when that digest carries a Sigstore keyless signature from that workflow file, in that repository, on that branch (cosign, GitHub's OIDC issuer); an unsigned image, or one signed by any other workflow, repository or branch, is refused. Required when `image.namespace`, `image.netImage` or `gateway.image` names a registry. Images built on this machine (`localhost/`) are not signed and not checked.",
           ),
         baseRegistry: z
           .string()

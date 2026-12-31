@@ -6,15 +6,12 @@
  * mock cloud has no server to log in to; this is the half a test against one
  * can run for real.
  *
- *   pnpm exec tsx scripts/apply-host-program.ts <host spec>
+ *   node scripts/apply-host-program.ts <host spec>
  */
-import {
-  defaultDeps,
-  gatedPreview,
-  loadHostSpec,
-  openHostStack,
-} from "../src/host/engine.js";
-import { OUTPUT_ALLOW_LIST } from "../src/program.js";
+import { defaultDeps } from "../src/host/deps.ts";
+import { gatedPreview, openHostStack } from "../src/host/stack.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
+import { OUTPUT_ALLOW_LIST } from "../src/host/program.ts";
 
 async function main(): Promise<void> {
   const file = process.argv[2];

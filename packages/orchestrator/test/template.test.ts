@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   labelsUnderZone,
   placeholdersIn,
   renderTemplate,
   unresolvablePlaceholders,
-} from "../src/template.js";
+} from "../src/schema/template.ts";
 
 describe("placeholder grammar", () => {
   const ctx = {
@@ -13,70 +15,77 @@ describe("placeholder grammar", () => {
   };
 
   it("lists placeholders in order with their argument", () => {
-    expect(placeholdersIn("https://{port:web}/{user}")).toEqual([
+    assert.deepEqual(placeholdersIn("https://{port:web}/{user}"), [
       { kind: "port", arg: "web", raw: "{port:web}" },
       { kind: "user", raw: "{user}" },
     ]);
   });
 
   it("accepts the closed set and refuses everything else", () => {
-    expect(
+    assert.deepEqual(
       unresolvablePlaceholders(
         "{user}-{repo}.{zone} {hostname} {port:web} {host:accountId}",
         ctx,
       ),
-    ).toEqual([]);
-    expect(
+      [],
+    );
+    assert.deepEqual(
       unresolvablePlaceholders("{usr} {port:nope} {host:token} {port}", ctx),
-    ).toEqual(["{usr}", "{port:nope}", "{host:token}", "{port}"]);
+      ["{usr}", "{port:nope}", "{host:token}", "{port}"],
+    );
   });
 
   it("a bare {port} is legal only where allowed (hostnames.port)", () => {
-    expect(
+    assert.deepEqual(
       unresolvablePlaceholders("{port}-{user}.{zone}", {
         ...ctx,
         allowBarePort: true,
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("{hostname} is not legal inside hostnames.default itself", () => {
-    expect(
+    assert.deepEqual(
       unresolvablePlaceholders("{hostname}.{zone}", {
         ...ctx,
         allowHostname: false,
       }),
-    ).toEqual(["{hostname}"]);
+      ["{hostname}"],
+    );
   });
 
   it("renders", () => {
-    expect(
+    assert.equal(
       renderTemplate("{port}-{user}-{repo}.{zone}", {
         user: "a",
         repo: "r",
         zone: "z.example",
         port: "web",
       }),
-    ).toBe("web-a-r.z.example");
-    expect(
+      "web-a-r.z.example",
+    );
+    assert.equal(
       renderTemplate("https://{port:web}/x", {
         user: "a",
         repo: "r",
         zone: "z",
         portHostnames: { web: "a-r.z" },
       }),
-    ).toBe("https://a-r.z/x");
-    expect(() =>
-      renderTemplate("{port:web}", { user: "a", repo: "r", zone: "z" }),
-    ).toThrow(/no port named web/);
+      "https://a-r.z/x",
+    );
+    assert.throws(
+      () => renderTemplate("{port:web}", { user: "a", repo: "r", zone: "z" }),
+      { message: /no port named web/ },
+    );
   });
 });
 
 describe("labelsUnderZone", () => {
   it("counts labels below the zone, treating the zone as one", () => {
-    expect(labelsUnderZone("dev-{user}.{zone}")).toBe(1);
-    expect(labelsUnderZone("{port}-dev-{user}.{zone}")).toBe(1);
-    expect(labelsUnderZone("{user}.{repo}.{zone}")).toBe(2);
-    expect(labelsUnderZone("{zone}")).toBe(0);
+    assert.equal(labelsUnderZone("dev-{user}.{zone}"), 1);
+    assert.equal(labelsUnderZone("{port}-dev-{user}.{zone}"), 1);
+    assert.equal(labelsUnderZone("{user}.{repo}.{zone}"), 2);
+    assert.equal(labelsUnderZone("{zone}"), 0);
   });
 });

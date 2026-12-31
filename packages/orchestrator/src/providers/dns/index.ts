@@ -1,18 +1,18 @@
-import type { HostSpec } from "../../schema/host.js";
-import { secretName } from "../../schema/refs.js";
-import type { ProviderContext } from "../context.js";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
-import { dnsOwnerTag, gatewayTunnelRole } from "../../host/layout.js";
+import type { HostSpec } from "../../schema/host.ts";
+import { secretName } from "../../schema/refs.ts";
+import type { ProviderContext } from "../context.ts";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
+import { dnsOwnerTag, gatewayTunnelRole } from "../../host/layout.ts";
 import {
   declareHostRecords as declareCloudflareHostRecords,
   declarePodRecords as declareCloudflarePodRecords,
   podRecordName,
   readRecord,
   resolveZoneId,
-} from "./cloudflare.js";
-import { RESOURCE_CLOUDFLARE_TOKEN } from "./resource-token.js";
-import { reconcileContainerDns } from "./cloudflare-records.js";
-import { declareRoute53Wildcards } from "./route53.js";
+} from "./cloudflare.ts";
+import { RESOURCE_CLOUDFLARE_TOKEN } from "./resource-token.ts";
+import { reconcileContainerDns } from "./cloudflare-records.ts";
+import { declareRoute53Wildcards } from "./route53.ts";
 import {
   CUSTOM_NAME_PREFIX,
   customEnv,
@@ -20,8 +20,8 @@ import {
   customSecretRefs,
   declareCustomHostRecords,
   declareCustomPodRecords,
-} from "../custom.js";
-import type { ContainerDnsResult, DnsTarget } from "./types.js";
+} from "../custom.ts";
+import type { ContainerDnsResult, DnsTarget } from "./types.ts";
 
 /** What a provider needs to write or remove the records of containers. */
 interface ReconcileRequest {

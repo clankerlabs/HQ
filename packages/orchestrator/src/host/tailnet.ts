@@ -1,11 +1,11 @@
-import { usesPrivateNetwork } from "../providers/access/index.js";
+import { usesPrivateNetwork } from "../providers/access/index.ts";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { HostSpec } from "../schema/host.js";
-import { tailscaleHostname } from "./layout.js";
+import type { HostSpec } from "../schema/host.ts";
+import { tailscaleHostname } from "./layout.ts";
 
 /**
  * The RUNNER'S side of the tailnet: how `host converge`,

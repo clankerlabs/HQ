@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { planPod } from "../src/plan.js";
-import { buildPodModel, type PodModelInput } from "../src/pod/build.js";
-import { composeDocument } from "../src/runtime/compose/render.js";
+import { planPod } from "../src/plan/plan.ts";
+import { buildPodModel, type PodModelInput } from "../src/pod/build.ts";
+import { composeDocument } from "../src/runtime/compose/render.ts";
 import {
   EGRESS_MEMBER_CA_PATH,
   egressToken,
@@ -12,15 +12,15 @@ import {
   podEgressConnect,
   renderConnectMap,
   renderProxyConfig,
-} from "../src/container/egress.js";
-import { egressDeniedAddresses } from "../src/pod/egress.js";
-import { podPaths } from "../src/container/layout.js";
-import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.js";
+} from "../src/container/egress.ts";
+import { egressDeniedAddresses } from "../src/pod/egress.ts";
+import { podPaths } from "../src/container/layout.ts";
+import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.ts";
 
 /**
  * The egress proxy of a pod, rendered for a smoke that boots it:
  *
- *   tsx scripts/render-egress-smoke.ts <outdir>
+ *   node scripts/render-egress-smoke.ts <outdir>
  *
  * It builds a pod whose one member turns `egress.proxy` on, renders the pod's
  * compose with the engine's own model (`buildPodModel`) and compose renderer, and keeps from it the

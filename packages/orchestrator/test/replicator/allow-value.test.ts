@@ -3,12 +3,16 @@
 // those literals pass for that target, and the same text for any other target (other values, or none) is a
 // finding as before. The names are invented (`fixture-source.ts`): the source's brand domain is `initech.io`.
 import assert from "node:assert/strict";
+import { after, test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { check, deny, notes, type Deny } from "./engine";
-import { fixtureSource } from "./fixture-source";
+import { tempDir } from "@clankerlabs/common/testing";
+import * as check from "../../src/replicator/lib/check.ts";
+import * as deny from "../../src/replicator/lib/deny.ts";
+import * as notes from "../../src/replicator/lib/notes.ts";
+import type { Refusal } from "../../src/replicator/lib/notes.ts";
+import { fixtureSource } from "./fixture-source.ts";
 
 const { checkCopy } = check;
 const { declaredValues } = deny;
@@ -16,14 +20,21 @@ const { declaredValues } = deny;
 const SITE = "hq.initech.io";
 const PROJECT = "initech-pages";
 
-const CHECK = path.join(__dirname, "..", "..", "replicator", "check.mjs");
+const CHECK = path.join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "src",
+  "replicator",
+  "check.ts",
+);
 
 /** A copy with the marker, a replica.json and `files`; run `body` on it and remove it. */
 function withCopy<T>(
   files: Record<string, string>,
   body: (dir: string) => T,
 ): T {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-allow-"));
+  const dir = tempDir("cn-allow-");
   const all = {
     ".replica/source.json": JSON.stringify({ source: { tag: "v1.0.0" } }),
     "replica.json": "{}",
@@ -41,7 +52,7 @@ function withCopy<T>(
 }
 
 const SRC = fixtureSource();
-afterAll(() => rmSync(SRC, { recursive: true, force: true }));
+after(() => rmSync(SRC, { recursive: true, force: true }));
 
 /** The rule ids the gate finds in a copy of `files`, for a target that declares `allowValues`. */
 const found = (files: Record<string, string>, allowValues?: string[]) =>
@@ -156,11 +167,14 @@ test("a declared value is a literal: short, spaced or non-text values are refuse
   );
 });
 
-test("the release notes hold the same lift: a subject naming the declared value is kept for its target only", async () => {
+test("the release notes hold the same lift: a subject naming the declared value is kept for its target only", () => {
   const subject = `docs(docs): move the page to ${SITE}`;
-  const plain: Deny = await notes.denyFor(undefined, SRC);
-  const lifted: Deny = await notes.denyFor(undefined, SRC, [SITE]);
-  const other: Deny = await notes.denyFor(undefined, SRC, ["hq.other.example"]);
+  const plain: Refusal[] = notes.denyFor({ source: SRC });
+  const lifted: Refusal[] = notes.denyFor({ source: SRC, allowValues: [SITE] });
+  const other: Refusal[] = notes.denyFor({
+    source: SRC,
+    allowValues: ["hq.other.example"],
+  });
   assert.equal(notes.scrubSubject(subject, plain).text, null);
   assert.equal(notes.scrubSubject(subject, lifted).text, subject);
   assert.equal(notes.scrubSubject(subject, other).text, null);
@@ -192,7 +206,7 @@ test("the command takes --allow-value, once for each literal, and refuses one wi
     // The value is not the directory, and an unfinished flag is an error, not a lift of nothing.
     const bare = run("--allow-value");
     assert.notEqual(bare.status, 0);
-    assert.match(bare.stderr, /--allow-value needs the literal to lift/);
+    assert.match(bare.stderr, /--allow-value.*argument missing/);
     assert.doesNotMatch(bare.stderr, new RegExp(SITE.replace(/\./g, "\\.")));
   });
 });

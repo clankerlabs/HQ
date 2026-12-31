@@ -1,14 +1,16 @@
-import { describe, it, expect } from "@jest/globals";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { shellArgv } from "../src/container/shell.js";
-import { PROFILE_IDS } from "../src/profiles.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import { shellArgv } from "../src/container/shell.ts";
+import { PROFILE_IDS } from "../src/host/profiles.ts";
+import { hostIssues } from "./helpers/specs.ts";
 
 /**
  * The host spec says what the host is with three keys: `machine` (what the engine creates), `runtime` (how pods
  * run) and `transport` (how the engine reaches it). A combination that cannot work is refused with its reason;
  * an old spec's `compute:` and the values it used are refused with the new shape in the message, and there is
  * no alias. A host is one of the
- * profiles (`src/profiles.ts`): a combination no profile has, such as `in-place`, is refused by the schema.
+ * profiles (`src/host/profiles.ts`): a combination no profile has, such as `in-place`, is refused by the schema.
  */
 const spec = (over: Record<string, unknown> = {}): HostSpecInput =>
   ({
@@ -19,26 +21,22 @@ const spec = (over: Record<string, unknown> = {}): HostSpecInput =>
     transport: { provider: "ssh", ssh: { address: "203.0.113.7" } },
     ingress: { provider: "none" },
     access: { provider: "none" },
+    image: { namespace: "ghcr.io/acme", signedBy: "acme/hq@main" },
     secrets: { provider: "orchestrator" },
     state: { backend: "file" },
     ...over,
   }) as HostSpecInput;
 
-const issues = (input: HostSpecInput) =>
-  (HostSpecSchema.safeParse(input).error?.issues ?? []).map(
-    (i) => `${i.path.join(".")}: ${i.message}`,
-  );
-
 describe("machine, runtime and transport", () => {
   it("a server you run, over ssh, with Compose, is a host", () => {
-    expect(issues(spec())).toEqual([]);
+    assert.deepEqual(hostIssues(spec()), []);
     const parsed = HostSpecSchema.parse(spec());
-    expect(parsed.machine.provider).toBe("existing");
-    expect(parsed.runtime).toBe("compose");
-    expect(parsed.transport.provider).toBe("ssh");
+    assert.equal(parsed.machine.provider, "existing");
+    assert.equal(parsed.runtime, "compose");
+    assert.equal(parsed.transport.provider, "ssh");
   });
 
-  it.each([
+  for (const [name, over, reason] of [
     [
       "in-place over ssh",
       { runtime: "in-place" },
@@ -97,40 +95,38 @@ describe("machine, runtime and transport", () => {
       { machine: { provider: "existing" } },
       /^machine\.firewall\.ssh: `transport\.provider: ssh` with `access\.provider: none` logs in on the public address/,
     ],
-  ])("refuses %s, with the reason", (_name, over, reason) => {
-    expect(issues(spec(over))).toContainEqual(expect.stringMatching(reason));
-  });
+  ] as const)
+    it(`refuses ${name}, with the reason`, () => {
+      assert.ok(hostIssues(spec(over)).some((x) => reason.test(x)));
+    });
 
-  it.each([
+  for (const [over, reason] of [
     [{ machine: { provider: "local" } }, /^machine\.provider: .*"existing"/],
     [{ access: { provider: "vpn" } }, /^access\.provider: .*"tailscale"/],
     [{ state: { backend: "local" } }, /^state\.backend: .*"file"/],
     [{ runtime: "docker" }, /^runtime: one of compose, in-place/],
-  ])(
-    "refuses an unknown value with the known ones in the message",
-    (over, reason) => {
-      expect(issues(spec(over as never))).toContainEqual(
-        expect.stringMatching(reason),
-      );
-    },
-  );
+  ] as const)
+    it("refuses an unknown value with the known ones in the message", () => {
+      assert.ok(hostIssues(spec(over as never)).some((x) => reason.test(x)));
+    });
 
   it("refuses a combination that is no profile's host, naming the four shapes", () => {
-    const found = issues(
+    const found = hostIssues(
       spec({
         runtime: "in-place",
         transport: { provider: "local" },
         machine: { provider: "existing" },
       }),
     );
-    expect(found).toHaveLength(1);
-    expect(found[0]).toMatch(
+    assert.equal(found.length, 1);
+    assert.match(
+      found[0]!,
       /^runtime: `machine\.provider: existing`, `runtime: in-place`, `transport\.provider: local` is no profile's host: a host is one of docker \(machine existing, runtime compose, transport local\); ssh /,
     );
-    for (const id of PROFILE_IDS) expect(found[0]).toContain(`${id} (`);
+    for (const id of PROFILE_IDS) assert.ok(found[0]?.includes(`${id} (`));
     // A server your own program hands over is the ssh profile's shape.
-    expect(
-      issues(
+    assert.deepEqual(
+      hostIssues(
         spec({
           machine: {
             provider: "exec",
@@ -140,16 +136,19 @@ describe("machine, runtime and transport", () => {
           transport: { provider: "ssh" },
         }),
       ).filter((i) => i.includes("no profile's host")),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("container shell names the transport of a host that is not this machine", () => {
-    expect(() =>
-      shellArgv(
-        HostSpecSchema.parse(spec()),
-        { container: "c", user: "u", dir: "/w", label: "o/r" },
-        { tty: false },
-      ),
-    ).toThrow(/host box is reached over ssh: use the ssh line/);
+    assert.throws(
+      () =>
+        shellArgv(
+          HostSpecSchema.parse(spec()),
+          { container: "c", user: "u", dir: "/w", label: "o/r" },
+          { tty: false },
+        ),
+      { message: /host box is reached over ssh: use the ssh line/ },
+    );
   });
 });

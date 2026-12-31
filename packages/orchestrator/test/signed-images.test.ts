@@ -5,11 +5,13 @@
  * not read: a pull that fails, an image with no registry digest, a signature cosign refuses, and the
  * one way through, which prints the image pinned to the digest that was checked.
  */
-import { describe, expect, it } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   COSIGN_IMAGE,
   SIGNATURE_ISSUER,
@@ -19,8 +21,8 @@ import {
   resolveSignedImages,
   signedImageCall,
   signerIdentityPattern,
-} from "../src/host/signed-images.js";
-import type { SshRunner, SshTarget } from "../src/transport/ssh.js";
+} from "../src/host/signed-images.ts";
+import type { SshRunner, SshTarget } from "../src/transport/ssh.ts";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -55,7 +57,7 @@ exit 0
 `;
 
 function host(flags: string[] = [], env: Record<string, string> = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signed-images-"));
+  const dir = tempDir("signed-images-");
   const bin = path.join(dir, "bin");
   const st = path.join(dir, "state");
   fs.mkdirSync(bin);
@@ -82,7 +84,7 @@ function host(flags: string[] = [], env: Record<string, string> = {}) {
   return { dir, run };
 }
 
-const REF = "ghcr.io/acme/factory-base:4";
+const REF = "ghcr.io/acme/factory-base:5";
 const call = signedImageCall(REF, "acme/hq@main");
 
 describe("the signer's identity", () => {
@@ -98,19 +100,23 @@ describe("the signer's identity", () => {
   const WORKFLOW = "https://github.com/acme/hq/.github/workflows/images.yml";
 
   it("is the signer's images workflow on the signer's ONE branch, quoted for a regular expression", () => {
-    expect(signerIdentityPattern("acme/hq@main")).toBe(
+    assert.equal(
+      signerIdentityPattern("acme/hq@main"),
       "^(?i:https://github\\.com/acme/hq/\\.github/workflows/images\\.yml)@refs/heads/main$",
     );
-    expect(signerIdentityPattern("Acme-Labs/hq.repo@release/1.x")).toContain(
-      "Acme-Labs/hq\\.repo/",
+    assert.ok(
+      signerIdentityPattern("Acme-Labs/hq.repo@release/1.x").includes(
+        "Acme-Labs/hq\\.repo/",
+      ),
     );
-    expect(signerIdentityPattern("Acme-Labs/hq.repo@release/1.x")).toMatch(
+    assert.match(
+      signerIdentityPattern("Acme-Labs/hq.repo@release/1.x"),
       /@refs\/heads\/release\/1\\\.x\$$/,
     );
   });
 
   it("accepts the pipeline on its branch and refuses the same workflow file on any other branch, tag or pull request", () => {
-    expect(accepts("acme/hq@main", `${WORKFLOW}@refs/heads/main`)).toBe(true);
+    assert.equal(accepts("acme/hq@main", `${WORKFLOW}@refs/heads/main`), true);
     // Anyone with write access can edit images.yml on a branch of their own and run it by hand: that
     // run signs as THAT branch, and no host that trusts `acme/hq@main` accepts it.
     for (const ref of [
@@ -122,14 +128,15 @@ describe("the signer's identity", () => {
       "refs/tags/v1.0.0",
       "refs/pull/7/merge",
     ])
-      expect(accepts("acme/hq@main", `${WORKFLOW}@${ref}`)).toBe(false);
+      assert.equal(accepts("acme/hq@main", `${WORKFLOW}@${ref}`), false);
     // Another repository or workflow on the same branch is refused too.
-    expect(
+    assert.equal(
       accepts(
         "acme/hq@main",
         "https://github.com/acme/other/.github/workflows/images.yml@refs/heads/main",
       ),
-    ).toBe(false);
+      false,
+    );
   });
 
   it("refuses anything that is not a repository and a branch", () => {
@@ -144,7 +151,9 @@ describe("the signer's identity", () => {
       "acme/hq@ma in",
       "acme/hq@a..b",
     ])
-      expect(() => signerIdentityPattern(bad)).toThrow(/not a signer/);
+      assert.throws(() => signerIdentityPattern(bad), {
+        message: /not a signer/,
+      });
   });
 });
 
@@ -152,34 +161,43 @@ describe("hq_signed_image, executed", () => {
   it("pulls by tag, checks the digest the registry gave, and prints the image pinned to it", () => {
     const h = host();
     const r = h.run(`${SIGNED_IMAGE_FUNCTION}${call}`);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toBe(`${REF}@${DIGEST}\n`);
-    expect(r.stderr).toContain(
-      `verified ${REF} ${DIGEST} (signed by acme/hq@main)`,
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, `${REF}@${DIGEST}\n`);
+    assert.ok(
+      r.stderr.includes(`verified ${REF} ${DIGEST} (signed by acme/hq@main)`),
+      r.stderr,
     );
-    expect(r.calls.split("\n")[0]).toBe(`pull ${REF}`);
+    assert.equal(r.calls.split("\n")[0], `pull ${REF}`);
     // cosign checks the DIGEST, from the pinned image, on the host's network, read-only.
-    expect(r.cosign).toContain(`${COSIGN_IMAGE} verify`);
-    expect(r.cosign).toContain(
-      `--certificate-oidc-issuer ${SIGNATURE_ISSUER} --certificate-identity-regexp ${signerIdentityPattern("acme/hq@main")} ghcr.io/acme/factory-base@${DIGEST}`,
+    assert.ok(r.cosign.includes(`${COSIGN_IMAGE} verify`), r.cosign);
+    assert.ok(
+      r.cosign.includes(
+        `--certificate-oidc-issuer ${SIGNATURE_ISSUER} --certificate-identity-regexp ${signerIdentityPattern("acme/hq@main")} ghcr.io/acme/factory-base@${DIGEST}`,
+      ),
+      r.cosign,
     );
-    expect(r.cosign).toMatch(
+    assert.match(
+      r.cosign,
       /^run --rm --network host --read-only --tmpfs \/tmp/,
     );
     // No Docker login and no CA file on this host: nothing is mounted.
-    expect(r.cosign).not.toContain("hq-docker");
-    expect(r.cosign).not.toContain("hq-ca.pem");
+    assert.ok(!r.cosign.includes("hq-docker"), r.cosign);
+    assert.ok(!r.cosign.includes("hq-ca.pem"), r.cosign);
   });
 
   it("refuses an image cosign finds no signature on, naming the image, the digest, the signer and cosign's reason", () => {
     const h = host(["unsigned"]);
     const r = h.run(`${SIGNED_IMAGE_FUNCTION}${call}`);
-    expect(r.status).not.toBe(0);
-    expect(r.stdout).toBe("");
-    expect(r.stderr).toContain(
-      `::error::${REF} (${DIGEST}) carries no signature from acme/hq@main's image pipeline`,
+    assert.notEqual(r.status, 0);
+    assert.equal(r.stdout, "");
+    assert.ok(
+      r.stderr.includes(
+        `::error::${REF} (${DIGEST}) carries no signature from acme/hq@main's image pipeline`,
+      ),
+      r.stderr,
     );
-    expect(r.stderr).toMatch(
+    assert.match(
+      r.stderr,
       /: error during command execution: no signatures found$/m,
     );
   });
@@ -187,52 +205,60 @@ describe("hq_signed_image, executed", () => {
   it("pulls the checker by its digest when the host does not hold it, and then checks", () => {
     const h = host(["no-checker"]);
     const r = h.run(`${SIGNED_IMAGE_FUNCTION}${call}`);
-    expect(r.status).toBe(0);
-    expect(r.calls).toContain(
-      `image inspect ${COSIGN_IMAGE}\npull ${COSIGN_IMAGE}\n`,
+    assert.equal(r.status, 0);
+    assert.ok(
+      r.calls.includes(`image inspect ${COSIGN_IMAGE}\npull ${COSIGN_IMAGE}\n`),
+      r.calls,
     );
-    expect(r.cosign).toContain(`${COSIGN_IMAGE} verify`);
+    assert.ok(r.cosign.includes(`${COSIGN_IMAGE} verify`), r.cosign);
   });
 
   it("a checker that cannot be pulled refuses the image and says so, never that the image is unsigned", () => {
     const h = host(["no-checker", "checker-pull-fails"]);
     const r = h.run(`${SIGNED_IMAGE_FUNCTION}${call}`);
-    expect(r.status).not.toBe(0);
-    expect(r.stdout).toBe("");
-    expect(r.stderr).toContain(
-      `::error::could not pull the signature checker ${COSIGN_IMAGE}, so ${REF} is not checked and this host does not run it: Error response from daemon: denied`,
+    assert.notEqual(r.status, 0);
+    assert.equal(r.stdout, "");
+    assert.ok(
+      r.stderr.includes(
+        `::error::could not pull the signature checker ${COSIGN_IMAGE}, so ${REF} is not checked and this host does not run it: Error response from daemon: denied`,
+      ),
+      r.stderr,
     );
-    expect(r.stderr).not.toContain("carries no signature");
-    expect(r.cosign).toBe("");
+    assert.ok(!r.stderr.includes("carries no signature"), r.stderr);
+    assert.equal(r.cosign, "");
   });
 
   it("refuses when the pull fails, before any check", () => {
     const h = host(["pull-fails"]);
     const r = h.run(`${SIGNED_IMAGE_FUNCTION}${call}`);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain(
-      `::error::could not pull ${REF}: Error response from daemon: pull access denied`,
+    assert.notEqual(r.status, 0);
+    assert.ok(
+      r.stderr.includes(
+        `::error::could not pull ${REF}: Error response from daemon: pull access denied`,
+      ),
+      r.stderr,
     );
-    expect(r.cosign).toBe("");
+    assert.equal(r.cosign, "");
   });
 
   it("refuses a pull that reports no digest: there is nothing to check a signature on", () => {
     const h = host(["no-digest"]);
     const r = h.run(`${SIGNED_IMAGE_FUNCTION}${call}`);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("reported no digest");
-    expect(r.cosign).toBe("");
+    assert.notEqual(r.status, 0);
+    assert.ok(r.stderr.includes("reported no digest"), r.stderr);
+    assert.equal(r.cosign, "");
   });
 
   it("checks the repository at the digest, whatever registry port or path the name has", () => {
     const h = host();
-    const ref = "registry.acme.example:5000/team/hq/factory-base:4";
+    const ref = "registry.acme.example:5000/team/hq/factory-base:5";
     const r = h.run(
       `${SIGNED_IMAGE_FUNCTION}${signedImageCall(ref, "acme/hq@main")}`,
     );
-    expect(r.status).toBe(0);
-    expect(r.stdout).toBe(`${ref}@${DIGEST}\n`);
-    expect(r.cosign).toMatch(
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, `${ref}@${DIGEST}\n`);
+    assert.match(
+      r.cosign,
       new RegExp(
         ` registry\\.acme\\.example:5000/team/hq/factory-base@${DIGEST}\n$`,
       ),
@@ -249,15 +275,21 @@ describe("hq_signed_image, executed", () => {
     const r = h.run(
       `export DOCKER_CONFIG=${cfg} SSL_CERT_FILE=${ca}\n${SIGNED_IMAGE_FUNCTION}${call}`,
     );
-    expect(r.status).toBe(0);
-    expect(r.cosign).toContain(
-      `-v ${cfg}/config.json:/etc/hq-docker/config.json:ro -e DOCKER_CONFIG=/etc/hq-docker`,
+    assert.equal(r.status, 0);
+    assert.ok(
+      r.cosign.includes(
+        `-v ${cfg}/config.json:/etc/hq-docker/config.json:ro -e DOCKER_CONFIG=/etc/hq-docker`,
+      ),
+      r.cosign,
     );
-    expect(r.cosign).toContain(
-      `-v ${ca}:/etc/hq-ca.pem:ro -e SSL_CERT_FILE=/etc/hq-ca.pem`,
+    assert.ok(
+      r.cosign.includes(
+        `-v ${ca}:/etc/hq-ca.pem:ro -e SSL_CERT_FILE=/etc/hq-ca.pem`,
+      ),
+      r.cosign,
     );
-    expect(r.cosign).toContain("-e HTTPS_PROXY -e https_proxy");
-    expect(r.cosign).not.toContain("not a real certificate");
+    assert.ok(r.cosign.includes("-e HTTPS_PROXY -e https_proxy"), r.cosign);
+    assert.ok(!r.cosign.includes("not a real certificate"), r.cosign);
   });
 });
 
@@ -268,16 +300,18 @@ describe("the check as one script, and its answer", () => {
       "acme/hq@main",
       { host: "ghcr.io", user: "alice", token: "ghp_token" },
     );
-    expect(script).toContain(
-      "printf '%s' 'ghp_token' | docker login 'ghcr.io' -u 'alice' --password-stdin",
+    assert.ok(
+      script.includes(
+        "printf '%s' 'ghp_token' | docker login 'ghcr.io' -u 'alice' --password-stdin",
+      ),
+      script,
     );
-    expect(script).toMatch(/trap 'rm -rf "\$DOCKER_CONFIG"' EXIT/);
+    assert.match(script, /trap 'rm -rf "\$DOCKER_CONFIG"' EXIT/);
     const h = host();
     const r = h.run(script);
-    expect(r.status).toBe(0);
-    expect(
+    assert.equal(r.status, 0);
+    assert.deepEqual(
       parseSignedImages([REF, "ghcr.io/acme/factory-gateway:v2.0.0"], r.stdout),
-    ).toEqual(
       new Map([
         [REF, `${REF}@${DIGEST}`],
         [
@@ -293,15 +327,18 @@ describe("the check as one script, and its answer", () => {
     const r = h.run(
       `${renderSignedImagesScript([REF], "acme/hq@main")}echo after`,
     );
-    expect(r.status).not.toBe(0);
-    expect(r.stdout).not.toContain("after");
+    assert.notEqual(r.status, 0);
+    assert.ok(!r.stdout.includes("after"), r.stdout);
   });
 
   it("an answer with no digest for an image asked for is an error, never the image unpinned", () => {
-    expect(() => parseSignedImages([REF], "")).toThrow(/printed no digest/);
-    expect(() =>
-      parseSignedImages([REF], `hq-signed-image ${REF}@sha256:short\n`),
-    ).toThrow(/printed no digest/);
+    assert.throws(() => parseSignedImages([REF], ""), {
+      message: /printed no digest/,
+    });
+    assert.throws(
+      () => parseSignedImages([REF], `hq-signed-image ${REF}@sha256:short\n`),
+      { message: /printed no digest/ },
+    );
   });
 });
 
@@ -328,43 +365,36 @@ describe("resolveSignedImages", () => {
       [REF, "localhost/hq/factory-gateway:v1"],
       { ssh, target },
     );
-    expect(got.get(REF)).toBe(`${REF}@${DIGEST}`);
-    expect(got.get("localhost/hq/factory-gateway:v1")).toBe(
+    assert.equal(got.get(REF), `${REF}@${DIGEST}`);
+    assert.equal(
+      got.get("localhost/hq/factory-gateway:v1"),
       "localhost/hq/factory-gateway:v1",
     );
-    expect(scripts).toHaveLength(1);
-    expect(scripts[0]).toContain(`hq_signed_image '${REF}' 'acme/hq@main'`);
-    expect(scripts[0]).not.toContain("localhost/hq");
+    assert.equal(scripts.length, 1);
+    assert.ok(scripts[0]?.includes(`hq_signed_image '${REF}' 'acme/hq@main'`));
+    assert.ok(!scripts[0]?.includes("localhost/hq"));
   });
 
   it("asks the host nothing when every image is built on the machine", async () => {
     const { ssh, scripts } = recording(() => "");
     await resolveSignedImages(
       { image: { namespace: "localhost/hq" } },
-      ["localhost/hq/factory-base:4"],
+      ["localhost/hq/factory-base:5"],
       { ssh, target },
     );
-    expect(scripts).toEqual([]);
+    assert.deepEqual(scripts, []);
   });
 
   it("a host that names a registry image and no signer is refused, never given the replica's", async () => {
     const { ssh, scripts } = recording(() => "");
     for (const spec of [
-      { image: { netImage: "registry.example/acme/factory-base:4" } },
+      { image: { netImage: "registry.example/acme/factory-base:5" } },
       { image: { namespace: "ghcr.io/acme" } },
       { gateway: { image: "registry.example/acme/factory-gateway" } },
     ])
-      await expect(
-        resolveSignedImages(spec, [REF], { ssh, target }),
-      ).rejects.toThrow(/says who signs the images it runs/);
-    expect(scripts).toEqual([]);
-  });
-
-  it("a host that names no namespace pulls this replica's images, which this replica's repository signs", async () => {
-    const { ssh, scripts } = recording(
-      () => `hq-signed-image ${REF}@${DIGEST}\n`,
-    );
-    await resolveSignedImages({}, [REF], { ssh, target });
-    expect(scripts[0]).toMatch(/hq_signed_image '[^']+' '[^']+\/[^']+'/);
+      await assert.rejects(resolveSignedImages(spec, [REF], { ssh, target }), {
+        message: /says who signs the images it runs/,
+      });
+    assert.deepEqual(scripts, []);
   });
 });

@@ -1,8 +1,8 @@
-import { mailbox, MimeError, unsubscribeHeaders } from "../mime.js";
-import type { MailDeps, MailEnv, OutboundMessage } from "../types.js";
-import { fetchOf } from "../util.js";
-import { httpFailure, ProviderError } from "./error.js";
-import type { MailProvider } from "./index.js";
+import { mailbox, MimeError, unsubscribeHeaders } from "../mime.ts";
+import type { MailDeps, MailEnv, OutboundMessage } from "../types.ts";
+import { fetchOf } from "../util.ts";
+import { httpFailure, ProviderError } from "./error.ts";
+import type { MailProvider } from "./index.ts";
 
 interface Preset {
   url?: string;

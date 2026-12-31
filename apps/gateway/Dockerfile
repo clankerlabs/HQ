@@ -55,11 +55,12 @@ COPY tsconfig.base.json ./
 COPY apps/client/index.html apps/client/vite.config.ts apps/client/tsconfig.json ./apps/client/
 COPY apps/client/brands ./apps/client/brands
 COPY apps/client/src ./apps/client/src
-COPY apps/client/pages/_worker.js apps/client/pages/_headers ./apps/client/pages/
+COPY apps/client/pages/_worker.ts apps/client/pages/_headers ./apps/client/pages/
 RUN cd apps/client \
  && pnpm run build \
  && test -f dist/index.html \
- && cp pages/_worker.js pages/_headers dist/
+ && test -f dist/_worker.js \
+ && test -f dist/_headers
 
 # ── stage 2: the server's bundle ─────────────────────────────────────────────
 # dist/: the Worker as the one module workerd embeds, the web app's two small Workers, and the

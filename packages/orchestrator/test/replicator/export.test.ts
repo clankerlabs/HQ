@@ -1,9 +1,9 @@
 // The exporter, executed on a fixture git repository: a tag, a manifest, a template and a dogfood file.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
-  mkdtempSync,
   lstatSync,
   readFileSync,
   readlinkSync,
@@ -14,12 +14,20 @@ import {
   existsSync,
   cpSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { classifier, exporter } from "./engine";
+import { tempDir } from "@clankerlabs/common/testing";
+import * as classifier from "../../src/replicator/lib/classify.ts";
+import * as exporter from "../../src/replicator/lib/export.ts";
 
 const { exportRevision } = exporter;
-const libDir = path.join(__dirname, "..", "..", "replicator", "lib");
+const libDir = path.join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "src",
+  "replicator",
+  "lib",
+);
 
 function sh(cwd: string, args: string[], env: Record<string, string> = {}) {
   return execFileSync("git", args, {
@@ -47,10 +55,10 @@ function fixture(
   files: Record<string, FixtureFile>,
   manifest: Record<string, unknown>,
 ) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-export-"));
+  const dir = tempDir("cn-export-");
   sh(dir, ["init", "-q", "-b", "main"]);
   mkdirSync(path.join(dir, "replicas", "lib"), { recursive: true });
-  for (const f of ["classify.mjs", "render.mjs"])
+  for (const f of ["classify.ts", "render.ts"])
     cpSync(path.join(libDir, f), path.join(dir, "replicas", "lib", f));
   const all: Record<string, FixtureFile> = {
     "replicas/hq.json": JSON.stringify(manifest, null, 2),
@@ -98,7 +106,7 @@ const FILES = {
   "replicas/hq/public/NOTICE": "notice for {{repository}}\n",
 };
 
-const tmpOut = () => mkdtempSync(path.join(os.tmpdir(), "cn-export-out-"));
+const tmpOut = () => tempDir("cn-export-out-");
 
 test("exports the classified tree: exports carried, excluded left out, templates rendered, executable bit kept", () => {
   const repo = fixture(FILES, MANIFEST);
@@ -774,7 +782,14 @@ test("a copy of a copy names its own owner's login too: as a word or a name's st
 
 test("the declared keys are the ones a replica entry may declare", () => {
   const configSource = readFileSync(
-    path.join(__dirname, "..", "..", "src", "replicator-config.ts"),
+    path.join(
+      import.meta.dirname,
+      "..",
+      "..",
+      "src",
+      "replicator",
+      "targets.ts",
+    ),
     "utf8",
   );
   const keys = [
@@ -1053,4 +1068,19 @@ test("an acknowledged entry is validated: a path or paths, no leading slash or .
     }),
   );
   assert.doesNotThrow(() => parseManifest({ ...base, acknowledged: [] }));
+});
+
+test("the replicator runs from its own folder alone, with no package installed: a release checks out nothing else", () => {
+  const alone = tempDir("replicator-alone-");
+  cpSync(path.join(import.meta.dirname, "../../src/replicator"), alone, {
+    recursive: true,
+  });
+  for (const program of ["check", "export", "notes", "publish", "targets"]) {
+    const run = spawnSync(
+      process.execPath,
+      ["-e", `import(${JSON.stringify(path.join(alone, `${program}.ts`))})`],
+      { cwd: alone, encoding: "utf8" },
+    );
+    assert.doesNotMatch(run.stderr, /ERR_MODULE_NOT_FOUND/, program);
+  }
 });

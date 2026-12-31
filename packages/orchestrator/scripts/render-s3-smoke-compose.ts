@@ -1,10 +1,10 @@
-import { S3_INIT_IMAGE, S3_SECRET_ENV } from "../src/pod/build.js";
-import { s3SmokeServices } from "../src/runtime/compose/render.js";
+import { S3_INIT_IMAGE, S3_SECRET_ENV } from "../src/pod/build.ts";
+import { s3SmokeServices } from "../src/runtime/compose/render.ts";
 
 /**
  * The compose document an object-store smoke boots:
  *
- *   tsx scripts/render-s3-smoke-compose.ts <bucket> > docker-compose.s3-smoke.yml
+ *   node scripts/render-s3-smoke-compose.ts <bucket> > docker-compose.s3-smoke.yml
  *
  * It renders the `services.s3` containers of the pod model through the compose runtime, with
  * what a single container gets — the same images, the same entrypoints, the same hardening,

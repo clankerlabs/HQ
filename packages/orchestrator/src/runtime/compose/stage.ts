@@ -1,24 +1,24 @@
-import { isInfrastructure, urnLogicalName } from "../../host/engine.js";
+import { isInfrastructure, urnLogicalName } from "../../host/stack.ts";
 import type {
   Automation,
   ExportedResource,
   StackHandle,
-} from "../../host/engine.js";
-import type { Step } from "../../host/dns-gate.js";
-import { stateFor } from "../../infra/state.js";
-import { engineModule } from "../../infra/workdir.js";
-import type { PodModel } from "../../pod/model.js";
-import type { FetchLike } from "../../providers/ingress/cloudflare-tunnel.js";
-import type { HostSpec } from "../../schema/host.js";
+} from "../../host/deps.ts";
+import type { Step } from "../../host/dns-gate.ts";
+import { stateFor } from "../../infra/state.ts";
+import { engineModule } from "../../infra/workdir.ts";
+import type { PodModel } from "../../pod/model.ts";
+import type { FetchLike } from "../../providers/ingress/cloudflare-tunnel.ts";
+import type { HostSpec } from "../../schema/host.ts";
 import {
   assertRuntimeRunnable,
   imagesStageName,
   podStageName,
-} from "./host-spec.js";
-import { CACHE_VOLUME_PREFIX } from "./names.js";
-import type { ImagesStageInput } from "./images.js";
-import type { PodStageInput } from "./program.js";
-import { applyStack, removeStack } from "../stage-run.js";
+} from "./host-spec.ts";
+import { CACHE_VOLUME_PREFIX } from "./names.ts";
+import type { ImagesStageInput } from "./images.ts";
+import type { PodStageInput } from "./program.ts";
+import { applyStack, removeStack } from "../stage-run.ts";
 
 /**
  * THE COMPOSE RUNTIME's STAGES, opened through the engine's one `Automation` seam (`infra/automation.ts`):

@@ -1,12 +1,12 @@
-import { ignoredInputs } from "../providers/ignored-inputs.js";
-import { RESOURCE_CLOUDFLARE_TOKEN } from "../providers/dns/resource-token.js";
-import { loadCustomModules } from "./custom-load.js";
+import { ignoredInputs } from "../providers/ignored-inputs.ts";
+import { RESOURCE_CLOUDFLARE_TOKEN } from "../providers/dns/resource-token.ts";
+import { loadCustomModules } from "./custom-load.ts";
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import type { HostSpec } from "../schema/host.js";
-import type { ProgramOptions } from "../providers/context.js";
-import { buildHostProgram } from "../program.js";
-import type { ComposeHostFacts } from "../runtime/compose/host-spec.js";
+import type { HostSpec } from "../schema/host.ts";
+import type { ProgramOptions } from "../providers/context.ts";
+import { buildHostProgram } from "../host/program.ts";
+import type { ComposeHostFacts } from "../runtime/compose/host-spec.ts";
 
 /**
  * What the rendered entry's `run()` calls for a HOST (infra/workdir.ts). The

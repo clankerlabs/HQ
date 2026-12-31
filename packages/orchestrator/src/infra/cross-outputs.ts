@@ -1,5 +1,5 @@
-import { assertNoSecretOutputs } from "./policy.js";
-import type { OutputsStore, StoredOutputs } from "./outputs-store.js";
+import { assertNoSecretOutputs } from "./policy.ts";
+import type { OutputsStore, StoredOutputs } from "./outputs-store.ts";
 
 /**
  * Cross-app outputs (docs/environments.md, "Reading another app's outputs").

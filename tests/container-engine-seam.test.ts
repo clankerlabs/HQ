@@ -15,20 +15,21 @@
  *
  * When this refuses a change, route it through `runtime/compose/engine.ts`.
  */
-import { describe, it, expect } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { filesUnder } from "@clankerlabs/common/testing";
 
-const SRC = path.resolve(__dirname, "..", "packages", "orchestrator", "src");
+const SRC = path.resolve(
+  import.meta.dirname,
+  "..",
+  "packages",
+  "orchestrator",
+  "src",
+);
 const ADAPTER = path.join("runtime", "compose", "engine.ts");
-
-function* sources(dir = SRC): Generator<string> {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) yield* sources(p);
-    else if (e.name.endsWith(".ts")) yield p;
-  }
-}
 
 const rel = (p: string) => path.relative(SRC, p);
 const text = (p: string) => fs.readFileSync(p, "utf8");
@@ -40,13 +41,11 @@ const code = (s: string) =>
     .replace(/^\s*\/\/.*$/gm, "");
 
 describe("the container engine seam", () => {
-  const all = [...sources()];
+  const all = filesUnder(SRC, /\.ts$/);
 
   it("finds the modules this holds (a count of zero would hold nothing)", () => {
-    expect(all.length).toBeGreaterThan(100);
-    expect(
-      all.filter((p) => /child_process/.test(text(p))).length,
-    ).toBeGreaterThan(0);
+    assert.ok(all.length > 100);
+    assert.ok(all.filter((p) => /child_process/.test(text(p))).length > 0);
   });
 
   it("no module that spawns a process names the engine's program", () => {
@@ -55,19 +54,19 @@ describe("the container engine seam", () => {
       .filter((p) => /from\s+["'](node:)?child_process["']/.test(text(p)))
       .filter((p) => /["'`](docker|podman)["'`]/.test(code(text(p))))
       .map(rel);
-    expect(offenders).toEqual([]);
+    assert.deepEqual(offenders, []);
   });
 
   it("a module that hands a script to a shell binds the engine first", () => {
     const runners = all.filter((p) =>
       /\b(spawnScript|sshExec)\(/.test(code(text(p))),
     );
-    expect(runners.map(rel).sort()).toEqual([
+    assert.deepEqual(runners.map(rel).sort(), [
       path.join("transport", "local.ts"),
       path.join("transport", "ssh.ts"),
     ]);
     for (const p of runners)
-      expect(code(text(p))).toMatch(/withEngine\(\s*script\s*,/);
+      assert.match(code(text(p)), /withEngine\(\s*script\s*,/);
   });
 
   it("a target that is this machine carries the host's engine", () => {
@@ -83,7 +82,7 @@ describe("the container engine seam", () => {
         if (!/containerEngine:/.test(around)) bare.push(rel(p));
       }
     }
-    expect(seen).toBeGreaterThanOrEqual(3);
-    expect(bare).toEqual([]);
+    assert.ok(seen >= 3);
+    assert.deepEqual(bare, []);
   });
 });

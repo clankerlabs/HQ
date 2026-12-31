@@ -50,6 +50,12 @@ dns:
 access:
   provider: none
 
+image:
+  # Where this host's images come from: the namespace your own image pipeline pushes to, and the
+  # repository and branch whose signature the host accepts on them.
+  namespace: ghcr.io/acme
+  signedBy: acme/hq@main
+
 secrets:
   provider: orchestrator
   # What the folder makes for your apps reaches a container as a secret, by the name a repository asks for:

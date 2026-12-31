@@ -1,4 +1,4 @@
-import { STARTER_SCRIPT } from "../runtime/in-place/render.js";
+import { STARTER_SCRIPT } from "../runtime/in-place/render.ts";
 
 /** The GitHub workflow that proves the setup: it runs the repository's own script on a fresh runner. */
 export const CHECK_FILE = ".github/workflows/sandbox-setup.yml";

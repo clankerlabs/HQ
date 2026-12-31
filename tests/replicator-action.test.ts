@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { loadAction } from "./helpers/run-workflow-step";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { loadAction } from "./helpers/run-workflow-step.ts";
 
 /**
  * The `replicator` action a repository's rendered `replicas.yml` calls, one job per replica: it exports a
@@ -48,7 +50,7 @@ function git(cwd: string, args: string[], input?: string): string {
 /** The engine's four scripts as stand-ins that record their arguments and answer what the real ones print. */
 const STUB = `import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-const name = path.basename(process.argv[1], ".mjs");
+const name = path.basename(process.argv[1], ".ts");
 appendFileSync(process.env.STUB_LOG, JSON.stringify({ name, argv: process.argv.slice(2), token: process.env.CN_PUBLISH_TOKEN ?? null }) + "\\n");
 if (name === "publish")
   console.log(JSON.stringify(process.argv.includes("--dry-run") ? { status: "dry-run", commit: "c0ffee" } : { status: "published", commit: "c0ffee", tag: "v1.2.3" }));
@@ -56,13 +58,13 @@ if (name === "publish")
 
 /** A caller checked out at the tag, with the engine's scripts at `.factory/` and the replica's manifest. */
 function sandbox() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "replicator-action-"));
+  const dir = tempDir("replicator-action-");
   const put = (rel: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);
   };
   for (const s of ["export", "check", "notes", "publish"])
-    put(`.factory/packages/orchestrator/replicator/${s}.mjs`, STUB);
+    put(`.factory/packages/orchestrator/src/replicator/${s}.ts`, STUB);
   put(MANIFEST, "{}\n");
   put("README.md", "x\n");
   git(dir, ["init", "-q", "-b", "main"]);
@@ -135,61 +137,70 @@ const CALLER = {
 
 describe("the replicator action is a composite with one secret", () => {
   it("is composite and reads no secrets context", () => {
-    expect(doc.runs.using).toBe("composite");
-    expect(code).not.toMatch(/\bsecrets\./);
-    expect(code).not.toMatch(/id-token|permissions:/);
+    assert.equal(doc.runs.using, "composite");
+    assert.doesNotMatch(code, /\bsecrets\./);
+    assert.doesNotMatch(code, /id-token|permissions:/);
   });
 
   it("takes the state token as its one credential, an input no dispatch can carry", () => {
     const credentials = Object.keys(doc.inputs).filter((k) =>
       /token|secret|key|password|credential/i.test(k),
     );
-    expect(credentials).toEqual(["state-token"]);
+    assert.deepEqual(credentials, ["state-token"]);
     // it reaches exactly one step, as the environment of the step that reads the stored App
     const holders = steps.filter((s) =>
       JSON.stringify(s).includes("inputs.state-token"),
     );
-    expect(holders.map((s) => s.name)).toEqual([
-      "Read the App from the orchestrator store",
-    ]);
-    expect(holders[0]!.env).toMatchObject({
+    assert.deepEqual(
+      holders.map((s) => s.name),
+      ["Read the App from the orchestrator store"],
+    );
+    assertParts(holders[0]!.env, {
       REPLICATOR_STATE_TOKEN: "${{ inputs.state-token }}",
     });
     // never echoed, never written for a later step, never an argument of the verb
-    expect(holders[0]!.run).not.toMatch(
+    assert.doesNotMatch(
+      holders[0]!.run!,
       /REPLICATOR_STATE_TOKEN.*(GITHUB_ENV|GITHUB_OUTPUT)|echo[^\n]*REPLICATOR_STATE_TOKEN|--token/,
     );
   });
 
   it("uses only SHA-pinned actions, and installs nothing itself", () => {
     const uses = steps.map((s) => s.uses).filter((u): u is string => !!u);
-    expect(uses.map((u) => u.split("@")[0])).toEqual([
-      "actions/create-github-app-token",
-      "actions/create-github-app-token",
-    ]);
-    for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
+    assert.deepEqual(
+      uses.map((u) => u.split("@")[0]),
+      ["actions/create-github-app-token", "actions/create-github-app-token"],
+    );
+    for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/);
     // and each carries the version it is, in a comment, so a reviewer knows what the commit is
     for (const line of raw.split("\n").filter((l) => /^\s*uses:/.test(l)))
-      expect(line).toMatch(/@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
-    expect(raw).not.toMatch(
+      assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+    assert.doesNotMatch(
+      raw,
       /pulumi|curl[^\n]*\|\s*(sudo\s+)?(ba)?sh|npm |npx |pnpm install/i,
     );
   });
 
   it("every run step names bash, and no run body holds an expression", () => {
     for (const s of steps.filter((x) => x.run !== undefined)) {
-      expect({ step: s.name, shell: s.shell }).toEqual({
-        step: s.name,
-        shell: "bash",
-      });
+      assert.deepEqual(
+        { step: s.name, shell: s.shell },
+        {
+          step: s.name,
+          shell: "bash",
+        },
+      );
       const body = (s.run ?? "")
         .split("\n")
         .filter((l) => !/^\s*#/.test(l))
         .join("\n");
-      expect({ step: s.name, expr: /\$\{\{/.test(body) }).toEqual({
-        step: s.name,
-        expr: false,
-      });
+      assert.deepEqual(
+        { step: s.name, expr: /\$\{\{/.test(body) },
+        {
+          step: s.name,
+          expr: false,
+        },
+      );
     }
   });
 
@@ -197,77 +208,78 @@ describe("the replicator action is a composite with one secret", () => {
     const mints = steps.filter((s) =>
       s.uses?.startsWith("actions/create-github-app-token"),
     );
-    expect(mints.map((s) => s.id)).toEqual(["guard_token", "publish_token"]);
+    assert.deepEqual(
+      mints.map((s) => s.id),
+      ["guard_token", "publish_token"],
+    );
     for (const m of mints) {
-      expect(m.with).toMatchObject({
+      assertParts(m.with, {
         owner: "${{ steps.resolve.outputs.owner }}",
         repositories: "${{ steps.resolve.outputs.target }}",
       });
     }
     // The guard token only reads: contents (and the metadata GitHub always adds), no other permission.
-    expect(mints[0]!.with!["permission-contents"]).toBe("read");
-    expect(
+    assert.equal(mints[0]!.with!["permission-contents"], "read");
+    assert.deepEqual(
       Object.keys(mints[0]!.with!).filter((k) => k.startsWith("permission-")),
-    ).toEqual(["permission-contents"]);
+      ["permission-contents"],
+    );
     // The publish token carries the replicator App's permissions (docs/github-apps.md): contents, plus
     // workflows (the copy holds workflow files) and actions (dispatch and re-run), and a dry run asks
     // for neither of those two.
-    expect(mints[1]!.with!["permission-contents"]).toBe(
+    assert.equal(
+      mints[1]!.with!["permission-contents"],
       "${{ inputs.dry-run == 'true' && 'read' || 'write' }}",
     );
-    expect(mints[1]!.with!["permission-workflows"]).toBe(
+    assert.equal(
+      mints[1]!.with!["permission-workflows"],
       "${{ inputs.dry-run != 'true' && 'write' || '' }}",
     );
-    expect(mints[1]!.with!["permission-actions"]).toBe(
+    assert.equal(
+      mints[1]!.with!["permission-actions"],
       "${{ inputs.dry-run != 'true' && 'write' || '' }}",
     );
-    expect(
+    assert.deepEqual(
       Object.keys(mints[1]!.with!)
         .filter((k) => k.startsWith("permission-"))
         .sort(),
-    ).toEqual([
-      "permission-actions",
-      "permission-contents",
-      "permission-workflows",
-    ]);
+      ["permission-actions", "permission-contents", "permission-workflows"],
+    );
   });
 
   it("hands a minted token to git through the environment of two steps, and to no argument", () => {
     const holders = steps.filter((s) =>
       /steps\.(guard|publish)_token\.outputs\.token/.test(JSON.stringify(s)),
     );
-    expect(holders.map((s) => s.id)).toEqual(["guard", "publish"]);
+    assert.deepEqual(
+      holders.map((s) => s.id),
+      ["guard", "publish"],
+    );
     for (const h of holders)
-      expect(h.env).toMatchObject({
-        CN_PUBLISH_TOKEN: expect.stringMatching(/outputs\.token \}\}$/),
-      });
+      assert.match(h.env!.CN_PUBLISH_TOKEN!, /outputs\.token \}\}$/);
     // the helper reads it from the environment; it is never put in a URL or on a command line
-    expect(code).toContain('echo "password=$CN_PUBLISH_TOKEN"');
-    expect(code).not.toMatch(/https:\/\/[^\s"']*(@|\$CN_PUBLISH_TOKEN)/);
+    assert.ok(code.includes('echo "password=$CN_PUBLISH_TOKEN"'), code);
+    assert.doesNotMatch(code, /https:\/\/[^\s"']*(@|\$CN_PUBLISH_TOKEN)/);
     for (const h of holders)
-      expect(h.run).not.toMatch(/--(token|password)\b|-p \$CN/);
+      assert.doesNotMatch(h.run!, /--(token|password)\b|-p \$CN/);
   });
 
   it("runs the four verbs in order, after the guard, and publishes last", () => {
     const names = steps.map((s) => s.id ?? s.name);
     const at = (needle: string) =>
       steps.findIndex((s) => (s.name ?? "").startsWith(needle));
-    expect(at("Check the inputs")).toBe(0);
-    expect(at("Read the App")).toBeLessThan(
-      at("Does the replica already hold"),
-    );
-    expect(at("Does the replica already hold")).toBeLessThan(at("Export"));
-    expect(at("Export")).toBeLessThan(at("Check the copy"));
-    expect(at("Check the copy")).toBeLessThan(at("Write the release notes"));
+    assert.equal(at("Check the inputs"), 0);
+    assert.ok(at("Read the App") < at("Does the replica already hold"));
+    assert.ok(at("Does the replica already hold") < at("Export"));
+    assert.ok(at("Export") < at("Check the copy"));
+    assert.ok(at("Check the copy") < at("Write the release notes"));
     // the write token is minted after the long gate, so it cannot run out during it
-    expect(at("Write the release notes")).toBeLessThan(
-      at("Mint the publish token"),
-    );
-    expect(at("Mint the publish token")).toBeLessThan(at("Publish the copy"));
-    expect(names.at(-1)).toBe("report");
+    assert.ok(at("Write the release notes") < at("Mint the publish token"));
+    assert.ok(at("Mint the publish token") < at("Publish the copy"));
+    assert.equal(names.at(-1), "report");
     // everything after the guard is skipped when the target already holds the release
     for (const s of steps.slice(at("Export"), at("Report")))
-      expect(s.if).toContain("steps.guard.outputs.skip != 'true'");
+      assert.ok(s.if?.includes("steps.guard.outputs.skip != 'true'"), s.if);
   });
 });
 
@@ -277,8 +289,8 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
   it("names the owner and the target, and reads the tag's commit", () => {
     const { dir } = sandbox();
     const r = exec(resolve, dir, CALLER);
-    expect(r.status).toBe(0);
-    expect(r.outputs).toMatchObject({
+    assert.equal(r.status, 0);
+    assertParts(r.outputs, {
       owner: "Acme",
       target: "hq",
       repository: "Acme/hq",
@@ -286,7 +298,7 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
       remote: "https://github.com/Acme/hq.git",
       work: path.join(dir, "tmp", "replica-hq"),
     });
-    expect(r.outputs.sha).toBe(git(dir, ["rev-parse", "HEAD"]).trim());
+    assert.equal(r.outputs.sha, git(dir, ["rev-parse", "HEAD"]).trim());
   });
 
   it("takes the declared values: a closed list of keys, each a plain host or id", () => {
@@ -301,7 +313,7 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
         stateAccountId: "a".repeat(32),
       }),
     });
-    expect(ok.status).toBe(0);
+    assert.equal(ok.status, 0);
     for (const values of [
       '{"anythingElse":"x"}',
       '{"siteDomain":"a b"}',
@@ -312,12 +324,12 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
       "not json",
     ]) {
       const r = exec(resolve, dir, { ...CALLER, VALUES: values });
-      expect({ values, status: r.status }).toEqual({ values, status: 1 });
-      expect(r.out).toMatch(/values must be a JSON object of declared keys/);
+      assert.deepEqual({ values, status: r.status }, { values, status: 1 });
+      assert.match(r.out, /values must be a JSON object of declared keys/);
     }
   });
 
-  it.each([
+  for (const [_, change, message] of [
     [
       "a pull request",
       { GITHUB_EVENT_NAME: "pull_request" },
@@ -357,13 +369,14 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
       { MANIFEST: "replicas/other/manifest.json" },
       /is not in the checkout/,
     ],
-  ])("refuses %s", (_, change, message) => {
-    const { dir } = sandbox();
-    const r = exec(resolve, dir, { ...CALLER, ...change });
-    expect(r.status).not.toBe(0);
-    expect(r.out).toMatch(message);
-    expect(r.outputs.owner).toBeUndefined();
-  });
+  ] as const)
+    it(`refuses ${_}`, () => {
+      const { dir } = sandbox();
+      const r = exec(resolve, dir, { ...CALLER, ...change });
+      assert.notEqual(r.status, 0);
+      assert.match(r.out, message);
+      assert.equal(r.outputs.owner, undefined);
+    });
 
   it("refuses a tag whose commit is not on the default branch, before anything else of the checkout is read", () => {
     const { dir } = sandbox();
@@ -373,48 +386,48 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
     git(dir, ["commit", "-q", "-m", "feat: a commit nobody reviewed"]);
     git(dir, ["tag", "-a", "v1.2.4", "-m", "v1.2.4"]);
     const off = exec(resolve, dir, { ...CALLER, TAG: "v1.2.4" });
-    expect(off.status).not.toBe(0);
-    expect(off.out).toMatch(/is not an ancestor of main/);
-    expect(off.outputs.owner).toBeUndefined();
+    assert.notEqual(off.status, 0);
+    assert.match(off.out, /is not an ancestor of main/);
+    assert.equal(off.outputs.owner, undefined);
     // a trunk that is not in the checkout, or a name that is not a branch name, is refused too
     const { dir: fresh } = sandbox();
     const gone = exec(resolve, fresh, { ...CALLER, DEFAULT_BRANCH: "trunk" });
-    expect(gone.status).not.toBe(0);
-    expect(gone.out).toMatch(/default branch \(trunk\) is not in the checkout/);
+    assert.notEqual(gone.status, 0);
+    assert.match(gone.out, /default branch \(trunk\) is not in the checkout/);
     for (const branch of ["", "-x", "a b", "a;b"]) {
       const r = exec(resolve, fresh, { ...CALLER, DEFAULT_BRANCH: branch });
-      expect({ branch, status: r.status }).toEqual({ branch, status: 1 });
-      expect(r.out).toMatch(/default branch of this repository is not known/);
+      assert.deepEqual({ branch, status: r.status }, { branch, status: 1 });
+      assert.match(r.out, /default branch of this repository is not known/);
     }
   });
 
   it("checks the ancestry with git alone: the step runs no file of the checkout before it holds", () => {
     const body = resolve.run ?? "";
     const before = body.slice(0, body.indexOf("merge-base --is-ancestor"));
-    expect(before).not.toMatch(/\bnode\b|\bpnpm\b|\.factory\/|source\b.*\.sh/);
+    assert.doesNotMatch(before, /\bnode\b|\bpnpm\b|\.factory\/|source\b.*\.sh/);
   });
 
   it("refuses an engine checkout that has no replicator", () => {
     const { dir } = sandbox();
-    fs.rmSync(path.join(dir, ".factory/packages/orchestrator/replicator"), {
+    fs.rmSync(path.join(dir, ".factory/packages/orchestrator/src/replicator"), {
       recursive: true,
     });
     const r = exec(resolve, dir, CALLER);
-    expect(r.status).not.toBe(0);
-    expect(r.out).toContain("check the engine out first");
+    assert.notEqual(r.status, 0);
+    assert.ok(r.out.includes("check the engine out first"), r.out);
   });
 
   it("refuses a tag the checkout does not hold, and a checkout that is not at the tag", () => {
     const { dir } = sandbox();
     const missing = exec(resolve, dir, { ...CALLER, TAG: "v9.9.9" });
-    expect(missing.status).not.toBe(0);
-    expect(missing.out).toMatch(/not in the checkout/);
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.out, /not in the checkout/);
     fs.writeFileSync(path.join(dir, "later.txt"), "x\n");
     git(dir, ["add", "-A"]);
     git(dir, ["commit", "-q", "-m", "feat: after the release"]);
     const later = exec(resolve, dir, CALLER);
-    expect(later.status).not.toBe(0);
-    expect(later.out).toMatch(/not at v1\.2\.3/);
+    assert.notEqual(later.status, 0);
+    assert.match(later.out, /not at v1\.2\.3/);
   });
 
   describe("the loop guard that needs no credential", () => {
@@ -422,8 +435,8 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
       const { dir } = sandbox();
       for (const repository of ["source-org/source", "Source-Org/SOURCE"]) {
         const r = exec(resolve, dir, { ...CALLER, REPOSITORY: repository });
-        expect(r.status).not.toBe(0);
-        expect(r.out).toMatch(/is this repository/);
+        assert.notEqual(r.status, 0);
+        assert.match(r.out, /is this repository/);
       }
     });
 
@@ -436,8 +449,8 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
         JSON.stringify({ source: { tag: TAG, repository: "Acme/Hq" } }),
       );
       const r = exec(resolve, dir, CALLER);
-      expect(r.status).not.toBe(0);
-      expect(r.out).toMatch(/never published to an ancestor/);
+      assert.notEqual(r.status, 0);
+      assert.match(r.out, /never published to an ancestor/);
     });
 
     it("lets a copy publish to a repository its marker does not name, and says it is a link of a chain", () => {
@@ -450,8 +463,8 @@ describe("the replicator action, executed: the inputs and the loop guard", () =>
         }),
       );
       const r = exec(resolve, dir, CALLER);
-      expect(r.status).toBe(0);
-      expect(r.out).toMatch(/itself a copy/);
+      assert.equal(r.status, 0);
+      assert.match(r.out, /itself a copy/);
     });
   });
 });
@@ -504,8 +517,8 @@ describe("the replicator action, executed: what the target already holds", () =>
   it("goes on when the target does not hold the tag", () => {
     const { dir } = sandbox();
     const r = exec(guard, dir, env(target(dir)));
-    expect(r.status).toBe(0);
-    expect(r.outputs.skip).toBe("false");
+    assert.equal(r.status, 0);
+    assert.equal(r.outputs.skip, "false");
   });
 
   it("goes on for an empty target, the first release becoming its first commit", () => {
@@ -514,16 +527,16 @@ describe("the replicator action, executed: what the target already holds", () =>
     fs.mkdirSync(bare);
     git(bare, ["init", "-q", "--bare"]);
     const r = exec(guard, dir, env(`file://${bare}`));
-    expect(r.status).toBe(0);
-    expect(r.outputs.skip).toBe("false");
+    assert.equal(r.status, 0);
+    assert.equal(r.outputs.skip, "false");
   });
 
   it("skips a tag the target already holds as a release of this source: a re-run does nothing twice", () => {
     const { dir } = sandbox();
     const r = exec(guard, dir, env(target(dir, { release: TAG })));
-    expect(r.status).toBe(0);
-    expect(r.outputs.skip).toBe("true");
-    expect(r.out).toMatch(/already holds v1\.2\.3 as a release/);
+    assert.equal(r.status, 0);
+    assert.equal(r.outputs.skip, "true");
+    assert.match(r.out, /already holds v1\.2\.3 as a release/);
   });
 
   it("reports the release commit a skip found, only when it is the release on the target's main", () => {
@@ -531,8 +544,9 @@ describe("the replicator action, executed: what the target already holds", () =>
     const remote = target(dir, { release: TAG });
     const bare = remote.replace("file://", "");
     const held = exec(guard, dir, env(remote));
-    expect(held.outputs.skip).toBe("true");
-    expect(held.outputs.commit).toBe(
+    assert.equal(held.outputs.skip, "true");
+    assert.equal(
+      held.outputs.commit,
       git(bare, ["rev-parse", `refs/tags/${TAG}^{commit}`]).trim(),
     );
     // a branch-mode release has no commit on main, and a skip there reports none
@@ -542,7 +556,10 @@ describe("the replicator action, executed: what the target already holds", () =>
       branch,
       env(target(branch, { branches: [`upgrade/${TAG}`] }), { MODE: "branch" }),
     );
-    expect(branchHeld.outputs).toMatchObject({ skip: "true", commit: "" });
+    assertParts(branchHeld.outputs, {
+      skip: "true",
+      commit: "",
+    });
     // a release commit that is not on the target's main is a skip with no commit
     const { dir: odd } = sandbox();
     const oddRemote = target(odd, { plain: "v0.0.1" });
@@ -556,23 +573,23 @@ describe("the replicator action, executed: what the target already holds", () =>
     git(oddWork, ["tag", "-a", TAG, "-m", `release ${TAG}`]);
     git(oddWork, ["push", "-q", oddRemote, "side", `refs/tags/${TAG}`]);
     const later = exec(guard, odd, env(oddRemote));
-    expect(later.outputs).toMatchObject({ skip: "true", commit: "" });
-    expect(later.out).toMatch(/not as a release commit on its main/);
+    assertParts(later.outputs, { skip: "true", commit: "" });
+    assert.match(later.out, /not as a release commit on its main/);
   });
 
   it("REFUSES a tag the target holds as anything else: the source of this copy holds every tag of its own", () => {
     const { dir } = sandbox();
     const r = exec(guard, dir, env(target(dir, { plain: TAG })));
-    expect(r.status).not.toBe(0);
-    expect(r.out).toMatch(/never published to an ancestor/);
-    expect(r.outputs.skip).toBeUndefined();
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /never published to an ancestor/);
+    assert.equal(r.outputs.skip, undefined);
   });
 
   it("does not take another tag's release for this one", () => {
     const { dir } = sandbox();
     const r = exec(guard, dir, env(target(dir, { release: "v1.2.30" })));
-    expect(r.status).toBe(0);
-    expect(r.outputs.skip).toBe("false");
+    assert.equal(r.status, 0);
+    assert.equal(r.outputs.skip, "false");
     // and a tag that only looks like it (the dot is a dot) is not this release either
     const { dir: other } = sandbox();
     const odd = exec(
@@ -580,7 +597,7 @@ describe("the replicator action, executed: what the target already holds", () =>
       other,
       env(target(other, { release: "v1x2.3" }), { TAG: "v1.2.3" }),
     );
-    expect(odd.outputs.skip).toBe("false");
+    assert.equal(odd.outputs.skip, "false");
   });
 
   it("in branch mode skips a target that holds upgrade/<tag>, and goes on otherwise", () => {
@@ -590,17 +607,17 @@ describe("the replicator action, executed: what the target already holds", () =>
       dir,
       env(target(dir, { branches: [`upgrade/${TAG}`] }), { MODE: "branch" }),
     );
-    expect(held.outputs.skip).toBe("true");
+    assert.equal(held.outputs.skip, "true");
     const { dir: fresh } = sandbox();
     const none = exec(guard, fresh, env(target(fresh), { MODE: "branch" }));
-    expect(none.outputs.skip).toBe("false");
+    assert.equal(none.outputs.skip, "false");
   });
 
   it("fails, and says why, for a target it cannot read", () => {
     const { dir } = sandbox();
     const r = exec(guard, dir, env(`file://${dir}/missing.git`));
-    expect(r.status).not.toBe(0);
-    expect(r.out).toMatch(/could not be read/);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /could not be read/);
   });
 });
 
@@ -650,40 +667,39 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
       dir,
       base(dir, { replicatorAppId: "12345\n", replicatorAppPrivateKey: KEY }),
     );
-    expect(r.status).toBe(0);
-    expect(r.outputs.id).toBe("12345");
-    expect(r.outputs.private_key).toBe(KEY);
+    assert.equal(r.status, 0);
+    assert.equal(r.outputs.id, "12345");
+    assert.equal(r.outputs.private_key, KEY);
     // the stage and the config are the caller's; the verb is the engine's
     const calls = fs
       .readFileSync(path.join(dir, "engine.log"), "utf8")
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l) as string[]);
-    expect(calls.map((c) => c[3])).toEqual([
-      "replicatorAppId",
-      "replicatorAppPrivateKey",
-    ]);
+    assert.deepEqual(
+      calls.map((c) => c[3]),
+      ["replicatorAppId", "replicatorAppPrivateKey"],
+    );
     for (const c of calls) {
-      expect(c.slice(0, 2)).toEqual(["infra", "secrets"]);
-      expect(c).toEqual(
-        expect.arrayContaining([
-          "--stage",
-          "production",
-          "--config",
-          CONFIG_PATH,
-        ]),
+      assert.deepEqual(c.slice(0, 2), ["infra", "secrets"]);
+      assert.deepEqual(
+        ["--stage", "production", "--config", CONFIG_PATH].filter(
+          (x) => !c.includes(x),
+        ),
+        [],
       );
     }
     // the key is in a step output, never in the job log, and the state token is nowhere in the output
     // the verb's own mask lines reach the runner (stdout is not discarded); every other line stays free of the key
-    expect(r.out).toContain("::add-mask::-----BEGIN KEY-----");
-    expect(
-      r.out
+    assert.ok(r.out.includes("::add-mask::-----BEGIN KEY-----"), r.out);
+    assert.ok(
+      !r.out
         .split("\n")
         .filter((l) => !l.startsWith("::add-mask::"))
-        .join("\n"),
-    ).not.toContain("BEGIN KEY");
-    expect(r.raw).not.toContain("state-token-value");
+        .join("\n")
+        .includes("BEGIN KEY"),
+    );
+    assert.ok(!r.raw.includes("state-token-value"), r.raw);
   });
 
   it("refuses a config that is a file of the tag's own tree: it is loaded with the state token", () => {
@@ -698,10 +714,10 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
       ...base(dir, { replicatorAppId: "1", replicatorAppPrivateKey: KEY }),
       CONFIG: "orchestrator.config.ts",
     });
-    expect(r.status).not.toBe(0);
-    expect(r.out).toMatch(/is a file of the tag's tree/);
-    expect(r.outputs.id).toBeUndefined();
-    expect(fs.existsSync(path.join(dir, "engine.log"))).toBe(false);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /is a file of the tag's tree/);
+    assert.equal(r.outputs.id, undefined);
+    assert.equal(fs.existsSync(path.join(dir, "engine.log")), false);
   });
 
   it("refuses a config that is not there", () => {
@@ -714,8 +730,8 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
       ...base(dir, { replicatorAppId: "1", replicatorAppPrivateKey: KEY }),
       CONFIG: "default-branch/orchestrator.config.ts",
     });
-    expect(r.status).not.toBe(0);
-    expect(r.out).toMatch(/is not there/);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /is not there/);
   });
 
   it("reads the current names only: an App stored under any other name is not configured", () => {
@@ -725,19 +741,22 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
       dir,
       base(dir, { distributionAppId: "777", distributionAppPrivateKey: KEY }),
     );
-    expect(r.status).not.toBe(0);
-    expect(r.out).toContain("replicatorAppId is not stored");
-    expect(r.outputs.id).toBeUndefined();
+    assert.notEqual(r.status, 0);
+    assert.ok(r.out.includes("replicatorAppId is not stored"), r.out);
+    assert.equal(r.outputs.id, undefined);
   });
 
   it("fails, naming the command that stores it, when no App is stored", () => {
     const { dir } = sandbox();
     const r = exec(app, dir, base(dir, {}));
-    expect(r.status).not.toBe(0);
-    expect(r.out).toContain(
-      "hq setup app link --purpose replicator --repository Acme/hq",
+    assert.notEqual(r.status, 0);
+    assert.ok(
+      r.out.includes(
+        "hq setup app link --purpose replicator --repository Acme/hq",
+      ),
+      r.out,
     );
-    expect(r.outputs.id).toBeUndefined();
+    assert.equal(r.outputs.id, undefined);
   });
 
   it("fails without the state credential, and for an id that is not a number", () => {
@@ -746,15 +765,15 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
       ...base(dir, { replicatorAppId: "1", replicatorAppPrivateKey: KEY }),
       REPLICATOR_STATE_TOKEN: "",
     });
-    expect(none.status).not.toBe(0);
-    expect(none.out).toMatch(/needs the state credential/);
+    assert.notEqual(none.status, 0);
+    assert.match(none.out, /needs the state credential/);
     const bad = exec(
       app,
       dir,
       base(dir, { replicatorAppId: "abc", replicatorAppPrivateKey: KEY }),
     );
-    expect(bad.status).not.toBe(0);
-    expect(bad.out).toMatch(/not a number/);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.out, /not a number/);
   });
 
   it("leaves no value on the runner's disk", () => {
@@ -764,9 +783,10 @@ console.log("secret " + name + " written to " + a[a.indexOf("--out") + 1]);
       dir,
       base(dir, { replicatorAppId: "1", replicatorAppPrivateKey: KEY }),
     );
-    expect(
+    assert.deepEqual(
       fs.readdirSync(path.join(dir, "tmp")).filter((f) => /app/.test(f)),
-    ).toEqual([]);
+      [],
+    );
   });
 });
 
@@ -793,7 +813,7 @@ describe("the replicator action, executed: export, gate, notes, publish", () => 
       ...CALLER,
       VALUES,
     });
-    expect(resolved.status).toBe(0);
+    assert.equal(resolved.status, 0);
     const common = {
       STUB_LOG: log,
       ENGINE: ".factory",
@@ -823,65 +843,73 @@ describe("the replicator action, executed: export, gate, notes, publish", () => 
 
   it("exports the tag's commit for the target's owner, and the copy's repository name", () => {
     const { log, results } = run();
-    expect(results.map((r) => r.status)).toEqual([0, 0, 0, 0]);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      [0, 0, 0, 0],
+    );
     const [exp] = read(log);
-    expect(exp!.name).toBe("export");
-    expect(exp!.argv).toEqual(
-      expect.arrayContaining(["--tag", TAG, "--owner", "Acme", "--name", "hq"]),
+    assert.equal(exp!.name, "export");
+    assert.deepEqual(
+      ["--tag", TAG, "--owner", "Acme", "--name", "hq"].filter(
+        (x) => !exp!.argv.includes(x),
+      ),
+      [],
     );
-    expect(exp!.argv).toEqual(
-      expect.arrayContaining(["--owner-name", "Acme Labs"]),
+    assert.deepEqual(
+      ["--owner-name", "Acme Labs"].filter((x) => !exp!.argv.includes(x)),
+      [],
     );
-    expect(exp!.argv[exp!.argv.indexOf("--manifest") + 1]).toBe(MANIFEST);
+    assert.equal(exp!.argv[exp!.argv.indexOf("--manifest") + 1], MANIFEST);
     // the revision is a commit, never a branch name
-    expect(exp!.argv[exp!.argv.indexOf("--rev") + 1]).toMatch(/^[0-9a-f]{40}$/);
+    assert.match(exp!.argv[exp!.argv.indexOf("--rev") + 1]!, /^[0-9a-f]{40}$/);
   });
 
   it("lifts exactly the declared values for the target, in the gate, the notes and the publish", () => {
     const { log } = run();
     const calls = read(log);
-    expect(calls.map((c) => c.name)).toEqual([
-      "export",
-      "check",
-      "notes",
-      "publish",
-    ]);
+    assert.deepEqual(
+      calls.map((c) => c.name),
+      ["export", "check", "notes", "publish"],
+    );
     for (const c of calls.slice(1)) {
       const lifted = c.argv
         .map((a, i) => (a === "--allow-value" ? c.argv[i + 1] : undefined))
         .filter(Boolean)
         .sort();
-      expect({ verb: c.name, lifted }).toEqual({
-        verb: c.name,
-        lifted: [
-          "1234567890abcdef1234567890abcdef",
-          "acme-app",
-          "acme-docs",
-          "app.acme.org",
-          "docs.acme.org",
-        ],
-      });
+      assert.deepEqual(
+        { verb: c.name, lifted },
+        {
+          verb: c.name,
+          lifted: [
+            "1234567890abcdef1234567890abcdef",
+            "acme-app",
+            "acme-docs",
+            "app.acme.org",
+            "docs.acme.org",
+          ],
+        },
+      );
       // every verb reads the replica's own manifest, never the default one
-      expect({
-        verb: c.name,
-        manifest: c.argv[c.argv.indexOf("--manifest") + 1],
-      }).toEqual({
-        verb: c.name,
-        manifest: MANIFEST,
-      });
+      assert.deepEqual(
+        {
+          verb: c.name,
+          manifest: c.argv[c.argv.indexOf("--manifest") + 1],
+        },
+        {
+          verb: c.name,
+          manifest: MANIFEST,
+        },
+      );
     }
     // the gate runs the copy's own checks, against this repository's names, for this owner only
     const gate = calls[1]!.argv;
-    expect(gate).toEqual(
-      expect.arrayContaining([
-        "--run",
-        "--source",
-        ".",
-        "--target-owner",
-        "Acme",
-      ]),
+    assert.deepEqual(
+      ["--run", "--source", ".", "--target-owner", "Acme"].filter(
+        (x) => !gate.includes(x),
+      ),
+      [],
     );
-    expect(gate).not.toContain("--keep-going");
+    assert.ok(!gate.includes("--keep-going"));
   });
 
   it("renders the copy with the declared values: the export takes each as --value, and none when none are declared", () => {
@@ -890,7 +918,7 @@ describe("the replicator action, executed: export, gate, notes, publish", () => 
       .map((a, i) => (a === "--value" ? withValues.argv[i + 1] : undefined))
       .filter(Boolean)
       .sort();
-    expect(declared).toEqual([
+    assert.deepEqual(declared, [
       "appDomain=app.acme.org",
       "appPagesProject=acme-app",
       "pagesProject=acme-docs",
@@ -901,21 +929,21 @@ describe("the replicator action, executed: export, gate, notes, publish", () => 
     const none = read(run({ VALUES: "{}" }).log).find(
       (c) => c.name === "export",
     )!;
-    expect(none.argv).not.toContain("--value");
+    assert.ok(!none.argv.includes("--value"));
   });
 
   it("passes no allow-value when the replica declares none", () => {
     const { log } = run({ VALUES: "{}" });
-    for (const c of read(log)) expect(c.argv).not.toContain("--allow-value");
+    for (const c of read(log)) assert.ok(!c.argv.includes("--allow-value"));
   });
 
   it("publishes with the token in the environment and never in an argument, and honours the mode", () => {
     const { log } = run({ MODE: "branch" });
     const pub = read(log).find((c) => c.name === "publish")!;
-    expect(pub.token).toBe("minted-token");
-    expect(pub.argv.join(" ")).not.toContain("minted-token");
-    expect(pub.argv).toEqual(
-      expect.arrayContaining([
+    assert.equal(pub.token, "minted-token");
+    assert.ok(!pub.argv.join(" ").includes("minted-token"));
+    assert.deepEqual(
+      [
         "--tag",
         TAG,
         "--remote",
@@ -924,34 +952,33 @@ describe("the replicator action, executed: export, gate, notes, publish", () => 
         "branch",
         "--owner",
         "Acme",
-      ]),
+      ].filter((x) => !pub.argv.includes(x)),
+      [],
     );
-    expect(pub.argv).not.toContain("--dry-run");
+    assert.ok(!pub.argv.includes("--dry-run"));
   });
 
   it("a dry run passes --dry-run and records what the publish said", () => {
     const { dir, results, log } = run({ DRY_RUN: "true" });
     const pub = read(log).find((c) => c.name === "publish")!;
-    expect(pub.argv).toContain("--dry-run");
-    expect(results[3]!.outputs).toMatchObject({
+    assert.ok(pub.argv.includes("--dry-run"));
+    assertParts(results[3]!.outputs, {
       status: "dry-run",
       commit: "c0ffee",
     });
     // the Check steps ran in the dry run too: only the push is skipped
-    expect(read(log).map((c) => c.name)).toEqual([
-      "export",
-      "check",
-      "notes",
-      "publish",
-    ]);
-    expect(fs.existsSync(dir)).toBe(true);
+    assert.deepEqual(
+      read(log).map((c) => c.name),
+      ["export", "check", "notes", "publish"],
+    );
+    assert.equal(fs.existsSync(dir), true);
   });
 
   it("refuses a publish that answers no known status", () => {
     const { dir, log } = sandbox();
     const publish = path.join(
       dir,
-      ".factory/packages/orchestrator/replicator/publish.mjs",
+      ".factory/packages/orchestrator/src/replicator/publish.ts",
     );
     fs.writeFileSync(
       publish,
@@ -969,7 +996,7 @@ describe("the replicator action, executed: export, gate, notes, publish", () => 
       DRY_RUN: "false",
       CN_PUBLISH_TOKEN: "t",
     });
-    expect(r.status).not.toBe(0);
+    assert.notEqual(r.status, 0);
   });
 });
 
@@ -990,19 +1017,23 @@ describe("the replicator action, executed: the report", () => {
 
   it("says skipped when the guard skipped, and what the publish said otherwise", () => {
     const { dir } = sandbox();
-    expect(exec(report, dir, env({ SKIPPED: "true" })).outputs.status).toBe(
+    assert.equal(
+      exec(report, dir, env({ SKIPPED: "true" })).outputs.status,
       "skipped",
     );
-    expect(
+    assertParts(
       exec(report, dir, env({ STATUS: "published", COMMIT: "abc" })).outputs,
-    ).toMatchObject({ status: "published", commit: "abc" });
+      { status: "published", commit: "abc" },
+    );
     // a skip made no commit of its own: it reports the release commit the guard found on the target
-    expect(
+    assertParts(
       exec(report, dir, env({ SKIPPED: "true", FOUND_COMMIT: "f".repeat(40) }))
         .outputs,
-    ).toMatchObject({ status: "skipped", commit: "f".repeat(40) });
-    expect(
+      { status: "skipped", commit: "f".repeat(40) },
+    );
+    assertParts(
       exec(report, dir, env({ SKIPPED: "true", COMMIT: "stale" })).outputs,
-    ).toMatchObject({ status: "skipped", commit: "" });
+      { status: "skipped", commit: "" },
+    );
   });
 });

@@ -1,9 +1,9 @@
 # Recorded MCP clients
 
 What a real MCP client sends to `coordinator mcp` (the pod's `factory-gateway mcp`) when it connects,
-one JSON-RPC line per line, byte for byte as the client wrote it. `test/mcp.test.mjs` replays each file
+one JSON-RPC line per line, byte for byte as the client wrote it. `test/mcp.test.ts` replays each file
 against the real server and checks every answer against the official schema of the revision the client
-named; the harness's own requests (`test/mcp-harness.mjs`) are written this repository's way, so only a
+named; the harness's own requests (`test/mcp-harness.ts`) are written this repository's way, so only a
 recording shows that the real client is answered.
 
 - `claude-code.jsonl`: Claude Code 2.1.351, the version `images/features/src/claude-code/devcontainer-feature.json` pins in

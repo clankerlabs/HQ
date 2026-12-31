@@ -1,15 +1,18 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ResolvedManifest } from "../../src/schema/resolved.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import type { ResolvedManifest } from "../../src/schema/resolved.ts";
 import {
   hookReportScript,
   hookWarnings,
   parseHookReport,
-} from "../../src/container/verify.js";
-import { SUDO_SHIM } from "../helpers/sudo-shim.js";
-import { containerConfig } from "../helpers/container-config.js";
+} from "../../src/container/hook-report.ts";
+import { SUDO_SHIM } from "../helpers/sudo-shim.ts";
+import { containerConfig } from "../helpers/container-config.ts";
 
 /**
  * The lifecycle-hook report: a NON-fatal hook that fails must not be only a
@@ -24,7 +27,7 @@ import { containerConfig } from "../helpers/container-config.js";
  * one fatal hook), and the rendered host-side reader script against a
  * `docker` stub that `cat`s the files the first half wrote.
  */
-const ROOT = path.resolve(__dirname, "..", "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..", "..");
 const ENTRYPOINT = path.join(ROOT, "images", "entrypoint.sh");
 const haveJq = spawnSync("jq", ["--version"]).status === 0;
 const bashIt = haveJq ? it : it.skip;
@@ -38,7 +41,7 @@ async function fixture(hooks: {
   m.access.tailscale!.hostname = "dev-alice";
   m.coordination!.actorLabel = "dev-alice";
   m.hooks.provision = hooks.provision as ResolvedManifest["hooks"]["provision"];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-hook-report-"));
+  const dir = tempDir("factory-hook-report-");
   const manifest = path.join(dir, "manifest.json");
   fs.writeFileSync(manifest, JSON.stringify(m, null, 2));
   const repo = path.join(dir, "repo");
@@ -92,11 +95,15 @@ describe("images/entrypoint.sh run_hooks: the hook report", () => {
         ],
       });
       const r = runHooks(f);
-      expect(r.code).toBe(0);
-      expect(r.err).toContain(
-        "hook 'seed marketplace registry' failed (non-fatal, exit 7",
+      assert.equal(r.code, 0);
+      assert.ok(
+        r.err.includes(
+          "hook 'seed marketplace registry' failed (non-fatal, exit 7",
+        ),
+        r.err,
       );
-      expect(fs.readFileSync(path.join(f.run, "hooks.tsv"), "utf8")).toBe(
+      assert.equal(
+        fs.readFileSync(path.join(f.run, "hooks.tsv"), "utf8"),
         [
           "provision\tfine\tok\t0",
           "provision\tseed marketplace registry\tfailed\t7",
@@ -106,13 +113,14 @@ describe("images/entrypoint.sh run_hooks: the hook report", () => {
       );
       const logs = fs.readdirSync(path.join(f.run, "hooks")).sort();
       // Only the failed hook's log survives, trimmed to the last N lines.
-      expect(logs).toEqual(["provision-1.log"]);
-      expect(
+      assert.deepEqual(logs, ["provision-1.log"]);
+      assert.equal(
         fs.readFileSync(path.join(f.run, "hooks", "provision-1.log"), "utf8"),
-      ).toBe("line2\nline3\nFatal: 404\n");
+        "line2\nline3\nFatal: 404\n",
+      );
       // The hook's output still reached the container log.
-      expect(r.out).toContain("hello-from-fine");
-      expect(r.out).toContain("line1");
+      assert.ok(r.out.includes("hello-from-fine"), r.out);
+      assert.ok(r.out.includes("line1"), r.out);
 
       const fatal = await fixture({
         provision: [
@@ -122,10 +130,14 @@ describe("images/entrypoint.sh run_hooks: the hook report", () => {
         ],
       });
       const fr = runHooks(fatal);
-      expect(fr.code).not.toBe(0);
-      expect(fr.err).toContain("hook 'must' failed (.hooks.provision, exit 2)");
-      expect(fr.out).not.toContain("never-ran");
-      expect(fs.readFileSync(path.join(fatal.run, "hooks.tsv"), "utf8")).toBe(
+      assert.notEqual(fr.code, 0);
+      assert.ok(
+        fr.err.includes("hook 'must' failed (.hooks.provision, exit 2)"),
+        fr.err,
+      );
+      assert.ok(!fr.out.includes("never-ran"), fr.out);
+      assert.equal(
+        fs.readFileSync(path.join(fatal.run, "hooks.tsv"), "utf8"),
         "provision\tok\tok\t0\nprovision\tmust\tfailed\t2\n",
       );
     },
@@ -136,7 +148,7 @@ describe("verify: the report read back and turned into warnings", () => {
   bashIt(
     "the rendered reader script, against a docker stub serving the files, yields one warning per failed hook with the tail indented",
     () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hook-reader-"));
+      const dir = tempDir("hook-reader-");
       const run = path.join(dir, "run");
       fs.mkdirSync(path.join(run, "hooks"), { recursive: true });
       fs.writeFileSync(
@@ -181,35 +193,44 @@ cat "$f"
         ["-c", hookReportScript(["dev-alice-web-1", "dev-alice-api-1"])],
         { env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" },
       );
-      expect(r.status).toBe(0);
+      assert.equal(r.status, 0);
       const results = parseHookReport(r.stdout);
-      expect(
+      assert.deepEqual(
         results.map((x) => [x.container, x.list, x.name, x.ok, x.exit]),
-      ).toEqual([
-        ["dev-alice-web-1", "postClone", "link", true, 0],
-        ["dev-alice-web-1", "provision", "migrate", true, 0],
-        ["dev-alice-web-1", "provision", "seed marketplace registry", false, 1],
-        ["dev-alice-web-1", "provision", "publish base layer", false, 1],
-        ["dev-alice-web-1", "provision", "prod-boot check", true, 0],
-      ]);
-      expect(results[2]!.tail).toBe(
+        [
+          ["dev-alice-web-1", "postClone", "link", true, 0],
+          ["dev-alice-web-1", "provision", "migrate", true, 0],
+          [
+            "dev-alice-web-1",
+            "provision",
+            "seed marketplace registry",
+            false,
+            1,
+          ],
+          ["dev-alice-web-1", "provision", "publish base layer", false, 1],
+          ["dev-alice-web-1", "provision", "prod-boot check", true, 0],
+        ],
+      );
+      assert.equal(
+        results[2]!.tail,
         "[Seed] Starting marketplace → R2 seed\n[Seed] Fatal: TypeError: fetch failed",
       );
-      expect(results[3]!.tail).toBeUndefined();
-      expect(hookWarnings(results)).toEqual([
+      assert.equal(results[3]!.tail, undefined);
+      assert.deepEqual(hookWarnings(results), [
         "dev-alice-web-1: hook 'seed marketplace registry' (hooks.provision) failed non-fatally (exit 1) — the container is up without it\n    [Seed] Starting marketplace → R2 seed\n    [Seed] Fatal: TypeError: fetch failed",
         "dev-alice-web-1: hook 'publish base layer' (hooks.provision) failed non-fatally (exit 1) — the container is up without it",
       ]);
       // A container with no report (nothing ran, or an older image) is no warning.
-      expect(
+      assert.deepEqual(
         parseHookReport("factory-hooks x begin\nfactory-hooks x end\n"),
-      ).toEqual([]);
+        [],
+      );
     },
   );
 
   it("refuses a container name it would word-split", () => {
-    expect(() => hookReportScript(["dev alice"])).toThrow(
-      "not a container name",
-    );
+    assert.throws(() => hookReportScript(["dev alice"]), {
+      message: /not a container name/,
+    });
   });
 });

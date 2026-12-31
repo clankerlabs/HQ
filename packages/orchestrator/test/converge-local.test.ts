@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { renderConverge } from "../src/host/converge.js";
-import { readHostFiles } from "../src/host/files.js";
-import { ENGINE_IMAGE_LABEL } from "../src/host/layout.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { renderConverge } from "../src/host/converge.ts";
+import { readHostFiles } from "../src/host/files.ts";
+import { ENGINE_IMAGE_LABEL } from "../src/host/layout.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
+import { REPO_ROOT, localHost } from "./helpers/specs.ts";
 
 /**
  * The converge of a host that is someone's own machine (`transport.provider: local`): the engine
@@ -13,19 +15,6 @@ import { REPO_ROOT } from "./helpers/specs.js";
  * restart, no kernel setting, no firewall, and only the engine's own images are ever pruned.
  */
 const files = readHostFiles(REPO_ROOT);
-const thisMachine = (over: Record<string, unknown> = {}) =>
-  HostSpecSchema.parse({
-    id: "local",
-    namePrefix: "local",
-    machine: { provider: "existing" },
-    runtime: "compose",
-    transport: { provider: "local" },
-    ingress: { provider: "none" },
-    access: { provider: "none" },
-    secrets: { provider: "orchestrator" },
-    state: { backend: "file" },
-    ...over,
-  } as HostSpecInput);
 
 /** The commands alone: comments of the shipped files may name a server's paths. */
 const commands = (text: string) =>
@@ -36,7 +25,7 @@ const commands = (text: string) =>
     .replaceAll("${FACTORY_HOST_DIR:-/opt/factory}", "${FACTORY_HOST_DIR}");
 
 describe("the converge of a machine the engine does not own", () => {
-  const full = renderConverge({ spec: thisMachine(), ...files });
+  const full = renderConverge({ spec: localHost(), ...files });
   const script = commands(full);
 
   it("installs nothing and restarts nothing", () => {
@@ -50,56 +39,61 @@ describe("the converge of a machine the engine does not own", () => {
       "tailscale",
       "sysbox",
     ])
-      expect(script).not.toContain(word);
+      assert.ok(!script.includes(word), script);
   });
 
   it("sets no kernel setting and writes no firewall", () => {
-    expect(script).not.toMatch(/\bsysctl\b/);
-    expect(script).not.toContain("/etc/sysctl.d");
-    expect(script).not.toMatch(/\b(ufw|nft|iptables)\b/);
+    assert.doesNotMatch(script, /\bsysctl\b/);
+    assert.ok(!script.includes("/etc/sysctl.d"), script);
+    assert.doesNotMatch(script, /\b(ufw|nft|iptables)\b/);
   });
 
   it("prunes only the engine's own images", () => {
     const prunes = script
       .split("\n")
       .filter((l) => /docker (image|system) prune/.test(l));
-    expect(prunes.length).toBeGreaterThan(0);
+    assert.ok(prunes.length > 0);
     for (const line of prunes)
-      expect(line).toContain(`--filter "label=${ENGINE_IMAGE_LABEL}"`);
-    expect(script).not.toMatch(
+      assert.ok(line.includes(`--filter "label=${ENGINE_IMAGE_LABEL}"`), line);
+    assert.doesNotMatch(
+      script,
       /docker (system|volume|container|network) prune/,
     );
   });
 
   it("checks the container engine, refuses user-id remapping, and keeps its files in the host's folder", () => {
-    expect(script).toContain("if ! docker version >/dev/null 2>&1; then");
-    expect(script).toContain('if [ "$USERNS_NOW" != off ]; then');
-    expect(script).toMatch(/^DIR='\/.+\/hq\/hosts\/local'$/m);
-    expect(script).not.toContain("/opt/factory");
-    expect(script).toContain('df -Pm "$DIR"');
+    assert.ok(
+      script.includes("if ! docker version >/dev/null 2>&1; then"),
+      script,
+    );
+    assert.ok(script.includes('if [ "$USERNS_NOW" != off ]; then'), script);
+    assert.match(script, /^DIR='\/.+\/hq\/hosts\/local'$/m);
+    assert.ok(!script.includes("/opt/factory"), script);
+    assert.ok(script.includes('df -Pm "$DIR"'), script);
   });
 
   it("starts no Traefik and makes no network: those are resources of the host's stack", () => {
     // runtime/compose/host.ts declares them (test/runtime-compose-program.test.ts).
-    expect(script).not.toMatch(/docker compose\b.*\bup\b/);
-    expect(script).not.toContain("docker network create");
-    expect(script).not.toContain("traefik.yml");
+    assert.doesNotMatch(script, /docker compose\b.*\bup\b/);
+    assert.ok(!script.includes("docker network create"), script);
+    assert.ok(!script.includes("traefik.yml"), script);
   });
 
   it("publishes nothing at all: Traefik's one port is on the loopback, in the host's stack", () => {
-    expect(full).not.toMatch(/^\s*- "?(?:[\d.]+:)?\d+:\d+/m);
-    expect(full).not.toMatch(/\s-p\s+\d/);
+    assert.doesNotMatch(full, /^\s*- "?(?:[\d.]+:)?\d+:\d+/m);
+    assert.doesNotMatch(full, /\s-p\s+\d/);
   });
 
   it("leaves a pod nothing to publish: Traefik is its one way in, on every host", () => {
     // The pod compose has no `ports:` key on any host (the pod model has no published port and the
     // compose renderer writes none), so on a
     // host that is this machine the loopback Traefik of the host's stack is the only listener the engine opens.
-    const golden = path.join(__dirname, "fixtures", "golden");
+    const golden = path.join(import.meta.dirname, "fixtures", "golden");
     for (const f of fs
       .readdirSync(golden)
       .filter((n) => n.endsWith(".compose.yml")))
-      expect(fs.readFileSync(path.join(golden, f), "utf8")).not.toMatch(
+      assert.doesNotMatch(
+        fs.readFileSync(path.join(golden, f), "utf8"),
         /^\s*ports:/m,
       );
     for (const f of [
@@ -107,9 +101,13 @@ describe("the converge of a machine the engine does not own", () => {
       ["pod", "build.ts"],
       ["runtime", "compose", "render.ts"],
     ])
-      expect(
-        fs.readFileSync(path.join(__dirname, "..", "src", ...f), "utf8"),
-      ).not.toMatch(/\bports:\s*\[/);
+      assert.doesNotMatch(
+        fs.readFileSync(
+          path.join(import.meta.dirname, "..", "src", ...f),
+          "utf8",
+        ),
+        /\bports:\s*\[/,
+      );
   });
 
   it("keeps port 80 when a tunnel is what reaches the machine", () => {
@@ -125,33 +123,38 @@ describe("the converge of a machine the engine does not own", () => {
       },
       dns: { provider: "cloudflare", zones: ["acme.example"] },
       access: { provider: "none" },
+      image: { namespace: "localhost/hq" },
       secrets: { provider: "orchestrator" },
       state: { backend: "file" },
     });
-    expect(r.error?.issues.map((i) => i.path.join("."))).toEqual([
-      "transport.local.port",
-    ]);
+    assert.deepEqual(
+      r.error?.issues.map((i) => i.path.join(".")),
+      ["transport.local.port"],
+    );
   });
 
   it("is a valid shell script", () => {
     const r = spawnSync("bash", ["-n"], { input: full, encoding: "utf8" });
-    expect(r.stderr).toBe("");
-    expect(r.status).toBe(0);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 0);
   });
 
   it("refuses a Sysbox install", () => {
-    expect(() =>
-      renderConverge({ spec: thisMachine(), ...files, sysbox: true }),
-    ).toThrow(/installs nothing on a machine it does not own/);
+    assert.throws(
+      () => renderConverge({ spec: localHost(), ...files, sysbox: true }),
+      { message: /installs nothing on a machine it does not own/ },
+    );
   });
 
   it("names Podman as the reason when the engine is Podman: sysbox is Docker's", () => {
-    expect(() =>
-      renderConverge({
-        spec: { ...thisMachine(), containerEngine: "podman" },
-        ...files,
-        sysbox: true,
-      }),
-    ).toThrow(/`--sysbox`: sysbox is not available under Podman/);
+    assert.throws(
+      () =>
+        renderConverge({
+          spec: { ...localHost(), containerEngine: "podman" },
+          ...files,
+          sysbox: true,
+        }),
+      { message: /`--sysbox`: sysbox is not available under Podman/ },
+    );
   });
 });

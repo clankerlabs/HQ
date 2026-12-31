@@ -28,7 +28,7 @@
 // What would end a schedule for good (`end`, the last failed try) turns an automation off instead (`ctx.repeat`): it
 // stays in its person's list, with why it stopped.
 //
-// The table test is test/schedule-lifecycle.test.mjs.
+// The table test is test/schedule-lifecycle.test.ts.
 import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 export type ScheduleState = "pending" | "off" | "done" | "canceled";

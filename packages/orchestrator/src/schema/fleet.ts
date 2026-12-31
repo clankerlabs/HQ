@@ -1,12 +1,12 @@
 import * as path from "node:path";
 import { z } from "zod";
-import { issuePath } from "../issues.js";
-import { unresolvablePlaceholders } from "../template.js";
-import { AccessSchema } from "./access.js";
-import { FleetAllowSchema } from "./allow.js";
-import { experimental } from "./experimental.js";
-import { HostSpecSchema } from "./host.js";
-import { GITHUB_REPO_PATTERN, HostnameTemplate, HostRef } from "./refs.js";
+import { issuePath } from "../validate/issues.ts";
+import { unresolvablePlaceholders } from "./template.ts";
+import { AccessSchema } from "./access.ts";
+import { FleetAllowSchema } from "./allow.ts";
+import { experimental } from "./experimental.ts";
+import { HostSpecSchema } from "./host.ts";
+import { GITHUB_REPO_PATTERN, HostnameTemplate, HostRef } from "./refs.ts";
 import {
   GIT_REF_PATTERN,
   hasControl,
@@ -15,7 +15,7 @@ import {
   OneLine,
   RepoFilePath,
   WorkerArgv,
-} from "./safe.js";
+} from "./safe.ts";
 
 /** What every `allow` block says about itself in the generated schema. */
 const ALLOW_DESCRIPTION =

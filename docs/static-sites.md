@@ -73,7 +73,7 @@ It exits `3` when the config has no `static` block, and refuses a `static` block
 `state.accountId`. The contract is rebuilt in every job from the same config, so the bytes a seal is
 bound to are the bytes `publish` checks.
 
-The three generic example contracts shipped with the toolkit (`packages/orchestrator/deploy/examples/`)
+The three generic example contracts shipped with the toolkit (`packages/orchestrator/src/deploy/examples/`)
 show a plain Vite site, a site plus a separate app bundle, and a site whose app
 shares one artifact with the public site. They name placeholder projects and
 domains: the toolkit holds no repository's contract. The contract your

@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { loadAction } from "./helpers/run-workflow-step";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { loadAction } from "./helpers/run-workflow-step.ts";
 
 /**
  * The `build-images` action a repository's rendered `images.yml` calls:
@@ -20,7 +22,7 @@ const code = raw
 
 /** A checkout holding what the action reads from the engine, and a `docker` that records its argv. */
 function sandbox(version = "1.45.0") {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "build-images-"));
+  const dir = tempDir("build-images-");
   const put = (rel: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);
@@ -35,7 +37,7 @@ function sandbox(version = "1.45.0") {
     }),
   );
   put(
-    ".factory/packages/orchestrator/src/engine-range.ts",
+    ".factory/packages/orchestrator/src/replica/engine-range.ts",
     `export const ENGINE_VERSION = "${version}"; // the release\n`,
   );
   return { dir };
@@ -104,40 +106,50 @@ const CALLER = {
 
 describe("the build-images action is a composite with one credential", () => {
   it("is composite, takes the workflow's own token and reads no secrets context", () => {
-    expect(doc.runs.using).toBe("composite");
-    expect(doc.inputs.token!.default).toBe("${{ github.token }}");
-    expect(code).not.toMatch(/\bsecrets\./);
-    expect(code).not.toMatch(/id-token|permissions:/);
+    assert.equal(doc.runs.using, "composite");
+    assert.equal(doc.inputs.token!.default, "${{ github.token }}");
+    assert.doesNotMatch(code, /\bsecrets\./);
+    assert.doesNotMatch(code, /id-token|permissions:/);
   });
 
   it("uses only SHA-pinned actions, and installs nothing itself", () => {
     const uses = steps.map((s) => s.uses).filter((u): u is string => !!u);
-    expect(uses.map((u) => u.split("@")[0])).toEqual([
-      "docker/setup-buildx-action",
-      "docker/login-action",
-      "docker/build-push-action",
-      "docker/build-push-action",
-    ]);
-    for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
-    expect(raw).not.toMatch(
+    assert.deepEqual(
+      uses.map((u) => u.split("@")[0]),
+      [
+        "docker/setup-buildx-action",
+        "docker/login-action",
+        "docker/build-push-action",
+        "docker/build-push-action",
+      ],
+    );
+    for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/);
+    assert.doesNotMatch(
+      raw,
       /pulumi|curl[^\n]*\|\s*(sudo\s+)?(ba)?sh|npm |npx /i,
     );
   });
 
   it("every run step names bash, and no run body holds an expression", () => {
     for (const s of steps.filter((x) => x.run !== undefined)) {
-      expect({ step: s.name, shell: s.shell }).toEqual({
-        step: s.name,
-        shell: "bash",
-      });
+      assert.deepEqual(
+        { step: s.name, shell: s.shell },
+        {
+          step: s.name,
+          shell: "bash",
+        },
+      );
       const body = (s.run ?? "")
         .split("\n")
         .filter((l) => !/^\s*#/.test(l))
         .join("\n");
-      expect({ step: s.name, expr: /\$\{\{/.test(body) }).toEqual({
-        step: s.name,
-        expr: false,
-      });
+      assert.deepEqual(
+        { step: s.name, expr: /\$\{\{/.test(body) },
+        {
+          step: s.name,
+          expr: false,
+        },
+      );
     }
   });
 
@@ -145,49 +157,66 @@ describe("the build-images action is a composite with one credential", () => {
     const holders = steps.filter((s) =>
       JSON.stringify(s).includes("inputs.token"),
     );
-    expect(holders.map((s) => s.uses?.split("@")[0])).toEqual([
-      "docker/login-action",
-    ]);
+    assert.deepEqual(
+      holders.map((s) => s.uses?.split("@")[0]),
+      ["docker/login-action"],
+    );
   });
 
   it("builds both Dockerfiles for the one platform, by digest, with provenance and a bill of materials, and links the image to the calling repository", () => {
     const builds = steps.filter((s) => s.uses?.startsWith("docker/build-push"));
-    expect(builds.map((s) => s.with!.file)).toEqual([
-      "${{ inputs.engine }}/images/base/Dockerfile",
-      "${{ inputs.engine }}/apps/gateway/Dockerfile",
-    ]);
+    assert.deepEqual(
+      builds.map((s) => s.with!.file),
+      [
+        "${{ inputs.engine }}/images/base/Dockerfile",
+        "${{ inputs.engine }}/apps/gateway/Dockerfile",
+      ],
+    );
     for (const b of builds) {
-      expect(b.with!.provenance).toBe("mode=max");
-      expect(b.with!.sbom).toBe(true);
-      expect(b.with!.platforms).toBe("${{ inputs.platform }}");
+      assert.equal(b.with!.provenance, "mode=max");
+      assert.equal(b.with!.sbom, true);
+      assert.equal(b.with!.platforms, "${{ inputs.platform }}");
       // no tag: each platform's image is pushed by its digest, and publish-images names the index
-      expect(b.with!.push).toBeUndefined();
-      expect(b.with!.outputs).toBe(
+      assert.equal(b.with!.push, undefined);
+      assert.equal(
+        b.with!.outputs,
         "type=image,push-by-digest=true,name-canonical=true,push=${{ inputs.push }}",
       );
-      expect(b.with!.tags).toMatch(
+      assert.match(
+        String(b.with!.tags),
         /^\$\{\{ steps\.resolve\.outputs\.(base|gateway) \}\}$/,
       );
       // one build cache per platform: an arm64 layer never answers an amd64 build
-      expect(String(b.with!["cache-to"])).toContain(
-        "${{ steps.resolve.outputs.arch }}",
+      assert.ok(
+        String(b.with!["cache-to"]).includes(
+          "${{ steps.resolve.outputs.arch }}",
+        ),
       );
-      expect(String(b.with!.labels)).toContain(
-        "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}",
+      assert.ok(
+        String(b.with!.labels).includes(
+          "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}",
+        ),
       );
       // a build that already has its exact tag is skipped
-      expect(b.if).toMatch(/steps\.exists\.outputs\.(base|gateway) != 'true'/);
+      assert.match(b.if!, /steps\.exists\.outputs\.(base|gateway) != 'true'/);
     }
   });
 
   it("names no tag and signs nothing: both are publish-images' work, once every platform is there", () => {
-    expect(steps.filter((s) => /float/i.test(s.name ?? ""))).toEqual([]);
-    expect(code).not.toMatch(/cosign|imagetools create/);
-    expect(doc.inputs.platform!.required).toBe(true);
-    expect(Object.keys(doc.outputs!)).toEqual(
-      expect.arrayContaining(["base-digest", "gateway-digest", "tag"]),
+    assert.deepEqual(
+      steps.filter((s) => /float/i.test(s.name ?? "")),
+      [],
     );
-    expect(doc.outputs!["base-digest"]!.value).toBe(
+    assert.doesNotMatch(code, /cosign|imagetools create/);
+    assert.equal(doc.inputs.platform!.required, true);
+    assert.deepEqual(
+      ["base-digest", "gateway-digest", "tag"].filter(
+        (x) => !Object.keys(doc.outputs!).includes(x),
+      ),
+      [],
+    );
+    assert.equal(
+      doc.outputs!["base-digest"]!.value,
       "${{ steps.base.outputs.digest }}",
     );
   });
@@ -199,8 +228,8 @@ describe("the build-images action, executed", () => {
   it("names both images in the owner's namespace, lower case, and reads the engine's version", () => {
     const { dir } = sandbox("1.45.0");
     const r = exec(resolve, dir, CALLER);
-    expect(r.status).toBe(0);
-    expect(r.outputs).toMatchObject({
+    assert.equal(r.status, 0);
+    assertParts(r.outputs, {
       namespace: "ghcr.io/acme-labs",
       registry: "ghcr.io",
       version: "1.45.0",
@@ -219,15 +248,15 @@ describe("the build-images action, executed", () => {
       NAMESPACE: "ghcr.io/acme/team",
       VERSION: "2.0.0-rc.1",
     });
-    expect(r.status).toBe(0);
-    expect(r.outputs).toMatchObject({
+    assert.equal(r.status, 0);
+    assertParts(r.outputs, {
       base: "ghcr.io/acme/team/factory-base",
       tag: "v2.0.0-rc.1",
       major: "2",
     });
   });
 
-  it.each([
+  for (const [_, change, message] of [
     [
       "a namespace on another registry",
       { NAMESPACE: "registry.example.com/acme" },
@@ -270,20 +299,21 @@ describe("the build-images action, executed", () => {
       { GITHUB_EVENT_NAME: "pull_request_target" },
       /not run for a pull request/,
     ],
-  ])("refuses %s", (_, change, message) => {
-    const { dir } = sandbox();
-    const r = exec(resolve, dir, { ...CALLER, ...change });
-    expect(r.status).not.toBe(0);
-    expect(r.out).toMatch(message);
-    expect(r.outputs.base).toBeUndefined();
-  });
+  ] as const)
+    it(`refuses ${_}`, () => {
+      const { dir } = sandbox();
+      const r = exec(resolve, dir, { ...CALLER, ...change });
+      assert.notEqual(r.status, 0);
+      assert.match(r.out, message);
+      assert.equal(r.outputs.base, undefined);
+    });
 
   it("refuses an engine checkout that has no Dockerfile", () => {
     const { dir } = sandbox();
     fs.rmSync(path.join(dir, ".factory/apps/gateway/Dockerfile"));
     const r = exec(resolve, dir, CALLER);
-    expect(r.status).not.toBe(0);
-    expect(r.out).toContain("check the engine out first");
+    assert.notEqual(r.status, 0);
+    assert.ok(r.out.includes("check the engine out first"), r.out);
   });
 
   describe("the exact tags", () => {
@@ -307,8 +337,11 @@ describe("the build-images action, executed", () => {
         "ghcr.io/acme/factory-base:v1.45.0": "Name: x",
       });
       const r = exec(step, dir, env(docker));
-      expect(r.status).toBe(0);
-      expect(r.outputs).toMatchObject({ base: "true", gateway: "false" });
+      assert.equal(r.status, 0);
+      assertParts(r.outputs, {
+        base: "true",
+        gateway: "false",
+      });
     });
 
     it("rebuild and a push that is off both skip the question", () => {
@@ -321,7 +354,10 @@ describe("the build-images action, executed", () => {
         string
       >[]) {
         const r = exec(step, dir, env(docker, extra));
-        expect(r.outputs).toMatchObject({ base: "false", gateway: "false" });
+        assertParts(r.outputs, {
+          base: "false",
+          gateway: "false",
+        });
       }
     });
 
@@ -331,9 +367,10 @@ describe("the build-images action, executed", () => {
         "ghcr.io/acme/factory-base:v1.45.0": "denied",
       });
       const r = exec(step, dir, env(docker));
-      expect(r.status).not.toBe(0);
-      expect(r.out).toContain(
-        "could not read ghcr.io/acme/factory-base:v1.45.0",
+      assert.notEqual(r.status, 0);
+      assert.ok(
+        r.out.includes("could not read ghcr.io/acme/factory-base:v1.45.0"),
+        r.out,
       );
     });
   });

@@ -1,19 +1,22 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as yaml from "yaml";
-import { provision } from "../../src/container/lifecycle.js";
-import { composeDocument, podComposeDocument } from "../helpers/compose.js";
-import { REDIS_IMAGE, REDIS_REST_IMAGE } from "../../src/pod/build.js";
-import { redisExports, renderRedisEnvFile } from "../../src/container/env.js";
-import { podPaths } from "../../src/container/layout.js";
-import { planContainer, planPod } from "../../src/plan.js";
-import { ContainerConfigSchema } from "../../src/schema/container-config.js";
-import { acmeHost, memberFile, podRead } from "../helpers/pod-read.js";
-import { containerConfigInput } from "../helpers/container-config.js";
+import { provision } from "../../src/container/single-container.ts";
+import { composeDocument, podComposeDocument } from "../helpers/compose.ts";
+import { REDIS_IMAGE, REDIS_REST_IMAGE } from "../../src/pod/build.ts";
+import { redisExports, renderRedisEnvFile } from "../../src/container/env.ts";
+import { podPaths } from "../../src/container/layout.ts";
+import { planContainer, planPod } from "../../src/plan/plan.ts";
+import { ContainerConfigSchema } from "../../src/schema/container-config.ts";
+import { acmeHost, memberFile, podRead } from "../helpers/pod-read.ts";
+import { containerConfigInput } from "../helpers/container-config.ts";
 import {
   containerFake,
   findScript,
   heredocFile,
   loadInput,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * `services.redis`: a Redis per container, like the local
@@ -45,30 +48,33 @@ describe("services.redis", () => {
       reservedNames: ["FACTORY_USER"],
     };
     const none = composeDocument({ ...base, manifest: input.manifest });
-    expect(Object.keys(none.services as object)).toEqual(["app"]);
-    expect(Object.keys(none.volumes as object)).not.toContain("redis-data");
+    assert.deepEqual(Object.keys(none.services as object), ["app"]);
+    assert.ok(!Object.keys(none.volumes as object).includes("redis-data"));
 
     const tcp = composeDocument({
       ...base,
       manifest: withRedis(input, { url: "REDIS_URL" }).manifest,
     });
-    expect(Object.keys(tcp.services as object)).toEqual(["app", "redis"]);
+    assert.deepEqual(Object.keys(tcp.services as object), ["app", "redis"]);
     const redis = (tcp.services as Record<string, Record<string, unknown>>)
       .redis!;
-    expect(redis).toMatchObject({
+    assertParts(redis, {
       image: REDIS_IMAGE,
       network_mode: "service:app",
       volumes: ["redis-data:/data"],
     });
-    expect((redis.command as string[]).join(" ")).toContain("--appendonly yes");
+    assert.equal((redis.volumes as unknown[]).length, 1);
+    assert.ok(
+      (redis.command as string[]).join(" ").includes("--appendonly yes"),
+    );
     // The Redis port is the app's own, on loopback; nothing else on the
     // bridge network can reach it.
-    expect((redis.command as string[]).join(" ")).toContain(
-      "--bind 127.0.0.1 -::1",
+    assert.ok(
+      (redis.command as string[]).join(" ").includes("--bind 127.0.0.1 -::1"),
     );
-    expect(Object.keys(tcp.volumes as object)).toContain("redis-data");
-    expect(REDIS_IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
-    expect(REDIS_REST_IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
+    assert.ok(Object.keys(tcp.volumes as object).includes("redis-data"));
+    assert.match(REDIS_IMAGE, /@sha256:[0-9a-f]{64}$/);
+    assert.match(REDIS_REST_IMAGE, /@sha256:[0-9a-f]{64}$/);
 
     const rest = composeDocument({
       ...base,
@@ -76,7 +82,7 @@ describe("services.redis", () => {
       manifest: withRedis(input, { restUrl: "UPSTASH_REDIS_REST_URL" })
         .manifest,
     });
-    expect(Object.keys(rest.services as object)).toEqual([
+    assert.deepEqual(Object.keys(rest.services as object), [
       "app",
       "redis",
       "redis-rest",
@@ -84,7 +90,7 @@ describe("services.redis", () => {
     const proxy = (rest.services as Record<string, Record<string, unknown>>)[
       "redis-rest"
     ]!;
-    expect(proxy).toMatchObject({
+    assertParts(proxy, {
       image: REDIS_REST_IMAGE,
       network_mode: "service:app",
       depends_on: ["redis"],
@@ -95,13 +101,16 @@ describe("services.redis", () => {
         SRH_PORT: "8079",
       },
     });
+    assert.equal((proxy.depends_on as unknown[]).length, 1);
     // A REST export without a minted token is a bug, not a silent empty token.
-    expect(() =>
-      composeDocument({
-        ...base,
-        manifest: withRedis(input, { restToken: "T" }).manifest,
-      }),
-    ).toThrow("no FACTORY_REDIS_REST_TOKEN was minted");
+    assert.throws(
+      () =>
+        composeDocument({
+          ...base,
+          manifest: withRedis(input, { restToken: "T" }).manifest,
+        }),
+      { message: /no FACTORY_REDIS_REST_TOKEN was minted/ },
+    );
   });
 
   it("exports loopback endpoints under the manifest's names; restToken needs the minted token", async () => {
@@ -111,7 +120,7 @@ describe("services.redis", () => {
       restUrl: "UPSTASH_REDIS_REST_URL",
       restToken: "UPSTASH_REDIS_REST_TOKEN",
     }).manifest;
-    expect(redisExports(m, "tok")).toEqual([
+    assert.deepEqual(redisExports(m, "tok"), [
       {
         name: "REDIS_URL",
         value: "redis://localhost:6379",
@@ -124,8 +133,10 @@ describe("services.redis", () => {
       },
       { name: "UPSTASH_REDIS_REST_TOKEN", value: "tok", source: "services" },
     ]);
-    expect(() => redisExports(m, undefined)).toThrow("no token was minted");
-    expect(redisExports(input.manifest, undefined)).toEqual([]);
+    assert.throws(() => redisExports(m, undefined), {
+      message: /no token was minted/,
+    });
+    assert.deepEqual(redisExports(input.manifest, undefined), []);
   });
 
   it("a full provision: the token is in the env file and the compose env file, in the compose YAML only as ${…}, and in no log line", async () => {
@@ -139,34 +150,42 @@ describe("services.redis", () => {
       restToken: "LOCAL_REDIS_REST_TOKEN",
     });
     const r = await provision(f.input, f.deps);
-    expect(r.env.file.map((e) => e.name)).toEqual(
-      expect.arrayContaining([
-        "REDIS_URL",
-        "LOCAL_REDIS_REST_URL",
-        "LOCAL_REDIS_REST_TOKEN",
-      ]),
+    assert.deepEqual(
+      ["REDIS_URL", "LOCAL_REDIS_REST_URL", "LOCAL_REDIS_REST_TOKEN"].filter(
+        (x) => !r.env.file.map((e) => e.name).includes(x),
+      ),
+      [],
     );
     const script = findScript(f, "docker-compose.dev-alice.yml");
     const dir = "/opt/factory/containers/dev-alice";
     const compose = heredocFile(script, `${dir}/docker-compose.dev-alice.yml`);
-    expect(compose).not.toContain(TOKEN);
-    expect(compose).toContain("SRH_TOKEN: ${FACTORY_REDIS_REST_TOKEN:-}");
+    assert.ok(!compose.includes(TOKEN), compose);
+    assert.ok(
+      compose.includes("SRH_TOKEN: ${FACTORY_REDIS_REST_TOKEN:-}"),
+      compose,
+    );
     const doc = yaml.parse(compose.replace(/^#.*\n/gm, "")) as {
       services: Record<string, unknown>;
     };
-    expect(Object.keys(doc.services)).toEqual(["app", "redis", "redis-rest"]);
+    assert.deepEqual(Object.keys(doc.services), ["app", "redis", "redis-rest"]);
     const envFile = heredocFile(script, `${dir}/env`);
-    expect(envFile).toContain(`LOCAL_REDIS_REST_TOKEN='${TOKEN}'`);
-    expect(envFile).toContain("LOCAL_REDIS_REST_URL='http://localhost:8079'");
-    expect(envFile).toContain("REDIS_URL='redis://localhost:6379'");
+    assert.ok(envFile.includes(`LOCAL_REDIS_REST_TOKEN='${TOKEN}'`), envFile);
+    assert.ok(
+      envFile.includes("LOCAL_REDIS_REST_URL='http://localhost:8079'"),
+      envFile,
+    );
+    assert.ok(envFile.includes("REDIS_URL='redis://localhost:6379'"), envFile);
     const composeEnv = heredocFile(script, `${dir}/compose.env`);
-    expect(composeEnv).toContain(`FACTORY_REDIS_REST_TOKEN='${TOKEN}'`);
-    for (const line of f.logs) expect(line).not.toContain(TOKEN);
+    assert.ok(
+      composeEnv.includes(`FACTORY_REDIS_REST_TOKEN='${TOKEN}'`),
+      composeEnv,
+    );
+    for (const line of f.logs) assert.ok(!line.includes(TOKEN), line);
     // The base fixture (no services.redis) mints nothing.
     const plain = await containerFake();
     const p = await provision(plain.input, plain.deps);
-    expect(p.env.reserved.map((e) => e.name)).not.toContain(
-      "FACTORY_REDIS_REST_TOKEN",
+    assert.ok(
+      !p.env.reserved.map((e) => e.name).includes("FACTORY_REDIS_REST_TOKEN"),
     );
   });
 
@@ -225,7 +244,7 @@ describe("services.redis", () => {
       >;
       volumes: Record<string, unknown>;
     };
-    expect(Object.keys(doc.services)).toEqual([
+    assert.deepEqual(Object.keys(doc.services), [
       "net",
       "hello",
       "hello-redis",
@@ -234,53 +253,60 @@ describe("services.redis", () => {
       "other-redis",
     ]);
     for (const n of ["hello-redis", "hello-redis-rest", "other-redis"])
-      expect(doc.services[n]!.network_mode).toBe("service:net");
+      assert.equal(doc.services[n]!.network_mode, "service:net");
     // Net's namespace is on the bridge network other pods share, so the
     // Redis port itself is bound to loopback (the REST proxy has its token).
     for (const n of ["hello-redis", "other-redis"])
-      expect(
-        (doc.services[n] as unknown as { command: string[] }).command.join(" "),
-      ).toContain("--bind 127.0.0.1 -::1");
-    expect(doc.services["hello-redis"]!.volumes).toEqual([
+      assert.ok(
+        (doc.services[n] as unknown as { command: string[] }).command
+          .join(" ")
+          .includes("--bind 127.0.0.1 -::1"),
+      );
+    assert.deepEqual(doc.services["hello-redis"]!.volumes, [
       "hello-redis-data:/data",
     ]);
-    expect(doc.services["other-redis"]!.volumes).toEqual([
+    assert.deepEqual(doc.services["other-redis"]!.volumes, [
       "other-redis-data:/data",
     ]);
-    expect(Object.keys(doc.volumes)).toEqual(
-      expect.arrayContaining(["hello-redis-data", "other-redis-data"]),
+    assert.deepEqual(
+      ["hello-redis-data", "other-redis-data"].filter(
+        (x) => !Object.keys(doc.volumes).includes(x),
+      ),
+      [],
     );
-    expect(pod.members.map((m) => m.volumes)).toEqual([
+    assert.deepEqual(
+      pod.members.map((m) => m.volumes),
       [
-        "hello-repo-data",
-        "hello-postgres-data",
-        "hello-ssh-keys",
-        "hello-docker-data",
-        "hello-redis-data",
+        [
+          "hello-repo-data",
+          "hello-postgres-data",
+          "hello-ssh-keys",
+          "hello-docker-data",
+          "hello-redis-data",
+        ],
+        [
+          "other-repo-data",
+          "other-postgres-data",
+          "other-ssh-keys",
+          "other-docker-data",
+          "other-redis-data",
+        ],
       ],
-      [
-        "other-repo-data",
-        "other-postgres-data",
-        "other-ssh-keys",
-        "other-docker-data",
-        "other-redis-data",
-      ],
-    ]);
+    );
     // The REST sidecar's env_file is redis.env; no sidecar sees compose.env.
-    expect(doc.services["hello-redis-rest"]!.env_file).toEqual([
+    assert.deepEqual(doc.services["hello-redis-rest"]!.env_file, [
       "/opt/factory/containers/dev-alice/hello/redis.env",
     ]);
-    expect(doc.services["hello-redis"]!.env_file).toBeUndefined();
-    expect(doc.services["other-redis"]!.env_file).toBeUndefined();
+    assert.equal(doc.services["hello-redis"]!.env_file, undefined);
+    assert.equal(doc.services["other-redis"]!.env_file, undefined);
     for (const [n, s] of Object.entries(doc.services))
       if (n.endsWith("-redis") || n.endsWith("-redis-rest"))
-        expect(s.env_file ?? []).not.toContainEqual(
-          expect.stringContaining("compose.env"),
-        );
-    expect(JSON.stringify(doc)).not.toContain("SRH_TOKEN");
-    expect(JSON.stringify(doc)).not.toContain("FACTORY_REDIS_REST_TOKEN");
+        assert.ok(!(s.env_file ?? []).some((x) => x.includes("compose.env")));
+    assert.ok(!JSON.stringify(doc).includes("SRH_TOKEN"));
+    assert.ok(!JSON.stringify(doc).includes("FACTORY_REDIS_REST_TOKEN"));
     // What the writer puts in redis.env: SRH_TOKEN only.
-    expect(renderRedisEnvFile(TOKEN)).toBe(
+    assert.equal(
+      renderRedisEnvFile(TOKEN),
       `# The REST proxy sidecar's token — written by the orchestrator container engine; 0600.\nSRH_TOKEN='${TOKEN}'\n`,
     );
   });
@@ -294,14 +320,17 @@ describe("services.redis", () => {
       },
     };
     const r = ContainerConfigSchema.safeParse(doc);
-    expect(r.success).toBe(false);
+    assert.equal(r.success, false);
     const collision = r.success
       ? undefined
       : r.error.issues.find(
           (issue) =>
             issue.path.join(".") === "services.redis.exports.restToken",
         );
-    expect(collision?.message).toContain("`NODE_ENV` is already declared");
-    expect(collision?.message).toContain("env.static");
+    assert.ok(
+      collision?.message?.includes("`NODE_ENV` is already declared"),
+      collision?.message,
+    );
+    assert.ok(collision?.message?.includes("env.static"), collision?.message);
   });
 });

@@ -1,11 +1,11 @@
-import { shellQuote } from "../host/shell.js";
-import { containerProxy, machineEgress, proxyEnv } from "../pod/egress.js";
-import type { PodMachineEgress } from "../pod/build.js";
-import type { ContainerEngineId, HostSpec } from "../schema/host.js";
-import { defaultGatewayProbe } from "../runtime/compose/engine.js";
-import { quoteComposeEnvValue } from "./env.js";
-import { machineEgressPaths, type MachineEgressPaths } from "./layout.js";
-import { dq, heredoc } from "./script-text.js";
+import { shellQuote } from "../host/shell.ts";
+import { containerProxy, machineEgress, proxyEnv } from "../pod/egress.ts";
+import type { PodMachineEgress } from "../pod/build.ts";
+import type { ContainerEngineId, HostSpec } from "../schema/host.ts";
+import { defaultGatewayProbe } from "../runtime/compose/engine.ts";
+import { quoteComposeEnvValue } from "./env.ts";
+import { machineEgressPaths, type MachineEgressPaths } from "./layout.ts";
+import { dq, heredoc } from "./script-text.ts";
 
 /**
  * The machine's egress for one provision (pod/egress.ts): what the pod model gets, and what the

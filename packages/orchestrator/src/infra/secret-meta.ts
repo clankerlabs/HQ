@@ -1,5 +1,5 @@
-import type { SecretMeta } from "../providers/secrets/types.js";
-import { decodeSecretName, encodeSecretName } from "./names.js";
+import type { SecretMeta } from "../providers/secrets/types.ts";
+import { decodeSecretName, encodeSecretName } from "./names.ts";
 
 /**
  * THE RECORD OF A STORED VALUE: when it was stored, by what and through which verb. NON-SECRET by

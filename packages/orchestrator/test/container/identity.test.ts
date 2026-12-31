@@ -1,10 +1,12 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   actorIdentity,
   authorizeActor,
   resolveActor,
-} from "../../src/container/identity.js";
-import { fakeFetch } from "../helpers/fake-fetch.js";
-import { loadInput } from "./helpers.js";
+} from "../../src/container/identity.ts";
+import { fakeFetch } from "../helpers/fake-fetch.ts";
+import { loadInput } from "./helpers.ts";
 
 const app = { orgToken: async () => "pat" };
 const noApp = {
@@ -17,42 +19,51 @@ const noApp = {
 
 describe("resolveActor", () => {
   it("takes --user, else GITHUB_ACTOR, and refuses a non-login", () => {
-    expect(resolveActor("alice", {})).toBe("alice");
-    expect(resolveActor(undefined, { GITHUB_ACTOR: "bob" })).toBe("bob");
-    expect(() => resolveActor(undefined, {})).toThrow("pass --user <login>");
-    expect(() => resolveActor("../etc", {})).toThrow("is not a GitHub login");
-    expect(() => resolveActor("-lead", {})).toThrow("is not a GitHub login");
+    assert.equal(resolveActor("alice", {}), "alice");
+    assert.equal(resolveActor(undefined, { GITHUB_ACTOR: "bob" }), "bob");
+    assert.throws(() => resolveActor(undefined, {}), {
+      message: /pass --user <login>/,
+    });
+    assert.throws(() => resolveActor("../etc", {}), {
+      message: /is not a GitHub login/,
+    });
+    assert.throws(() => resolveActor("-lead", {}), {
+      message: /is not a GitHub login/,
+    });
   });
 });
 
 describe("actorIdentity", () => {
   it("sshid override, git identity defaults, repo.url over the calling repository", async () => {
     const engineer = await loadInput("engineer", "alice");
-    expect(actorIdentity(engineer.manifest, "alice", {})).toEqual({
+    assert.deepEqual(actorIdentity(engineer.manifest, "alice", {}), {
       login: "alice",
       sshidUsername: "alice-passkeys",
       gitUserName: "alice",
       gitUserEmail: "alice@users.noreply.github.com",
       repoUrl: "https://github.com/acme/acme-app",
     });
-    expect(actorIdentity(engineer.manifest, "carol", {}).sshidUsername).toBe(
+    assert.equal(
+      actorIdentity(engineer.manifest, "carol", {}).sshidUsername,
       "carol",
     );
     const minimal = await loadInput("minimal", "bob");
-    expect(
+    assert.equal(
       actorIdentity(minimal.manifest, "bob", {
         GITHUB_REPOSITORY: "acme/widgets",
         GITHUB_SERVER_URL: "https://ghe.example",
       }).repoUrl,
-    ).toBe("https://ghe.example/acme/widgets");
-    expect(
+      "https://ghe.example/acme/widgets",
+    );
+    assert.equal(
       actorIdentity(minimal.manifest, "bob", {
         GITHUB_REPOSITORY: "acme/widgets",
       }).repoUrl,
-    ).toBe("https://github.com/acme/widgets");
-    expect(() => actorIdentity(minimal.manifest, "bob", {})).toThrow(
-      "repo.url is unset and GITHUB_REPOSITORY",
+      "https://github.com/acme/widgets",
     );
+    assert.throws(() => actorIdentity(minimal.manifest, "bob", {}), {
+      message: /repo\.url is unset and GITHUB_REPOSITORY/,
+    });
   });
 });
 
@@ -65,13 +76,14 @@ describe("authorizeActor", () => {
           ? { status: 204, body: "" }
           : undefined,
     ]);
-    expect(
+    assert.equal(
       await authorizeActor(manifest, "alice", {
         fetch: ok.fetch,
         ...app,
       }),
-    ).toBe("org");
-    expect(ok.calls[0]!.headers).toEqual({
+      "org",
+    );
+    assert.deepEqual(ok.calls[0]!.headers, {
       Authorization: "Bearer pat",
       Accept: "application/vnd.github+json",
     });
@@ -79,47 +91,53 @@ describe("authorizeActor", () => {
     // who cannot see the org to the public-members list — a token problem,
     // named as such, never a verdict on the login (and never a definitive
     // denial for a pod).
-    expect(ok.calls[0]!.redirect).toBe("manual");
+    assert.equal(ok.calls[0]!.redirect, "manual");
     const no = fakeFetch([() => ({ status: 302, body: "" })]);
-    await expect(
+    await assert.rejects(
       authorizeActor(manifest, "alice", {
         fetch: no.fetch,
         ...app,
       }),
-    ).rejects.toThrow("the GitHub App cannot see acme's membership (HTTP 302");
+      { message: /the GitHub App cannot see acme's membership \(HTTP 302/ },
+    );
     const gone = fakeFetch([() => ({ status: 404, body: "" })]);
-    await expect(
+    await assert.rejects(
       authorizeActor(manifest, "alice", {
         fetch: gone.fetch,
         ...app,
       }),
-    ).rejects.toThrow("alice is not a member of the acme org (HTTP 404)");
-    await expect(
+      { message: /alice is not a member of the acme org \(HTTP 404\)/ },
+    );
+    await assert.rejects(
       authorizeActor(manifest, "alice", { fetch: no.fetch, ...noApp }),
-    ).rejects.toThrow("needs the GitHub App");
+      { message: /needs the GitHub App/ },
+    );
   });
 
   it("users: the allow-list needs no App token and no network", async () => {
     const { manifest } = await loadInput("minimal", "bob");
     const f = fakeFetch([]);
-    expect(
+    assert.equal(
       await authorizeActor(manifest, "bob", { fetch: f.fetch, ...app }),
-    ).toBe("users");
-    expect(f.calls).toEqual([]);
-    await expect(
+      "users",
+    );
+    assert.deepEqual(f.calls, []);
+    await assert.rejects(
       authorizeActor(manifest, "eve", { fetch: f.fetch, ...app }),
-    ).rejects.toThrow("eve is not on access.github.users [alice, bob]");
+      { message: /eve is not on access\.github\.users \[alice, bob\]/ },
+    );
   });
 
   it("no access.github block: admitted by the caller's workflow_dispatch", async () => {
     const { manifest } = await loadInput("minimal", "bob");
     const m = structuredClone(manifest);
     delete m.access.github;
-    expect(
+    assert.equal(
       await authorizeActor(m, "anyone", {
         fetch: fakeFetch([]).fetch,
         orgToken: app.orgToken,
       }),
-    ).toBe("workflow_dispatch");
+      "workflow_dispatch",
+    );
   });
 });

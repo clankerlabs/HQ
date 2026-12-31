@@ -1,23 +1,21 @@
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as yaml from "yaml";
-import {
-  hostSpecPath,
-  openState,
-  secretStoreOf,
-  type HostEngineDeps,
-} from "../host/engine.js";
-import { FALLBACK_STAGE } from "../infra/secret-store.js";
-import { stateFor } from "../infra/state.js";
-import type { StateObjects } from "../providers/state/objects.js";
+import { sha256 } from "../shared/values.ts";
+import { hostSpecPath } from "../host/spec-file.ts";
+import { openState } from "../host/state.ts";
+import { secretStoreOf } from "../host/secrets.ts";
+import type { HostEngineDeps } from "../host/deps.ts";
+import { FALLBACK_STAGE } from "../infra/secret-store.ts";
+import { stateFor } from "../infra/state.ts";
+import type { StateObjects } from "../providers/state/objects.ts";
 import type {
   StateBackend,
   StateBackendName,
-} from "../providers/state/types.js";
-import { HostSpecSchema, type HostSpec } from "../schema/host.js";
-import { phase } from "../host/phase.js";
-import { decrypt, encrypt } from "./age.js";
-import { stateMove } from "./move-lifecycle.js";
+} from "../providers/state/types.ts";
+import { HostSpecSchema, type HostSpec } from "../schema/host.ts";
+import { phase } from "../host/phase.ts";
+import { decrypt, encrypt } from "./age.ts";
+import { stateMoveLifecycle } from "./move-lifecycle.ts";
 
 /**
  * A host's state, carried from the place it ran in to another (docs/state.md).
@@ -44,7 +42,7 @@ const BUNDLE_FORMAT = "hq-state/1";
 /** Where the parts of a host's state are kept in a home. */
 const STATES = ".pulumi/stacks";
 const KINDS = [STATES, "passphrase", "secret"] as const;
-/** Says which layout a home's states are in; the program takes a home without it for an older one. */
+/** Says which layout a home's states are in: it travels with them. */
 const LAYOUT = ".pulumi/meta.yaml";
 /** The kinds that also keep an app-wide `_fallback` object. */
 const FALLBACK_KINDS = new Set(["passphrase", "secret"]);
@@ -72,8 +70,6 @@ interface StateBundle {
   secretNames?: string[];
   objects: BundleObject[];
 }
-
-const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 /** Whether `key` is one of the host's objects (not history, not a lock). */
 export function isHostObject(key: string, app: string, stage: string): boolean {
@@ -337,7 +333,7 @@ export async function moveState(
   o: TransferOptions = {},
 ): Promise<MoveResult> {
   // The order is the lifecycle's (`move-lifecycle.ts`): the spec is rewritten last, once the copy is proved.
-  const run = phase(stateMove);
+  const run = phase(stateMoveLifecycle);
   const from = await openState(spec, deps);
   // The target spec is the rewritten file, checked before anything is copied.
   run.fire("plan");

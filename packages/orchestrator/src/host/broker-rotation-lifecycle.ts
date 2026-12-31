@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The rotation of the gateway's broker secret as ONE lifecycle (`orchestrator secrets rotate

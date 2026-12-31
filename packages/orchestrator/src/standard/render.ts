@@ -1,16 +1,16 @@
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { REPLICA } from "../replica.js";
-import { UNPINNED, renderTemplate, slugOf } from "../init.js";
-import { ENVIRONMENT_NAME, SECRET_NAME } from "../schema/standard.js";
-import type { ReplicaDeclaration } from "../replicator-config.js";
-import { templatePath, type StandardLike } from "./load.js";
+import { sha256 } from "../shared/values.ts";
+import { REPLICA } from "../replica/replica.ts";
+import { UNPINNED, renderTemplate, slugOf } from "../init/init.ts";
+import { ENVIRONMENT_NAME, SECRET_NAME } from "../schema/standard.ts";
+import type { ReplicaDeclaration } from "../replicator/targets.ts";
+import { templatePath, type StandardLike } from "./load.ts";
 import {
   REPLICAS_WORKFLOW,
   jobTemplateText,
   renderReplicas,
-} from "./replicas.js";
+} from "./replicas.ts";
 
 /**
  * The `rendered` tier: files a set renders with the repository's values. A set declares the values its
@@ -189,7 +189,7 @@ function leader(file: string): string | undefined {
 
 /** The first twelve hex characters of the template's digest: what the header names, so a changed template changes the render. */
 export function templateDigest(text: string): string {
-  return crypto.createHash("sha256").update(text).digest("hex").slice(0, 12);
+  return sha256(text).slice(0, 12);
 }
 
 /** The header a rendered file carries (two comment lines), or none for a format that has no comments. */

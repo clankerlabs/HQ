@@ -1,13 +1,15 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   CLASSICAL_PROTOCOL,
   HYBRID_PROTOCOL,
   assessKeyExchange,
   podDeviceMatcher,
-} from "../src/container/key-exchange.js";
+} from "../src/container/key-exchange.ts";
 import {
   TAILSCALE_MIN_VERSION,
   tailscaleVersionAtLeast,
-} from "../src/tailscale-pin.js";
+} from "../src/host/tailscale-pin.ts";
 
 /**
  * Whether a connection's key exchange is the hybrid post-quantum one is read from
@@ -39,10 +41,10 @@ function status(
 
 describe("the minimum Tailscale version", () => {
   it("is 1.106, the first release with the hybrid key exchange (tests/tailscale-pin.test.ts holds it equal to the pin file)", () => {
-    expect(TAILSCALE_MIN_VERSION).toBe("1.106");
+    assert.equal(TAILSCALE_MIN_VERSION, "1.106");
   });
 
-  it.each([
+  for (const [have, want] of [
     ["1.106.4", true],
     ["1.106.0", true],
     ["1.106", true],
@@ -54,9 +56,10 @@ describe("the minimum Tailscale version", () => {
     ["1.6.0", false],
     ["", false],
     ["not a version", false],
-  ])("%s at least 1.106: %s", (have, want) => {
-    expect(tailscaleVersionAtLeast(have)).toBe(want);
-  });
+  ] as [string, boolean][])
+    it(`${have} at least 1.106: ${want}`, () => {
+      assert.equal(tailscaleVersionAtLeast(have), want);
+    });
 });
 
 describe("assessKeyExchange", () => {
@@ -67,10 +70,13 @@ describe("assessKeyExchange", () => {
       }),
       { peer: "dev-alice" },
     );
-    expect(r.state).toBe("hybrid");
-    expect(r.peers).toEqual([{ name: "dev-alice", state: "hybrid" }]);
-    expect(r.message).toContain("hybrid post-quantum key exchange");
-    expect(r.message).toContain("ML-KEM-768 with X25519");
+    assert.equal(r.state, "hybrid");
+    assert.deepEqual(r.peers, [{ name: "dev-alice", state: "hybrid" }]);
+    assert.ok(
+      r.message.includes("hybrid post-quantum key exchange"),
+      r.message,
+    );
+    assert.ok(r.message.includes("ML-KEM-768 with X25519"), r.message);
   });
 
   it("classical: a connection on the standard handshake says which device to update", () => {
@@ -80,8 +86,11 @@ describe("assessKeyExchange", () => {
       }),
       { peer: "dev-alice" },
     );
-    expect(current.state).toBe("classical");
-    expect(current.message).toContain("update Tailscale on dev-alice to 1.106");
+    assert.equal(current.state, "classical");
+    assert.ok(
+      current.message.includes("update Tailscale on dev-alice to 1.106"),
+      current.message,
+    );
 
     // This client is older too: it is named first.
     const both = assessKeyExchange(
@@ -90,9 +99,15 @@ describe("assessKeyExchange", () => {
       }),
       { peer: "dev-alice" },
     );
-    expect(both.state).toBe("classical");
-    expect(both.message).toContain("Tailscale 1.104.0 on this device");
-    expect(both.message).toContain("update Tailscale on this device");
+    assert.equal(both.state, "classical");
+    assert.ok(
+      both.message.includes("Tailscale 1.104.0 on this device"),
+      both.message,
+    );
+    assert.ok(
+      both.message.includes("update Tailscale on this device"),
+      both.message,
+    );
   });
 
   it("one classical connection among hybrid ones makes the device classical, and names only that peer", () => {
@@ -104,13 +119,13 @@ describe("assessKeyExchange", () => {
       }),
       { where: "the pod" },
     );
-    expect(r.state).toBe("classical");
-    expect(r.peers.map((p) => `${p.name}:${p.state}`)).toEqual([
-      "laptop:hybrid",
-      "old-phone:classical",
-    ]);
-    expect(r.message).toContain("old-phone");
-    expect(r.message).not.toContain("laptop");
+    assert.equal(r.state, "classical");
+    assert.deepEqual(
+      r.peers.map((p) => `${p.name}:${p.state}`),
+      ["laptop:hybrid", "old-phone:classical"],
+    );
+    assert.ok(r.message.includes("old-phone"), r.message);
+    assert.ok(!r.message.includes("laptop"), r.message);
   });
 
   it("an older client that lacks the field: below 1.106 it is classical, from 1.106 to 1.106.3 it is hybrid but not shown", () => {
@@ -118,28 +133,41 @@ describe("assessKeyExchange", () => {
       status("1.98.2", { "nodekey:a": { name: "dev-alice" } }),
       { peer: "dev-alice" },
     );
-    expect(old.state).toBe("older-client");
-    expect(old.message).toContain("uses the classical key exchange");
-    expect(old.message).toContain("update Tailscale on this device to 1.106.4");
+    assert.equal(old.state, "older-client");
+    assert.ok(
+      old.message.includes("uses the classical key exchange"),
+      old.message,
+    );
+    assert.ok(
+      old.message.includes("update Tailscale on this device to 1.106.4"),
+      old.message,
+    );
 
     const hidden = assessKeyExchange(
       status("1.106.2", { "nodekey:a": { name: "dev-alice" } }),
       { peer: "dev-alice" },
     );
-    expect(hidden.state).toBe("older-client");
-    expect(hidden.message).toContain("does not show it");
-    expect(hidden.message).toContain("to 1.106.4 or later to see it");
+    assert.equal(hidden.state, "older-client");
+    assert.ok(hidden.message.includes("does not show it"), hidden.message);
+    assert.ok(
+      hidden.message.includes("to 1.106.4 or later to see it"),
+      hidden.message,
+    );
   });
 
   it("no connection: a stopped client, an empty answer, a missing device and a device without a session", () => {
     const stopped = assessKeyExchange(status("1.106.4", {}, "Stopped"), {
       peer: "dev-alice",
     });
-    expect(stopped.state).toBe("no-connection");
-    expect(stopped.message).toContain("not connected to the tailnet");
+    assert.equal(stopped.state, "no-connection");
+    assert.ok(
+      stopped.message.includes("not connected to the tailnet"),
+      stopped.message,
+    );
 
     for (const out of ["", "{}", "not json", "[]"])
-      expect(assessKeyExchange(out, { peer: "dev-alice" }).state).toBe(
+      assert.equal(
+        assessKeyExchange(out, { peer: "dev-alice" }).state,
         "no-connection",
       );
 
@@ -147,18 +175,23 @@ describe("assessKeyExchange", () => {
       status("1.106.4", { "nodekey:a": { name: "other" } }),
       { peer: "dev-alice" },
     );
-    expect(missing.state).toBe("no-connection");
-    expect(missing.message).toContain("sees no dev-alice device");
+    assert.equal(missing.state, "no-connection");
+    assert.ok(
+      missing.message.includes("sees no dev-alice device"),
+      missing.message,
+    );
 
     const idle = assessKeyExchange(
       status("1.106.4", { "nodekey:a": { name: "dev-alice" } }),
       { peer: "dev-alice" },
     );
-    expect(idle.state).toBe("no-connection");
-    expect(idle.message).toContain("tailscale ping dev-alice");
+    assert.equal(idle.state, "no-connection");
+    assert.ok(idle.message.includes("tailscale ping dev-alice"), idle.message);
 
-    expect(assessKeyExchange(status("1.106.4", {})).message).toContain(
-      "no device is connected",
+    assert.ok(
+      assessKeyExchange(status("1.106.4", {})).message.includes(
+        "no device is connected",
+      ),
     );
   });
 
@@ -175,16 +208,17 @@ describe("assessKeyExchange", () => {
       "12",
     ];
     for (const out of shapes) {
-      expect(() => assessKeyExchange(out)).not.toThrow();
-      expect(() =>
+      assert.doesNotThrow(() => assessKeyExchange(out));
+      assert.doesNotThrow(() =>
         assessKeyExchange(out, { peer: "dev-alice", match: (n) => n === "x" }),
-      ).not.toThrow();
+      );
     }
     // A client that prints a number as its version is an unreadable one, not a current one.
-    expect(
+    assert.equal(
       assessKeyExchange('{"BackendState":"Running","Version":1.5,"Peer":{}}')
         .state,
-    ).toBe("older-client");
+      "older-client",
+    );
 
     const peers = Object.fromEntries(
       Array.from({ length: 50_000 }, (_, i) => [
@@ -194,19 +228,19 @@ describe("assessKeyExchange", () => {
     );
     const started = Date.now();
     const big = assessKeyExchange(status("1.106.4", peers));
-    expect(big.state).toBe("hybrid");
-    expect(big.peers).toHaveLength(50_000);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    assert.equal(big.state, "hybrid");
+    assert.equal(big.peers.length, 50_000);
+    assert.ok(Date.now() - started < 5_000);
   });
 
   it("a pod's device template stands for every developer's pod, and only for those", () => {
     const m = podDeviceMatcher("dev-{user}");
-    expect(m("dev-alice")).toBe(true);
-    expect(m("dev-al-ice2")).toBe(true);
-    expect(m("dev-")).toBe(false);
-    expect(m("laptop-dev-alice")).toBe(false);
-    expect(m("dev-alice.tail1234.ts.net")).toBe(false);
-    expect(podDeviceMatcher("pods.{user}")("podsXalice")).toBe(false);
+    assert.equal(m("dev-alice"), true);
+    assert.equal(m("dev-al-ice2"), true);
+    assert.equal(m("dev-"), false);
+    assert.equal(m("laptop-dev-alice"), false);
+    assert.equal(m("dev-alice.tail1234.ts.net"), false);
+    assert.equal(podDeviceMatcher("pods.{user}")("podsXalice"), false);
 
     const r = assessKeyExchange(
       status("1.106.4", {
@@ -215,7 +249,10 @@ describe("assessKeyExchange", () => {
       }),
       { peer: "dev-{user}", match: m },
     );
-    expect(r.state).toBe("hybrid");
-    expect(r.peers.map((p) => p.name)).toEqual(["dev-alice"]);
+    assert.equal(r.state, "hybrid");
+    assert.deepEqual(
+      r.peers.map((p) => p.name),
+      ["dev-alice"],
+    );
   });
 });

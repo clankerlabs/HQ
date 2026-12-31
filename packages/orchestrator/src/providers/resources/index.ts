@@ -2,7 +2,7 @@ import {
   isExistingUpstash,
   type HostSpec,
   type UpstashCreateResource,
-} from "../../schema/host.js";
+} from "../../schema/host.ts";
 
 /**
  * THE SHARED-BACKEND SEAM, runner side: what the program's resource providers

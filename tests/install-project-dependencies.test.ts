@@ -1,7 +1,9 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * `scripts/factory/install-project-dependencies.sh`, EXECUTED in a scratch checkout with a stand-in `pnpm` that
@@ -11,7 +13,7 @@ import path from "node:path";
  * cannot resolve its own config and never listens, so the provision fails its health probe.
  */
 const SCRIPT = path.join(
-  __dirname,
+  import.meta.dirname,
   "..",
   "scripts",
   "factory",
@@ -19,7 +21,7 @@ const SCRIPT = path.join(
 );
 
 function scratch(deps: Record<string, string>, linked: string[]): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "install-deps-"));
+  const root = tempDir("install-deps-");
   const site = path.join(root, "apps", "site");
   fs.mkdirSync(path.join(site, "node_modules", ".bin"), { recursive: true });
   fs.writeFileSync(path.join(site, "node_modules", ".bin", "astro"), "");
@@ -52,7 +54,7 @@ function run(root: string): { out: string; installs: string[] } {
       PNPM_LOG: log,
     },
   });
-  expect(r.status).toBe(0);
+  assert.equal(r.status, 0);
   const installs = fs.existsSync(log)
     ? fs.readFileSync(log, "utf8").trim().split("\n")
     : [];
@@ -66,8 +68,8 @@ describe("install-project-dependencies.sh", () => {
   it("installs when the tree has the binary but lacks a dependency the manifest names", () => {
     const root = scratch(COMMON, ["@other/common"]);
     const { out, installs } = run(root);
-    expect(out).toContain("lacks: @clankerlabs/common");
-    expect(installs).toEqual(["pnpm install --frozen-lockfile"]);
+    assert.ok(out.includes("lacks: @clankerlabs/common"), out);
+    assert.deepEqual(installs, ["pnpm install --frozen-lockfile"]);
   });
 
   it("keeps reusing a complete tree, restamping a changed manifest without an install", () => {
@@ -77,19 +79,22 @@ describe("install-project-dependencies.sh", () => {
       { recursive: true },
     );
     const first = run(root);
-    expect(first.out).toContain("dependencies usable; skipping repair");
-    expect(first.installs).toEqual([]);
+    assert.ok(
+      first.out.includes("dependencies usable; skipping repair"),
+      first.out,
+    );
+    assert.deepEqual(first.installs, []);
     const second = run(root);
-    expect(second.out).toContain("dependencies current: site");
-    expect(second.installs).toEqual([]);
+    assert.ok(second.out.includes("dependencies current: site"), second.out);
+    assert.deepEqual(second.installs, []);
   });
 
   it("does not trust a stamp that says current while a dependency is missing", () => {
     const root = scratch({ left: "1.0.0" }, ["left"]);
-    expect(run(root).installs).toEqual([]);
+    assert.deepEqual(run(root).installs, []);
     fs.rmSync(path.join(root, "apps", "site", "node_modules", "left"), {
       recursive: true,
     });
-    expect(run(root).installs).toEqual(["pnpm install --frozen-lockfile"]);
+    assert.deepEqual(run(root).installs, ["pnpm install --frozen-lockfile"]);
   });
 });

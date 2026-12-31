@@ -2,10 +2,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as pulumi from "@pulumi/pulumi";
-import type { ContainerEngineId, HostSpec } from "../../schema/host.js";
-import { engineRequirement } from "../../runtime/compose/engine.js";
-import type { ProviderContext } from "../context.js";
-import type { HostCapacity } from "./capacity.js";
+import type { ContainerEngineId, HostSpec } from "../../schema/host.ts";
+import { engineRequirement } from "../../runtime/compose/engine.ts";
+import type { ProviderContext } from "../context.ts";
+import type { HostCapacity } from "./capacity.ts";
 
 /**
  * `machine.provider: existing` with `transport.provider: local` — the host is this machine, the one the

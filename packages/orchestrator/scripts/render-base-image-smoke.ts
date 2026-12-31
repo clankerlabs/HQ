@@ -1,14 +1,14 @@
-import { planPod } from "../src/plan.js";
-import { buildPodModel, type PodModelInput } from "../src/pod/build.js";
-import { composeDocument } from "../src/runtime/compose/render.js";
-import { podPaths } from "../src/container/layout.js";
-import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.js";
+import { planPod } from "../src/plan/plan.ts";
+import { buildPodModel, type PodModelInput } from "../src/pod/build.ts";
+import { composeDocument } from "../src/runtime/compose/render.ts";
+import { podPaths } from "../src/container/layout.ts";
+import { acmeHost, memberFile, podRead } from "../test/helpers/pod-read.ts";
 
 /**
  * What the engine gives a pod MEMBER to run with, as `docker run` arguments,
  * for a smoke that boots the base image:
  *
- *   tsx scripts/render-base-image-smoke.ts
+ *   node scripts/render-base-image-smoke.ts
  *
  * It plans a pod with one member, renders the pod's compose with the engine's
  * own model (`buildPodModel`) and compose renderer, and prints from the member's service one argument

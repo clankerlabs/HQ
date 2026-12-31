@@ -1,23 +1,23 @@
-import type { HostSpec } from "../../schema/host.js";
+import type { HostSpec } from "../../schema/host.ts";
 import {
   GATEWAY_APP_PORT,
   GATEWAY_PORT,
   hostServesApp,
-} from "../../schema/gateway-config.js";
+} from "../../schema/gateway-config.ts";
 import {
   TAILNET_APP_PORT,
   tailnetDeviceName,
   tailnetGatewayHost,
-} from "../../schema/tailnet.js";
+} from "../../schema/tailnet.ts";
 import {
   TAILNET_CONTAINER,
   TAILNET_FLAGS,
   TAILNET_STATE_VOLUME,
   TAILSCALE_IMAGE_PINNED,
-} from "../../host/layout.js";
-import { shellQuote } from "../../host/shell.js";
-import { readTailnetDevices, mintTaggedAuthKey } from "../access/tailscale.js";
-import type { FetchLike } from "./cloudflare-tunnel.js";
+} from "../../host/layout.ts";
+import { shellQuote } from "../../host/shell.ts";
+import { readTailnetDevices, mintTaggedAuthKey } from "../access/tailscale.ts";
+import type { FetchLike } from "./cloudflare-tunnel.ts";
 
 /**
  * `ingress.provider: tailnet` — the gateway and the app of a host that is THIS MACHINE, on the owner's

@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * How ONE run of the program behind `machine.exec` ends (`spawnProgram`, exec.ts). Four things can end

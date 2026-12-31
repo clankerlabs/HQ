@@ -1,9 +1,10 @@
 // What an agent is DOING, as the workspace shows it: a run that started or finished, where (a channel's name, or "a direct
 // message", never a message's text), the steps' titles, how long, the files and lines of what it committed. The
 // conversation itself stays private. Everything is bounded and reshaped here; anything else is dropped.
+import { isObject } from "@clankerlabs/common/core/values";
 import { plainText } from "../shared/text.ts";
 import { Refused } from "../shared/http.ts";
-import { at, isObject, type JsonObject, list } from "../shared/json.ts";
+import { at, type JsonObject, list } from "../shared/json.ts";
 
 export const ACTIVITY_MAX = {
   steps: 30,

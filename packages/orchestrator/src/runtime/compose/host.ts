@@ -1,14 +1,14 @@
-import { createHash } from "node:crypto";
 import * as command from "@pulumi/command";
 import * as docker from "@pulumi/docker";
 import * as pulumi from "@pulumi/pulumi";
+import { sha256 } from "../../shared/values.ts";
 import {
   FRONT_LABEL,
   TRAEFIK_CONTAINER,
-} from "../../container/front-network.js";
-import { JOIN_NETWORK } from "./engine.js";
-import type { ComposeHostFacts } from "./host-spec.js";
-import { HOST_NETWORK } from "./names.js";
+} from "../../container/front-network.ts";
+import { JOIN_NETWORK } from "./engine.ts";
+import type { ComposeHostFacts } from "./host-spec.ts";
+import { HOST_NETWORK } from "./names.ts";
 
 /**
  * Capabilities as Docker reports them back (`CAP_NET_ADMIN`, in order): the stage reads each container
@@ -63,9 +63,6 @@ export function pidsLimitCommand(
     { ...opts, dependsOn: [container] },
   );
 }
-
-const sha256 = (text: string): string =>
-  createHash("sha256").update(text).digest("hex");
 
 /** The host's own resources; returns the Traefik container. */
 export function declareComposeHost(

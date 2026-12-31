@@ -1,12 +1,12 @@
-import type { Access } from "../schema/access.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { HostRequirements } from "../schema/host-requirements.js";
-import type { ImageBuild } from "../devcontainer/ordinary.js";
-import { readDevcontainer } from "../devcontainer/read.js";
-import type { RepoFiles } from "../devcontainer/compose.js";
-import { parseJsonc } from "../devcontainer/jsonc.js";
-import { pickCustomizations } from "../schema/customizations.js";
-import { FLEET_FILE } from "./fleet-file.js";
+import type { Access } from "../schema/access.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { HostRequirements } from "../schema/host-requirements.ts";
+import type { ImageBuild } from "../devcontainer/ordinary.ts";
+import { readDevcontainer } from "../devcontainer/read.ts";
+import type { RepoFiles } from "../devcontainer/compose.ts";
+import { parseJsonc } from "../devcontainer/jsonc.ts";
+import { pickCustomizations } from "../schema/customizations.ts";
+import { FLEET_FILE } from "./fleet-file.ts";
 
 /**
  * The SEAM between the fleet reader (`read.ts`) and the

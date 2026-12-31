@@ -1,16 +1,21 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
-import { REPLICA, replicaRoot } from "../replica.js";
+import { REPLICA, replicaRoot } from "../replica/replica.ts";
 import {
   RULE_IDS,
   STANDARD_ID,
   StandardDefinition,
   StandardOverlay,
-} from "../schema/standard.js";
+} from "../schema/standard.ts";
 
 /** Where the engine ships its standards (data, like the `init` templates). */
-export const STANDARDS_DIR = path.resolve(__dirname, "..", "..", "standards");
+export const STANDARDS_DIR = path.resolve(
+  import.meta.dirname,
+  "..",
+  "..",
+  "standards",
+);
 
 /**
  * A standard as loaded: the definition plus the folder its templates are read from. A

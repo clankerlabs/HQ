@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 
@@ -8,30 +10,30 @@ import * as path from "node:path";
  * consume (no list, no `no-new-privileges`) fails here first.
  */
 describe("render-base-image-smoke", () => {
-  const root = path.join(__dirname, "..");
+  const root = path.join(import.meta.dirname, "..");
   const run = spawnSync(
-    "pnpm",
-    ["exec", "tsx", "scripts/render-base-image-smoke.ts"],
+    process.execPath,
+    ["scripts/render-base-image-smoke.ts"],
     { cwd: root, encoding: "utf8" },
   );
   const lines = run.stdout.split("\n").filter(Boolean);
 
   it("exits cleanly and prints one docker argument per line", () => {
-    expect(run.status).toBe(0);
-    for (const l of lines) expect(l).toMatch(/^--[a-z-]+=\S+$/);
+    assert.equal(run.status, 0);
+    for (const l of lines) assert.match(l, /^--[a-z-]+=\S+$/);
   });
 
   it("prints the hardened member: all dropped, a short list added back, no NET_ADMIN, NET_RAW or MKNOD", () => {
-    expect(lines).toContain("--cap-drop=ALL");
+    assert.ok(lines.includes("--cap-drop=ALL"));
     const added = lines
       .filter((l) => l.startsWith("--cap-add="))
       .map((l) => l.slice("--cap-add=".length));
-    expect(added.length).toBeGreaterThan(0);
-    expect(added).toContain("SETUID");
+    assert.ok(added.length > 0);
+    assert.ok(added.includes("SETUID"));
     for (const c of ["NET_ADMIN", "NET_RAW", "MKNOD", "SETFCAP", "SETPCAP"])
-      expect(added).not.toContain(c);
-    expect(lines).toContain("--security-opt=no-new-privileges:true");
-    expect(lines).toContain("--env=FACTORY_SUDO=setup");
-    expect(lines).toContain("--env=FACTORY_TAILNET=deny");
+      assert.ok(!added.includes(c));
+    assert.ok(lines.includes("--security-opt=no-new-privileges:true"));
+    assert.ok(lines.includes("--env=FACTORY_SUDO=setup"));
+    assert.ok(lines.includes("--env=FACTORY_TAILNET=deny"));
   });
 });

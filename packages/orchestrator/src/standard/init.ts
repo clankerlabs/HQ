@@ -5,9 +5,9 @@ import {
   type InitOptions,
   type InitProfile,
   type InitResult,
-} from "../init.js";
-import { loadStandard, templatePath, type LoadedStandard } from "./load.js";
-import { standardSync } from "./sync.js";
+} from "../init/init.ts";
+import { loadStandard, templatePath, type LoadedStandard } from "./load.ts";
+import { standardSync } from "./sync.ts";
 
 /**
  * `orchestrator init --profile <standard>`: what `init` writes (the dev-container file and the

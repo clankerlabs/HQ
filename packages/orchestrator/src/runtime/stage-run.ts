@@ -1,10 +1,10 @@
-import type { ExportedResource, StackHandle } from "../host/engine.js";
-import type { Step } from "../host/dns-gate.js";
-import { phase } from "../host/phase.js";
+import type { ExportedResource, StackHandle } from "../host/deps.ts";
+import type { Step } from "../host/dns-gate.ts";
+import { phase } from "../host/phase.ts";
 import {
   stageApplyLifecycle,
   stageRemoveLifecycle,
-} from "./stage-lifecycle.js";
+} from "./stage-lifecycle.ts";
 
 /**
  * Walks a stage through `stage_apply` and `stage_remove` (`stage-lifecycle.ts`). Each step is begun by

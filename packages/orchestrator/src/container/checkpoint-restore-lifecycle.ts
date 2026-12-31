@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * What a provision does with the image and volumes of a checkpoint it restores
@@ -93,11 +96,14 @@ export const checkpointRestoreLifecycle = defineLifecycle<
 
 /** A pair the table refuses: a bug in the verb, never an answer of the host. */
 export class CheckpointRestoreRefused extends Error {
-  constructor(
-    readonly state: CheckpointRestoreState,
-    readonly event: CheckpointRestoreEvent,
-  ) {
+  readonly state: CheckpointRestoreState;
+  readonly event: CheckpointRestoreEvent;
+
+  constructor(state: CheckpointRestoreState, event: CheckpointRestoreEvent) {
     super(`checkpoint restore: ${event} is not allowed while ${state}`);
+    this.state = state;
+    this.event = event;
+
     this.name = "CheckpointRestoreRefused";
   }
 }

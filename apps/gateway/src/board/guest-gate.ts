@@ -4,7 +4,7 @@
 // `authenticate` as well.
 import { authStore } from "../auth/client.ts";
 import { isGithubMode } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { bearer, refusal } from "../shared/http.ts";
 import { GUEST_SCOPE, guestDecision, guestsConfigured } from "./guests.ts";
 

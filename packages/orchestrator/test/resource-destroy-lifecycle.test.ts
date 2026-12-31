@@ -1,6 +1,8 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { resourceDestroy } from "../src/host/resource-destroy-lifecycle.js";
-import { phase } from "../src/host/phase.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { resourceDestroyLifecycle } from "../src/host/resource-destroy-lifecycle.ts";
+import { phase } from "../src/host/phase.ts";
 
 /** Every (state, event) pair of the resource destroy lifecycle is decided here. */
 describe("the resource destroy lifecycle", () => {
@@ -16,7 +18,7 @@ describe("the resource destroy lifecycle", () => {
   const database = { kind: "database" } as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(resourceDestroy, {
+    const decided = expectTable(resourceDestroyLifecycle, {
       declared: {
         ...none,
         unprotect: { to: "unprotected", effects: ["lift-protection"] },
@@ -43,40 +45,42 @@ describe("the resource destroy lifecycle", () => {
       },
       deleted: { ...none },
     });
-    expect(decided).toBe(25);
+    assert.equal(decided, 25);
   });
 
   it("walks a bucket and a database from declared to deleted", () => {
-    const bucketRun = phase(resourceDestroy);
+    const bucketRun = phase(resourceDestroyLifecycle);
     bucketRun.fire("unprotect");
     bucketRun.fire("gate");
-    expect(bucketRun.fire("empty", bucket)).toEqual(["empty-bucket"]);
+    assert.deepEqual(bucketRun.fire("empty", bucket), ["empty-bucket"]);
     bucketRun.fire("delete");
-    expect(bucketRun.state).toBe("deleted");
+    assert.equal(bucketRun.state, "deleted");
 
-    const dbRun = phase(resourceDestroy);
+    const dbRun = phase(resourceDestroyLifecycle);
     dbRun.fire("unprotect");
     dbRun.fire("gate");
     dbRun.fire("nothing_to_empty", database);
     dbRun.fire("delete");
-    expect(dbRun.state).toBe("deleted");
+    assert.equal(dbRun.state, "deleted");
   });
 
   it("refuses to empty before the delete was read and gated, naming the state", () => {
-    const run = phase(resourceDestroy);
+    const run = phase(resourceDestroyLifecycle);
     run.fire("unprotect");
-    expect(() => run.fire("empty", bucket)).toThrow(
-      "resource_destroy: empty is not legal in unprotected (no-transition)",
-    );
-    expect(run.state).toBe("unprotected");
+    assert.throws(() => run.fire("empty", bucket), {
+      message:
+        /resource_destroy: empty is not legal in unprotected \(no-transition\)/,
+    });
+    assert.equal(run.state, "unprotected");
   });
 
   it("refuses to delete a resource that was not emptied", () => {
-    const run = phase(resourceDestroy);
+    const run = phase(resourceDestroyLifecycle);
     run.fire("unprotect");
     run.fire("gate");
-    expect(() => run.fire("delete")).toThrow(
-      "resource_destroy: delete is not legal in gated (no-transition)",
-    );
+    assert.throws(() => run.fire("delete"), {
+      message:
+        /resource_destroy: delete is not legal in gated \(no-transition\)/,
+    });
   });
 });

@@ -1,15 +1,15 @@
-import type { HostSpec } from "../schema/host.js";
-import { podGateDefaults } from "../schema/gateway-config.js";
-import { secretName } from "../schema/refs.js";
-import type { SecretsProvider } from "../providers/secrets/types.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import { appJwt } from "../container/org-token.js";
+import type { HostSpec } from "../schema/host.ts";
+import { podGateDefaults } from "../schema/gateway-config.ts";
+import { secretName } from "../schema/refs.ts";
+import type { SecretsProvider } from "../providers/secrets/types.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import { appJwt } from "../container/org-token.ts";
 import {
   appIntentName,
   appSetupEffects,
   keyFingerprint,
   type AppIntent,
-} from "../host/app-setup-lifecycle.js";
+} from "../host/app-setup-lifecycle.ts";
 
 /**
  * `hq setup github-app`: create the ONE GitHub App a host's gateway
@@ -335,7 +335,7 @@ export function storeFailure(
 
 /**
  * Write the App into the host's store under the names its spec reads, in the order the app-setup
- * machine names (`host/app-setup-lifecycle.ts`): the record of the App (`signinAppIntent`, no secret),
+ * lifecycle names (`host/app-setup-lifecycle.ts`): the record of the App (`signinAppIntent`, no secret),
  * the client secret, the key, the client id, then the id. The id goes LAST: the gateway signs as the
  * id with the key, so an id is never stored before its key, and a run that stops partway leaves a
  * state the next `setup github-app` finishes or names.

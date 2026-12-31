@@ -1,17 +1,17 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as pulumi from "@pulumi/pulumi";
-import type { HostProvider } from "../src/index.js";
-import {
-  installMocks,
-  resolve,
-  runProgram,
-} from "./helpers/host-pulumi-mock.js";
-import { freshSpec, REPO_ROOT, TEST_SECRETS } from "./helpers/specs.js";
-import { buildHostProgram } from "../src/program.js";
-import { buildContext } from "../src/providers/context.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import { dnsProvider } from "../src/providers/dns/index.js";
+import { resolve, runProgram } from "./helpers/pulumi-monitor.ts";
+import type { HostProvider } from "../src/index.ts";
+import { installMocks } from "./helpers/host-pulumi-mock.ts";
+import { freshSpec, REPO_ROOT, TEST_SECRETS } from "./helpers/specs.ts";
+import { buildHostProgram } from "../src/host/program.ts";
+import { buildContext } from "../src/providers/context.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
+import { dnsProvider } from "../src/providers/dns/index.ts";
 import {
   customContext,
   customModules,
@@ -20,26 +20,26 @@ import {
   resolveModule,
   specDirOf,
   usesCustomProvider,
-} from "../src/providers/custom.js";
+} from "../src/providers/custom.ts";
 import {
   podApp,
   reconcilePodProgram,
-} from "../src/providers/dns/pod-program.js";
-import { RawResource } from "../src/providers/raw.js";
+} from "../src/providers/dns/pod-program.ts";
+import { RawResource } from "../src/providers/raw.ts";
+import { assertStackOwned } from "../src/host/stack.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
 import {
-  assertStackOwned,
-  loadHostSpec,
   type Automation,
   type OpenStackArgs,
   type StackHandle,
-} from "../src/host/engine.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import type { Step } from "../src/host/dns-gate.js";
-import { requiredSecrets } from "../src/schema/preflight.js";
+} from "../src/host/deps.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import type { Step } from "../src/host/dns-gate.ts";
+import { requiredSecrets } from "../src/schema/preflight.ts";
 import {
   publishContainerDns,
   removeContainerDns,
-} from "../src/container/dns.js";
+} from "../src/container/dns.ts";
 
 /**
  * `dns.provider: custom`: a host whose names are declared by a module of the
@@ -122,11 +122,11 @@ describe("the schema", () => {
     (HostSpecSchema.safeParse(input).error?.issues ?? []).map((i) => i.message);
 
   it("accepts a custom DNS provider with its packages, and defaults the rest", () => {
-    expect(spec.dns.custom).toMatchObject({
+    assertParts(spec.dns.custom, {
       module: "infra/host-provider.ts",
       records: "per-name",
     });
-    expect(spec.transport.ssh?.user).toBe("admin");
+    assert.equal(spec.transport.ssh?.user, "admin");
     const plain = HostSpecSchema.parse(
       customInput({
         dns: {
@@ -136,7 +136,7 @@ describe("the schema", () => {
         },
       }),
     );
-    expect(plain.dns.custom).toEqual({
+    assert.deepEqual(plain.dns.custom, {
       module: "infra/dns.ts",
       records: "wildcard",
       env: {},
@@ -147,17 +147,21 @@ describe("the schema", () => {
   it("refuses a custom DNS provider without its block, a loose version, stray packages, and `machine.provider: custom`", () => {
     const noBlock = customInput();
     delete (noBlock.dns as { custom?: unknown }).custom;
-    expect(issues(noBlock).join("\n")).toContain("needs a `custom` block");
-    expect(
-      issues(customInput({ providers: { examplecloud: "^1.2.0" } })).join("\n"),
-    ).toContain("an exact version");
-    expect(
+    assert.ok(issues(noBlock).join("\n").includes("needs a `custom` block"));
+    assert.ok(
+      issues(customInput({ providers: { examplecloud: "^1.2.0" } }))
+        .join("\n")
+        .includes("an exact version"),
+    );
+    assert.ok(
       issues({
         ...base,
         providers: { examplecloud: "1.2.3" },
-      } as HostSpecInput).join("\n"),
-    ).toContain("this host has none");
-    expect(
+      } as HostSpecInput)
+        .join("\n")
+        .includes("this host has none"),
+    );
+    assert.ok(
       issues(
         customInput({
           dns: {
@@ -166,10 +170,12 @@ describe("the schema", () => {
             custom: { module: "infra/provider.yaml" },
           },
         }),
-      ).join("\n"),
-    ).toContain("a TypeScript or JavaScript file");
+      )
+        .join("\n")
+        .includes("a TypeScript or JavaScript file"),
+    );
     // The machine module is gone, and the message says where it went.
-    expect(
+    assert.ok(
       issues(
         customInput({
           machine: {
@@ -177,23 +183,24 @@ describe("the schema", () => {
             firewall: { ssh: true },
           },
         }),
-      ).join("\n"),
-    ).toContain("exec");
+      )
+        .join("\n")
+        .includes("exec"),
+    );
   });
 });
 
 describe("the provider seams", () => {
   it("dns: its own packages and its credentials from the store; the machine is the engine's", () => {
-    expect(machineProvider(spec).id).toBe("existing");
+    assert.equal(machineProvider(spec).id, "existing");
     const names = requiredSecrets(spec).map((s) => s.name);
-    expect(names).toEqual(expect.arrayContaining(["exampleDnsToken"]));
-    expect(names).not.toEqual(
-      expect.arrayContaining(["hetznerToken", "cloudflareApiKey"]),
-    );
+    assert.ok(names.includes("exampleDnsToken"));
+    for (const foreign of ["hetznerToken", "cloudflareApiKey"])
+      assert.ok(!names.includes(foreign), foreign);
   });
 
   it("dns: per-name records are a program's; a wildcard module writes nothing per developer", async () => {
-    expect(dnsProvider(spec).podRecords(spec)).toBe("program");
+    assert.equal(dnsProvider(spec).podRecords(spec), "program");
     const wildcard = HostSpecSchema.parse(
       customInput({
         dns: {
@@ -203,7 +210,7 @@ describe("the provider seams", () => {
         },
       }),
     );
-    expect(dnsProvider(wildcard).podRecords(wildcard)).toBe("none");
+    assert.equal(dnsProvider(wildcard).podRecords(wildcard), "none");
     const lines: string[] = [];
     const r = await dnsProvider(wildcard).reconcile({
       spec: wildcard,
@@ -217,50 +224,54 @@ describe("the provider seams", () => {
       remove: [],
       target: { type: "A", content: "203.0.113.5", proxied: false },
     });
-    expect(r.unchanged).toEqual(["dev-alice.acme.example"]);
-    expect(lines.join("\n")).toContain("your provider module");
+    assert.deepEqual(r.unchanged, ["dev-alice.acme.example"]);
+    assert.ok(lines.join("\n").includes("your provider module"));
     // The engine's own providers keep their ways.
-    expect(dnsProvider(freshSpec()).podRecords(freshSpec())).toBe("api");
+    assert.equal(dnsProvider(freshSpec()).podRecords(freshSpec()), "api");
   });
 
   it("names: the standard ones, and `custom-…` for the rest", () => {
-    expect(customResourceName("dev-alice.acme.example")).toBe(
+    assert.equal(
+      customResourceName("dev-alice.acme.example"),
       "custom-dev-alice.acme.example",
     );
-    expect(customResourceName("Data Volume #1")).toBe("custom-data-volume-1");
-    expect(() => customResourceName("  ")).toThrow(/empty/);
+    assert.equal(customResourceName("Data Volume #1"), "custom-data-volume-1");
+    assert.throws(() => customResourceName("  "), { message: /empty/ });
   });
 
   it("a module path is relative to the spec's own folder", () => {
-    expect(usesCustomProvider(spec)).toBe(true);
-    expect(usesCustomProvider(freshSpec())).toBe(false);
-    expect(customModules(spec)).toEqual({ dns: "infra/host-provider.ts" });
-    expect(resolveModule("infra/p.ts", "/repo/hosts")).toBe(
+    assert.equal(usesCustomProvider(spec), true);
+    assert.equal(usesCustomProvider(freshSpec()), false);
+    assert.deepEqual(customModules(spec), { dns: "infra/host-provider.ts" });
+    assert.equal(
+      resolveModule("infra/p.ts", "/repo/hosts"),
       "/repo/hosts/infra/p.ts",
     );
-    expect(resolveModule("/abs/p.ts", "/repo/hosts")).toBe("/abs/p.ts");
-    expect(specDirOf(spec, "/root")).toBe("/root/hosts");
+    assert.equal(resolveModule("/abs/p.ts", "/repo/hosts"), "/abs/p.ts");
+    assert.equal(specDirOf(spec, "/root"), "/root/hosts");
     rememberSpecDir(spec, "/somewhere/else");
-    expect(specDirOf(spec, "/root")).toBe("/somewhere/else");
+    assert.equal(specDirOf(spec, "/root"), "/somewhere/else");
     // A spec read from a file remembers where, without carrying the path.
     const example = loadHostSpec(
       path.join(REPO_ROOT, "examples", ".hq", "hosts", "custom.yml"),
       REPO_ROOT,
     );
-    expect(specDirOf(example, "/root")).toBe(
+    assert.equal(
+      specDirOf(example, "/root"),
       path.join(REPO_ROOT, "examples", ".hq", "hosts"),
     );
-    expect(JSON.stringify(example)).not.toContain(REPO_ROOT);
-    expect(
+    assert.ok(!JSON.stringify(example).includes(REPO_ROOT));
+    assert.equal(
       fs.existsSync(
         resolveModule(customModules(example).dns!, specDirOf(example, "/root")),
       ),
-    ).toBe(true);
+      true,
+    );
   });
 });
 
 describe("the host program with a module of the owner's", () => {
-  beforeAll(() => installMocks());
+  before(() => installMocks());
 
   it("runs the module's records, hands it a small context, and takes the machine's address", async () => {
     const { run, outputs } = await runProgram(
@@ -270,11 +281,11 @@ describe("the host program with a module of the owner's", () => {
         custom: { dns: moduleUnderTest },
       }),
     );
-    expect(run.resources.map((r) => `${r.name} ${r.type}`).sort()).toEqual([
+    assert.deepEqual(run.resources.map((r) => `${r.name} ${r.type}`).sort(), [
       "custom-apex exampledns:index/record:Record",
     ]);
-    expect(run.byName("custom-apex").inputs.value).toBe("203.0.113.10");
-    expect(Object.keys(outputs).sort()).toEqual([
+    assert.equal(run.byName("custom-apex").inputs.value, "203.0.113.10");
+    assert.deepEqual(Object.keys(outputs).sort(), [
       "hostSpec",
       "serverIp",
       "tailscaleHostname",
@@ -283,28 +294,33 @@ describe("the host program with a module of the owner's", () => {
     await resolve(outputs.hostSpec);
 
     const ctx = seen.dns as ReturnType<typeof customContext>;
-    expect(Object.keys(ctx).sort()).toEqual([
+    assert.deepEqual(Object.keys(ctx).sort(), [
       "host",
       "names",
       "secret",
       "settings",
     ]);
-    expect(ctx.host).toEqual({
+    assert.deepEqual(ctx.host, {
       id: "acme-hel1",
       namePrefix: "acme-dev",
       zones: ["acme.example"],
     });
-    expect(ctx.settings).toEqual({ zoneId: "zone-1" });
+    assert.deepEqual(ctx.settings, { zoneId: "zone-1" });
     // Only what its own block names, by name.
-    expect(ctx.secret("exampleDnsToken")).toBe(SECRETS.exampleDnsToken);
-    expect(() => ctx.secret("exampleToken")).toThrow(/dns\.custom\.env/);
-    expect(() => ctx.secret("hostSshPrivateKey")).toThrow(/not available/);
+    assert.equal(ctx.secret("exampleDnsToken"), SECRETS.exampleDnsToken);
+    assert.throws(() => ctx.secret("exampleToken"), {
+      message: /dns\.custom\.env/,
+    });
+    assert.throws(() => ctx.secret("hostSshPrivateKey"), {
+      message: /not available/,
+    });
   });
 
   it("a missing module, or one without `declare`, is named", async () => {
-    await expect(
+    await assert.rejects(
       runProgram(buildHostProgram({ spec, secrets: SECRETS })),
-    ).rejects.toThrow(/dns provider module was not loaded/);
+      { message: /dns provider module was not loaded/ },
+    );
   });
 
   it("the ownership check knows a custom module's names, for a custom spec only", () => {
@@ -324,17 +340,19 @@ describe("the host program with a module of the owner's", () => {
         },
       ],
     };
-    expect(() => assertStackOwned(spec, "a/s", state)).not.toThrow();
-    expect(() => assertStackOwned(freshSpec(), "a/s", state)).toThrow(
-      /custom-data-volume/,
+    assert.doesNotThrow(() => assertStackOwned(spec, "a/s", state));
+    assert.throws(() => assertStackOwned(freshSpec(), "a/s", state), {
+      message: /custom-data-volume/,
+    });
+    assert.throws(
+      () =>
+        assertStackOwned(spec, "a/s", {
+          resources: [
+            { urn: "urn:pulumi:s::a::x:y:Z::someone-elses", type: "x:y:Z" },
+          ],
+        }),
+      { message: /someone-elses/ },
     );
-    expect(() =>
-      assertStackOwned(spec, "a/s", {
-        resources: [
-          { urn: "urn:pulumi:s::a::x:y:Z::someone-elses", type: "x:y:Z" },
-        ],
-      }),
-    ).toThrow(/someone-elses/);
   });
 
   it("the per-developer program declares exactly the names held now", async () => {
@@ -353,11 +371,11 @@ describe("the host program with a module of the owner's", () => {
       });
       return {};
     });
-    expect(run.resources.map((r) => r.name).sort()).toEqual([
+    assert.deepEqual(run.resources.map((r) => r.name).sort(), [
       "custom-5000-dev-alice.acme.example",
       "custom-dev-alice.acme.example",
     ]);
-    expect(run.byName("custom-dev-alice.acme.example").inputs).toEqual({
+    assert.deepEqual(run.byName("custom-dev-alice.acme.example").inputs, {
       name: "dev-alice.acme.example",
       value: "203.0.113.5",
       zone: "zone-1",
@@ -438,9 +456,9 @@ describe("one developer's names through their own program", () => {
     });
     rememberSpecDir(spec, "/repo/hosts");
     const r = await reconcilePodProgram(request(a, ["dev-alice.acme.example"]));
-    expect(podApp("acme-hosts")).toBe("acme-hosts-pods");
+    assert.equal(podApp("acme-hosts"), "acme-hosts-pods");
     const open = a.opened[0]!;
-    expect(open.entry).toMatchObject({
+    assertParts(open.entry, {
       app: "acme-hosts-pods",
       stage: "dev-alice",
       exportName: "orchestratorPodDns",
@@ -448,15 +466,15 @@ describe("one developer's names through their own program", () => {
       bundles: { dns: "/repo/hosts/infra/host-provider.ts" },
       secrets: { exampleDnsToken: SECRETS.exampleDnsToken },
     });
-    expect(open.entry.module).toMatch(/pod-dns-entry\.ts$/);
-    expect(open.envVars).toMatchObject({
+    assert.match(open.entry.module, /pod-dns-entry\.ts$/);
+    assertParts(open.envVars, {
       EXAMPLEDNS_TOKEN: SECRETS.exampleDnsToken,
     });
     // Not the host's store: the machine token and the host key stay out.
-    expect(JSON.stringify(open)).not.toContain(SECRETS.exampleToken);
-    expect(JSON.stringify(open)).not.toContain("PRIVATE KEY");
-    expect(a.ops).toEqual(["preview", "up"]);
-    expect(r.created).toEqual(["dev-alice.acme.example"]);
+    assert.ok(!JSON.stringify(open).includes(SECRETS.exampleToken));
+    assert.ok(!JSON.stringify(open).includes("PRIVATE KEY"));
+    assert.deepEqual(a.ops, ["preview", "up"]);
+    assert.deepEqual(r.created, ["dev-alice.acme.example"]);
   });
 
   it("reports what changed by name: created, replaced, removed, unchanged; nothing to do applies nothing", async () => {
@@ -475,19 +493,23 @@ describe("one developer's names through their own program", () => {
         "8081-dev-alice.acme.example",
       ]),
     );
-    expect(r).toMatchObject({
+    assertParts(r, {
       created: ["5000-dev-alice.acme.example"],
       updated: ["8081-dev-alice.acme.example"],
       deleted: ["old.acme.example"],
       unchanged: ["dev-alice.acme.example"],
     });
+    assert.equal(r.created.length, 1);
+    assert.equal(r.updated.length, 1);
+    assert.equal(r.deleted.length, 1);
+    assert.equal(r.unchanged.length, 1);
 
     const quiet = fakeAutomation({ held: ["custom-dev-alice.acme.example"] });
     const same = await reconcilePodProgram(
       request(quiet, ["dev-alice.acme.example"]),
     );
-    expect(quiet.ops).toEqual(["preview"]);
-    expect(same.unchanged).toEqual(["dev-alice.acme.example"]);
+    assert.deepEqual(quiet.ops, ["preview"]);
+    assert.deepEqual(same.unchanged, ["dev-alice.acme.example"]);
   });
 
   it("a teardown removes the developer's records, and touches nothing when there are none", async () => {
@@ -498,14 +520,14 @@ describe("one developer's names through their own program", () => {
       ],
     });
     const r = await reconcilePodProgram(request(a, []));
-    expect(a.ops).toEqual(["destroy"]);
-    expect(r.deleted.sort()).toEqual([
+    assert.deepEqual(a.ops, ["destroy"]);
+    assert.deepEqual(r.deleted.sort(), [
       "5000-dev-alice.acme.example",
       "dev-alice.acme.example",
     ]);
     const empty = fakeAutomation({});
     await reconcilePodProgram(request(empty, []));
-    expect(empty.ops).toEqual([]);
+    assert.deepEqual(empty.ops, []);
   });
 
   it("publish and remove route a per-name provider to the program, and say what is missing", async () => {
@@ -531,8 +553,9 @@ describe("one developer's names through their own program", () => {
       serverIp: "203.0.113.5",
       deps: { automation: a, env: {}, root: "/repo" },
     });
-    expect(published?.created).toEqual(["dev-alice.acme.example"]);
-    expect((a.opened[0]!.entry.input as { target: unknown }).target).toEqual(
+    assert.deepEqual(published?.created, ["dev-alice.acme.example"]);
+    assert.deepEqual(
+      (a.opened[0]!.entry.input as { target: unknown }).target,
       TARGET,
     );
 
@@ -546,15 +569,16 @@ describe("one developer's names through their own program", () => {
       },
       deps: { automation: b, env: {}, root: "/repo" },
     });
-    expect(b.ops).toEqual(["destroy"]);
+    assert.deepEqual(b.ops, ["destroy"]);
 
-    await expect(
+    await assert.rejects(
       publishContainerDns({
         ...common,
         pod: { zone: "acme.example", hostnames: ["dev-alice.acme.example"] },
         tunnelId: undefined,
         serverIp: "203.0.113.5",
       }),
-    ).rejects.toThrow(/program of their own/);
+      { message: /program of their own/ },
+    );
   });
 });

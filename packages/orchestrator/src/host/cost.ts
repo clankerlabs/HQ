@@ -1,5 +1,5 @@
-import type { HostSpec } from "../schema/host.js";
-import { machineProvider } from "../providers/machine/index.js";
+import type { HostSpec } from "../schema/host.ts";
+import { machineProvider } from "../providers/machine/index.ts";
 
 /**
  * What a host's machine may cost in a month, and the budget that bounds it (`budget` in the host spec).

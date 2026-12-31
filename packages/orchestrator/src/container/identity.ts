@@ -1,7 +1,7 @@
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { GITHUB_LOGIN_PATTERN } from "../schema/refs.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import type { OrgTokenSource } from "./org-token.js";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { GITHUB_LOGIN_PATTERN } from "../schema/refs.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import type { OrgTokenSource } from "./org-token.ts";
 
 /**
  * WHO is provisioning, and whether they may: the target user, the SSH key
@@ -50,7 +50,7 @@ export function resolveActor(
 
 export interface ActorIdentity {
   login: string;
-  /** `access.ssh.users.<login>.sshid`, default the login (legacy `SSHID_USERNAME` fallback). */
+  /** `access.ssh.users.<login>.sshid`, default the login. */
   sshidUsername: string;
   gitUserName: string;
   gitUserEmail: string;

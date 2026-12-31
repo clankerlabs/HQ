@@ -80,7 +80,8 @@ INTERVAL="${FACTORY_WATCHDOG_INTERVAL:-60}"
 case "$INTERVAL" in
   "" | 0* | *[!0-9]*)
     echo "[watchdog] FACTORY_WATCHDOG_INTERVAL is not a positive integer; using 60" >&2
-    INTERVAL=60 ;;
+    INTERVAL=60
+    ;;
 esac
 MISSES="${FACTORY_WATCHDOG_MISSES:-2}"
 BACKOFF="${FACTORY_WATCHDOG_BACKOFF:-600}"
@@ -90,7 +91,7 @@ case ",$PREDICATES," in *,port,*) DO_PORT=1 ;; *) DO_PORT=0 ;; esac
 case ",$PREDICATES," in *,build,*) DO_BUILD=1 ;; *) DO_BUILD=0 ;; esac
 
 STATE_DIR="${FACTORY_WATCHDOG_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/factory-watchdog-$(id -u)}"
-mkdir -p -m 0700 "$STATE_DIR" 2>/dev/null
+(umask 077 && mkdir -p "$STATE_DIR") 2>/dev/null
 # Used only when it is a real directory (not a symlink), ours and writable: in a
 # shared /tmp another user could have planted either.
 if [ -L "$STATE_DIR" ] || [ ! -d "$STATE_DIR" ] || [ ! -O "$STATE_DIR" ] || [ ! -w "$STATE_DIR" ]; then
@@ -116,8 +117,8 @@ load_targets() {
   TARGETS=()
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    IFS="$FS" read -r name _rest <<< "$line"
-    printf '%s\n' "$windows" | grep -Fqx -- "$name" || continue
+    IFS="$FS" read -r name _rest <<<"$line"
+    grep -Fqx -- "$name" <<<"$windows" || continue
     TARGETS+=("$line")
   done < <(jq -r '.ports[]? | select(.watchdog != false) | [.name, (.port | tostring), (.build.output // "")] + (.build.sources // []) | map(tostring | gsub("[\u001f\n\r]"; "")) | join("\u001f")' "$M" 2>/dev/null)
 }
@@ -134,7 +135,10 @@ port_open() {
 # CONTENT, never mtime (see the header). `**` needs globstar, set above.
 glob_digest() {
   (
-    cd "$WORK_DIR" 2>/dev/null || { printf -- '-'; exit 0; }
+    cd "$WORK_DIR" 2>/dev/null || {
+      printf -- '-'
+      exit 0
+    }
     local pat m out=""
     for pat in "$@"; do
       for m in $pat; do
@@ -156,7 +160,7 @@ glob_digest() {
 read_state() {
   S_PMISS=0 S_BMISS=0 S_SRC="" S_OUT="" S_RESTART=0
   [ -r "$STATE_DIR/$1" ] || return 0
-  read -r S_PMISS S_BMISS S_SRC S_OUT S_RESTART < "$STATE_DIR/$1" 2>/dev/null
+  read -r S_PMISS S_BMISS S_SRC S_OUT S_RESTART <"$STATE_DIR/$1" 2>/dev/null
   # A truncated or hand-edited file must never turn the arithmetic below into
   # a syntax error: an unreadable counter is simply "no misses yet".
   case "$S_PMISS" in "" | *[!0-9]*) S_PMISS=0 ;; esac
@@ -165,7 +169,7 @@ read_state() {
   return 0
 }
 write_state() {
-  printf '%s %s %s %s %s\n' "$S_PMISS" "$S_BMISS" "${S_SRC:--}" "${S_OUT:--}" "$S_RESTART" > "$STATE_DIR/$1"
+  printf '%s %s %s %s %s\n' "$S_PMISS" "$S_BMISS" "${S_SRC:--}" "${S_OUT:--}" "$S_RESTART" >"$STATE_DIR/$1"
 }
 
 # restart NAME REASON -- ONE line, then the primitive (which owns the C-c,
@@ -180,7 +184,7 @@ watch_pass() {
   local line name port out now open cur_src cur_out
   local -a fields srcs
   for line in "${TARGETS[@]}"; do
-    IFS="$FS" read -r -a fields <<< "$line"
+    IFS="$FS" read -r -a fields <<<"$line"
     name="${fields[0]}" port="${fields[1]}" out="${fields[2]:-}"
     srcs=("${fields[@]:3}")
     read_state "$name"
@@ -244,7 +248,7 @@ if [ "${#TARGETS[@]}" -eq 0 ]; then
   exit 0
 fi
 for line in "${TARGETS[@]}"; do
-  IFS="$FS" read -r name port out _rest <<< "$line"
+  IFS="$FS" read -r name port out _rest <<<"$line"
   say "watching $name (:$port${out:+, build output $out})"
 done
 say "every ${INTERVAL}s; ${MISSES} consecutive misses act, then ${BACKOFF}s of backoff"

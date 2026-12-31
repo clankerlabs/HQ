@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { checkStandard } from "../src/standard/check.js";
-import { checkWorkflows } from "../src/standard/workflow-rules.js";
-import { loadStandard } from "../src/standard/load.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { checkStandard } from "../src/standard/check.ts";
+import { checkWorkflows } from "../src/standard/workflow-rules.ts";
+import { loadStandard } from "../src/standard/load.ts";
 
 /**
  * The `workflow-*` rules: one file that breaks each, one that holds, and the standard check
@@ -13,7 +15,7 @@ const COMMIT = "a".repeat(40);
 const ALLOWED = ["REPLICATOR_STATE_TOKEN"];
 
 function repo(files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-rules-"));
+  const dir = tempDir("workflow-rules-");
   for (const [rel, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);
@@ -38,7 +40,7 @@ const rules = (files: Record<string, string>, allowed = ALLOWED) =>
 
 describe("workflow rules", () => {
   it("a workflow that holds every rule has no finding", () => {
-    expect(rules({ ".github/workflows/x.yml": good })).toEqual([]);
+    assert.deepEqual(rules({ ".github/workflows/x.yml": good }), []);
   });
 
   it("workflow-pin: a tag, a branch, an image by tag and a path out of the repository", () => {
@@ -56,11 +58,11 @@ describe("workflow rules", () => {
       }),
       ALLOWED,
     );
-    expect(f.filter((x) => x.rule === "workflow-pin")).toHaveLength(4);
+    assert.equal(f.filter((x) => x.rule === "workflow-pin").length, 4);
   });
 
   it("workflow-pin: a reusable workflow call is pinned too, and a composite action's steps count", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/x.yml": `name: x
 on: [push]
@@ -77,11 +79,12 @@ runs:
     - uses: actions/checkout@v4
 `,
       }),
-    ).toEqual(["workflow-pin", "workflow-pin"]);
+      ["workflow-pin", "workflow-pin"],
+    );
   });
 
   it("workflow-permissions: none, write at the top, write-all on a job", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "permissions:\n  contents: read\n",
@@ -96,33 +99,32 @@ runs:
           "    permissions: write-all\n    runs-on: ubuntu-latest",
         ),
       }),
-    ).toEqual([
-      "workflow-permissions",
-      "workflow-permissions",
-      "workflow-permissions",
-    ]);
+      ["workflow-permissions", "workflow-permissions", "workflow-permissions"],
+    );
   });
 
   it("workflow-permissions: a job may widen a named scope", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "    runs-on: ubuntu-latest",
           "    permissions:\n      contents: write\n    runs-on: ubuntu-latest",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-trigger: pull_request_target", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "on: [push]",
           "on:\n  pull_request_target:\n    branches: [main]",
         ),
       }),
-    ).toEqual(["workflow-trigger"]);
+      ["workflow-trigger"],
+    );
   });
 
   it("workflow-secrets: a secret the set does not allow, and `secrets: inherit`", () => {
@@ -144,11 +146,11 @@ jobs:
       }),
       ALLOWED,
     );
-    expect(f.map((x) => x.rule)).toEqual([
-      "workflow-secrets",
-      "workflow-secrets",
-    ]);
-    expect(f[0]!.message).toContain("SOMETHING_ELSE");
+    assert.deepEqual(
+      f.map((x) => x.rule),
+      ["workflow-secrets", "workflow-secrets"],
+    );
+    assert.ok(f[0]!.message.includes("SOMETHING_ELSE"));
   });
 
   it("workflow-trigger: the repository's own stateSecret name is held to the same rule", () => {
@@ -160,11 +162,12 @@ jobs:
       );
     const dir = repo({ ".github/workflows/a.yml": wf });
     const names = ["REPLICATOR_STATE_TOKEN", "OUR_STATE_TOKEN"];
-    expect(
+    assert.deepEqual(
       checkWorkflows(dir, [...ALLOWED, "OUR_STATE_TOKEN"], names).map(
         (f) => f.rule,
       ),
-    ).toEqual(["workflow-trigger"]);
+      ["workflow-trigger"],
+    );
   });
 
   it("workflow-trigger: a pull request's run does not read the state token unless the step is skipped for one", () => {
@@ -175,11 +178,11 @@ jobs:
           "- run: echo hi",
           `- uses: ./.github/actions/x\n        ${extra}with:\n          state-token: \${{ secrets.REPLICATOR_STATE_TOKEN }}`,
         );
-    expect(rules({ ".github/workflows/a.yml": withToken("") })).toEqual([
+    assert.deepEqual(rules({ ".github/workflows/a.yml": withToken("") }), [
       "workflow-trigger",
     ]);
     // A job-level read, and a read through the reusable-workflow call's `secrets:`.
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good
           .replace("on: [push]", "on: [pull_request]")
@@ -188,51 +191,57 @@ jobs:
             "    env:\n      T: ${{ secrets.REPLICATOR_STATE_TOKEN }}\n    runs-on: ubuntu-latest",
           ),
       }),
-    ).toEqual(["workflow-trigger"]);
+      ["workflow-trigger"],
+    );
     // Guarded on the step or on the job: no finding.
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": withToken(
           "if: github.event_name != 'pull_request'\n        ",
         ),
       }),
-    ).toEqual([]);
-    expect(
+      [],
+    );
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": withToken("").replace(
           "    runs-on: ubuntu-latest",
           "    if: github.event_name != 'pull_request'\n    runs-on: ubuntu-latest",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
     // A workflow that no pull request starts may read it.
-    expect(
+    assert.deepEqual(
       rules({ ".github/workflows/a.yml": withToken("", "workflow_dispatch") }),
-    ).toEqual([]);
+      [],
+    );
     // A `workflow_call` declaration of the secret is not a read.
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "on: [push]",
           "on:\n  pull_request:\n  workflow_call:\n    secrets:\n      REPLICATOR_STATE_TOKEN:\n        required: false",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-secrets: a word in a shell line is not a read", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "echo hi",
           "echo 'secrets.provider is a store'",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-injection: untrusted text in a run, not in env", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "- run: echo hi",
@@ -243,15 +252,17 @@ jobs:
           '- run: echo "${{ inputs.target }}"',
         ),
       }),
-    ).toEqual(["workflow-injection", "workflow-injection"]);
-    expect(
+      ["workflow-injection", "workflow-injection"],
+    );
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "- run: echo hi",
           '- run: echo "$T"\n        env:\n          T: ${{ github.event.pull_request.title }}',
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-injection: a branch or tag name is outsider text too (ref_name, ref, head_ref)", () => {
@@ -261,23 +272,25 @@ jobs:
       "github.head_ref",
       "format('{0}', github.ref_name)",
     ])
-      expect(
+      assert.deepEqual(
         rules({
           ".github/workflows/a.yml": good.replace(
             "- run: echo hi",
             `- run: echo "\${{ ${expr} }}"`,
           ),
         }),
-      ).toEqual(["workflow-injection"]);
+        ["workflow-injection"],
+      );
     // Through env the name is data, and `ref_name` in a `with:` or an `if:` is no shell line.
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "- run: echo hi",
           "- run: echo \"$B\"\n        env:\n          B: ${{ github.ref_name }}\n        if: github.ref == 'refs/heads/main'",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-concurrency: what applies must queue, never cancel", () => {
@@ -285,36 +298,39 @@ jobs:
       "- run: echo hi",
       "- run: pnpm orchestrator infra deploy --stage production",
     );
-    expect(rules({ ".github/workflows/a.yml": apply })).toEqual([
+    assert.deepEqual(rules({ ".github/workflows/a.yml": apply }), [
       "workflow-concurrency",
     ]);
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": apply.replace(
           "jobs:",
           "concurrency:\n  group: g\n  cancel-in-progress: true\njobs:",
         ),
       }),
-    ).toEqual(["workflow-concurrency"]);
-    expect(
+      ["workflow-concurrency"],
+    );
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": apply.replace(
           "jobs:",
           "concurrency:\n  group: g\n  cancel-in-progress: false\njobs:",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-concurrency: a comment that names the verb is not an apply", () => {
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "- run: echo hi",
           "- run: |\n          # runs the host converge section\n          echo hi",
         ),
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("workflow-concurrency: a rehearsal (--dry-run) is not an apply, on one line or continued", () => {
@@ -322,24 +338,26 @@ jobs:
       "- run: pnpm exec wrangler deploy --dry-run --outdir dist",
       "- run: |\n          pnpm exec wrangler deploy \\\n            --dry-run --outdir dist",
     ])
-      expect(
+      assert.deepEqual(
         rules({
           ".github/workflows/a.yml": good.replace("- run: echo hi", run),
         }),
-      ).toEqual([]);
+        [],
+      );
     // The same command without the flag still applies.
-    expect(
+    assert.deepEqual(
       rules({
         ".github/workflows/a.yml": good.replace(
           "- run: echo hi",
           "- run: pnpm exec wrangler deploy --outdir dist",
         ),
       }),
-    ).toEqual(["workflow-concurrency"]);
+      ["workflow-concurrency"],
+    );
   });
 
   it("a file that does not parse is left to GitHub", () => {
-    expect(rules({ ".github/workflows/a.yml": "a: [unclosed" })).toEqual([]);
+    assert.deepEqual(rules({ ".github/workflows/a.yml": "a: [unclosed" }), []);
   });
 });
 
@@ -351,7 +369,7 @@ describe("standard check runs the workflow rules", () => {
     const std = loadStandard("repo");
     const report = checkStandard({ dir, standard: std, hq: false });
     const hit = report.findings.find((f) => f.rule === "workflow-pin");
-    expect(hit).toMatchObject({
+    assertParts(hit, {
       severity: "error",
       path: ".github/workflows/a.yml",
     });
@@ -359,11 +377,11 @@ describe("standard check runs the workflow rules", () => {
 
   it("the repo set allows the engine's own secrets", () => {
     const std = loadStandard("repo");
-    expect(std.secretsAllowed).toEqual(
-      expect.arrayContaining([
-        "REPLICATOR_STATE_TOKEN",
-        "FACTORY_GITHUB_TOKEN",
-      ]),
+    assert.deepEqual(
+      ["REPLICATOR_STATE_TOKEN", "FACTORY_GITHUB_TOKEN"].filter(
+        (x) => !std.secretsAllowed.includes(x),
+      ),
+      [],
     );
   });
 });

@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { idleNote, idleScript, parseIdle } from "../src/container/idle.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { idleNote, idleScript, parseIdle } from "../src/container/idle.ts";
 
 /**
  * The idle report asks the host, in one script, which running pods have had no file written in their
@@ -12,7 +14,7 @@ import { idleNote, idleScript, parseIdle } from "../src/container/idle.js";
 describe("idleScript", () => {
   let root: string;
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "idle-"));
+    root = tempDir("idle-");
     fs.mkdirSync(path.join(root, "bin"));
     // pod `busy`, `quiet` and `cold` have a running container each; `down` has none. A container's
     // working directory is `$root/ws/<container>`; `exec` runs the command on this machine.
@@ -66,25 +68,25 @@ esac
     );
 
   it("reports the pod whose workspace has had no file written, and only that one", () => {
-    expect(ask(["busy", "quiet", "cold", "down"], 7)).toEqual(["quiet"]);
+    assert.deepEqual(ask(["busy", "quiet", "cold", "down"], 7), ["quiet"]);
   });
 
   it("a longer window than the files' age finds everything active", () => {
-    expect(ask(["busy", "quiet"], 60)).toEqual([]);
+    assert.deepEqual(ask(["busy", "quiet"], 60), []);
   });
 
   it("a pod with no running container, or whose containers cannot answer, is not reported", () => {
-    expect(ask(["down", "cold"], 1)).toEqual([]);
+    assert.deepEqual(ask(["down", "cold"], 1), []);
   });
 
   it("reads only: it writes nothing and runs nothing that stops or removes", () => {
     const text = idleScript(["a'b"], 3);
-    expect(text).not.toMatch(/docker (stop|rm|kill|run|compose)|rm -|> "/);
-    expect(text).toContain("'a'\\''b'");
+    assert.doesNotMatch(text, /docker (stop|rm|kill|run|compose)|rm -|> "/);
+    assert.ok(text.includes("'a'\\''b'"), text);
   });
 
   it("says its note in the days", () => {
-    expect(idleNote(1)).toContain("1 day ");
-    expect(idleNote(30)).toContain("30 days");
+    assert.ok(idleNote(1).includes("1 day "));
+    assert.ok(idleNote(30).includes("30 days"));
   });
 });

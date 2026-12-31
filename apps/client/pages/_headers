@@ -26,7 +26,7 @@
 # (img-src avatars.githubusercontent.com); gateway and its socket on THIS
 # origin, because the worker proxies them (connect-src 'self'); GitHub sign-in
 # is a top-level navigation to github.com and back, not a frame or a fetch; the one
-# form that leaves is the team's app for GitHub (src/app/TeamApp.tsx), so github.com is in form-action.
+# form that leaves is the team's app for GitHub (src/connectors/team-app.tsx), so github.com is in form-action.
 #
 # The app frames nothing (`frame-src 'none'`) and
 # stays unframeable itself (X-Frame-Options DENY, frame-ancestors 'none').
@@ -46,7 +46,7 @@
 # Everything else -- the HTML shell, the icon, the manifest, the font -- is
 # `no-cache`: revalidated on every use, because Cloudflare's edge cache is not purged
 # by a new deployment and an `s-maxage` would serve the previous build's HTML
-# (pages/_worker.js, SHELL_PATH).
+# (pages/_worker.ts, SHELL_PATH).
 #
 # Everything the build writes under /assets/ carries a content hash in its
 # name, so a new build never reuses a URL: cache it forever. The `!` unsets

@@ -1,7 +1,7 @@
-import type { HostSpec } from "../schema/host.js";
-import { sshSettings } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import { machineProvider } from "../providers/machine/index.js";
+import type { HostSpec } from "../schema/host.ts";
+import { sshSettings } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import { machineProvider } from "../providers/machine/index.ts";
 
 /**
  * HOW each credential a host reads is obtained, and by whom. The SET of names

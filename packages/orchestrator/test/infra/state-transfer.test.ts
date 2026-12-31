@@ -1,14 +1,16 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import type { HostEngineDeps } from "../../src/host/engine.js";
-import { encodeSecretName } from "../../src/infra/names.js";
-import { fakeInfra } from "../helpers/fake-infra.js";
-import { stateFor } from "../../src/infra/state.js";
-import { cloudflareObjects } from "../../src/providers/state/objects.js";
-import { HostSpecSchema } from "../../src/schema/host.js";
-import { decrypt, generateIdentity } from "../../src/state/age.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import type { HostEngineDeps } from "../../src/host/deps.ts";
+import { encodeSecretName } from "../../src/infra/names.ts";
+import { fakeInfra } from "../helpers/fake-infra.ts";
+import { stateFor } from "../../src/infra/state.ts";
+import { cloudflareObjects } from "../../src/providers/state/objects.ts";
+import { HostSpecSchema } from "../../src/schema/host.ts";
+import { decrypt, generateIdentity } from "../../src/state/age.ts";
 import {
   exportState,
   importState,
@@ -16,9 +18,9 @@ import {
   moveState,
   readHostState,
   rewriteStateBlock,
-} from "../../src/state/transfer.js";
-import { run } from "../../src/cli.js";
-import { REPO_ROOT } from "../helpers/specs.js";
+} from "../../src/state/transfer.ts";
+import { run } from "../../src/cli.ts";
+import { REPO_ROOT } from "../helpers/specs.ts";
 
 /**
  * `state export`, `import` and `move` (docs/state.md) against folder homes on disk. The stored values are
@@ -32,7 +34,7 @@ const STAGE = "local";
 
 /** A place: its own data and runtime folders, and the HQ folder holding the host spec. */
 function place(backend: "file" | "ephemeral") {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "state-place-"));
+  const base = tempDir("state-place-");
   const root = path.join(base, "hq");
   fs.mkdirSync(path.join(root, "hosts"), { recursive: true });
   const file = path.join(root, "hosts", `${STAGE}.yml`);
@@ -77,7 +79,7 @@ async function setSecret(
     readStdin: async () => value,
     engineDeps: p.deps as unknown as HostEngineDeps,
   });
-  expect(code).toBe(0);
+  assert.equal(code, 0);
 }
 
 const STATE = `.pulumi/stacks/${APP}/${STAGE}.json`;
@@ -102,7 +104,7 @@ describe("a host's objects", () => {
       `secret/${APP}/_fallback`,
       ".pulumi/meta.yaml",
     ])
-      expect(isHostObject(k, APP, STAGE)).toBe(true);
+      assert.equal(isHostObject(k, APP, STAGE), true);
     for (const k of [
       `.pulumi/locks/organization/${APP}/${STAGE}/1.json`,
       `.pulumi/history/${APP}/${STAGE}/1.json`,
@@ -111,7 +113,7 @@ describe("a host's objects", () => {
       `.pulumi/stacks/${APP}/_fallback.json`,
       `.pulumi/stacks/other-app/${STAGE}.json`,
     ])
-      expect(isHostObject(k, APP, STAGE)).toBe(false);
+      assert.equal(isHostObject(k, APP, STAGE), false);
   });
 });
 
@@ -123,8 +125,8 @@ describe("state export and import", () => {
     await writeState(from);
     const key = generateIdentity();
     const out = await exportState(from.spec, from.deps, [key.recipient]);
-    expect(out.secretNames!.length).toBe(2);
-    expect(out.keys).toEqual([
+    assert.equal(out.secretNames!.length, 2);
+    assert.deepEqual(out.keys, [
       ".pulumi/meta.yaml",
       STATE,
       `passphrase/${APP}/${STAGE}`,
@@ -137,28 +139,30 @@ describe("state export and import", () => {
       "checkpoint",
       APP,
     ])
-      expect(out.file.includes(Buffer.from(clear))).toBe(false);
-    expect(() => decrypt(out.file, [generateIdentity().identity])).toThrow(
-      /not sealed to this identity/,
-    );
+      assert.equal(out.file.includes(Buffer.from(clear)), false);
+    assert.throws(() => decrypt(out.file, [generateIdentity().identity]), {
+      message: /not sealed to this identity/,
+    });
 
     const to = place("ephemeral");
     const r = await importState(to.spec, to.deps, out.file, [key.identity]);
-    expect(r.written).toEqual(out.keys);
-    expect(r.secretNames).toEqual(out.secretNames);
-    expect(r.bundle.backend).toBe("ephemeral");
+    assert.deepEqual(r.written, out.keys);
+    assert.deepEqual(r.secretNames, out.secretNames);
+    assert.equal(r.bundle.backend, "ephemeral");
     const home = stateFor(to.spec, to.env).objects({});
-    expect((await home.get(STATE))!.toString()).toBe('{"checkpoint":1}');
+    assert.equal((await home.get(STATE))!.toString(), '{"checkpoint":1}');
 
     // A second import of the same file changes nothing; a different state is never overwritten.
     const again = await importState(to.spec, to.deps, out.file, [key.identity]);
-    expect(again.written).toEqual([]);
-    expect(again.unchanged).toEqual(out.keys);
+    assert.deepEqual(again.written, []);
+    assert.deepEqual(again.unchanged, out.keys);
     await writeState(to, '{"checkpoint":2}');
-    await expect(
+    await assert.rejects(
       importState(to.spec, to.deps, out.file, [key.identity]),
-    ).rejects.toThrow(
-      /already holds other bytes for \.pulumi\/stacks\/local-host\/local\.json: nothing was written/,
+      {
+        message:
+          /already holds other bytes for \.pulumi\/stacks\/local-host\/local\.json: nothing was written/,
+      },
     );
   });
 
@@ -173,31 +177,31 @@ describe("state export and import", () => {
       .readFileSync(other.file, "utf8")
       .replace(/^id: local$/m, "id: there");
     const otherSpec = HostSpecSchema.parse(yaml.parse(otherText));
-    await expect(
+    await assert.rejects(
       importState(otherSpec, other.deps, out.file, [key.identity]),
-    ).rejects.toThrow(/holds the state of host local .*not of host there/);
+      { message: /holds the state of host local .*not of host there/ },
+    );
 
     const home = stateFor(from.spec, from.env).objects({});
     const lock = `.pulumi/locks/organization/${APP}/${STAGE}/1.json`;
     await home.put(lock, Buffer.from("{}"));
-    await expect(
-      exportState(from.spec, from.deps, [key.recipient]),
-    ).rejects.toThrow(/is locked/);
+    await assert.rejects(exportState(from.spec, from.deps, [key.recipient]), {
+      message: /is locked/,
+    });
     await home.delete(lock);
 
     await home.delete(`passphrase/${APP}/${STAGE}`);
-    await expect(
-      exportState(from.spec, from.deps, [key.recipient]),
-    ).rejects.toThrow(
-      /not passphrase\/local-host\/local, the key that decrypts them/,
-    );
+    await assert.rejects(exportState(from.spec, from.deps, [key.recipient]), {
+      message: /not passphrase\/local-host\/local, the key that decrypts them/,
+    });
   });
 
   it("a host with no state has nothing to carry", async () => {
     const p = place("file");
-    await expect(
+    await assert.rejects(
       exportState(p.spec, p.deps, [generateIdentity().recipient]),
-    ).rejects.toThrow(/holds no state for local-host\/local/);
+      { message: /holds no state for local-host\/local/ },
+    );
   });
 });
 
@@ -207,31 +211,32 @@ describe("state move", () => {
     await setSecret(p, "gatewayBrokerSecret", "v1");
     const source = stateFor(p.spec, p.env).objects({});
     const r = await moveState(p.spec, p.deps, STAGE, { backend: "ephemeral" });
-    expect(r.written).toEqual([
+    assert.deepEqual(r.written, [
       `passphrase/${APP}/${STAGE}`,
       `secret/${APP}/${STAGE}`,
     ]);
-    expect(r.secretNames!.length).toBe(1);
+    assert.equal(r.secretNames!.length, 1);
     const text = fs.readFileSync(p.file, "utf8");
-    expect(text).toContain("backend: ephemeral");
-    expect(text).toContain("# Written by `hq init host");
+    assert.ok(text.includes("backend: ephemeral"), text);
+    assert.ok(text.includes("# Written by `hq init host"), text);
     const moved = HostSpecSchema.parse(yaml.parse(text));
-    expect(moved.state.backend).toBe("ephemeral");
-    expect(await source.get(`secret/${APP}/${STAGE}`)).toBeDefined();
+    assert.equal(moved.state.backend, "ephemeral");
+    assert.notEqual(await source.get(`secret/${APP}/${STAGE}`), undefined);
     // Moving it again to where it is now is refused.
-    await expect(
+    await assert.rejects(
       moveState(moved, p.deps, STAGE, { backend: "ephemeral" }),
-    ).rejects.toThrow(/already keeps its state/);
+      { message: /already keeps its state/ },
+    );
   });
 
   it("a target the spec cannot take is refused before anything is copied", async () => {
     const p = place("file");
     await setSecret(p, "gatewayBrokerSecret", "v1");
     const before = fs.readFileSync(p.file, "utf8");
-    await expect(
-      moveState(p.spec, p.deps, STAGE, { backend: "r2" }),
-    ).rejects.toThrow(/needs `accountId`/);
-    expect(fs.readFileSync(p.file, "utf8")).toBe(before);
+    await assert.rejects(moveState(p.spec, p.deps, STAGE, { backend: "r2" }), {
+      message: /needs `accountId`/,
+    });
+    assert.equal(fs.readFileSync(p.file, "utf8"), before);
   });
 
   it("names that do not read back from the target leave the spec as it was", async () => {
@@ -243,14 +248,16 @@ describe("state move", () => {
     const answers = [{ [encodeSecretName("gatewayBrokerSecret")]: "v1" }, {}];
     io.secrets.read = async (stage) =>
       stage === STAGE ? { ...answers.shift() } : {};
-    await expect(
+    await assert.rejects(
       moveState(p.spec, { ...p.deps, infra: io }, STAGE, {
         backend: "ephemeral",
       }),
-    ).rejects.toThrow(
-      /do not read back from it: gatewayBrokerSecret\. The host spec was not changed/,
+      {
+        message:
+          /do not read back from it: gatewayBrokerSecret\. The host spec was not changed/,
+      },
     );
-    expect(fs.readFileSync(p.file, "utf8")).toBe(before);
+    assert.equal(fs.readFileSync(p.file, "utf8"), before);
   });
 
   it("rewrites only the backend's keys of the state block", () => {
@@ -263,12 +270,11 @@ describe("state move", () => {
       "  app: x-host",
       "",
     ].join("\n");
-    expect(
+    assert.equal(
       rewriteStateBlock(text, {
         backend: "r2",
         accountId: "0123456789abcdef0123456789abcdef",
       }),
-    ).toBe(
       [
         "id: x",
         "state:",
@@ -324,25 +330,30 @@ describe("a Cloudflare bucket's objects", () => {
       token: "TOKEN-CANARY",
       fetch: fake,
     });
-    expect(await objects.list(`secret/${APP}/`)).toMatchObject([
+    assertParts(await objects.list(`secret/${APP}/`), [
       { key: `secret/${APP}/${STAGE}` },
     ]);
-    expect(
+    assert.equal(
       (await objects.get(`secret/${APP}/${STAGE}`))!.equals(
         Buffer.from([0, 1, 2, 255]),
       ),
-    ).toBe(true);
-    expect(await objects.get(STATE)).toBeUndefined();
+      true,
+    );
+    assert.equal(await objects.get(STATE), undefined);
     await objects.put(STATE, Buffer.from("{}"));
-    expect(stored.get(STATE)!.toString()).toBe("{}");
-    expect(calls.every((c) => c.auth === "Bearer TOKEN-CANARY")).toBe(true);
-    expect(calls[0]!.url).toBe(
+    assert.equal(stored.get(STATE)!.toString(), "{}");
+    assert.equal(
+      calls.every((c) => c.auth === "Bearer TOKEN-CANARY"),
+      true,
+    );
+    assert.equal(
+      calls[0]!.url,
       "https://api.cloudflare.com/client/v4/accounts/acc/r2/buckets/hq-state/objects?prefix=secret%2Flocal-host%2F&per_page=1000",
     );
-    expect(objects.where).not.toContain("TOKEN-CANARY");
-    await expect(objects.get("../etc/passwd")).rejects.toThrow(
-      /not a state object key/,
-    );
+    assert.ok(!objects.where.includes("TOKEN-CANARY"), objects.where);
+    await assert.rejects(objects.get("../etc/passwd"), {
+      message: /not a state object key/,
+    });
   });
 
   it("readHostState from a bucket: the host's objects only", async () => {
@@ -363,9 +374,9 @@ describe("a Cloudflare bucket's objects", () => {
       delete: async () => {},
     };
     const items = await readHostState(objects, APP, STAGE);
-    expect(items.map((i) => i.key)).toEqual([
-      STATE,
-      `passphrase/${APP}/${STAGE}`,
-    ]);
+    assert.deepEqual(
+      items.map((i) => i.key),
+      [STATE, `passphrase/${APP}/${STAGE}`],
+    );
   });
 });

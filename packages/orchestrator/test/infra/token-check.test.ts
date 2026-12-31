@@ -1,17 +1,22 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as path from "node:path";
-import { run } from "../../src/cli.js";
-import { tokenCheck } from "../../src/infra/token-check.js";
-import { accountObjects } from "../../src/infra/state.js";
-import { cloudflareFake } from "./cloudflare-fake.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run } from "../../src/cli.ts";
+import { tokenCheck } from "../../src/infra/token-check.ts";
+import { accountObjects } from "../../src/infra/state.ts";
+import { cloudflareFake } from "./cloudflare-fake.ts";
 
 /**
  * `orchestrator infra token-check`: the state token must be the one for the
  * account the repository's state is in, and no wider. The Cloudflare API is
  * faked; no run touches the network.
  */
-const CONFIG = path.join(__dirname, "fixtures", "orchestrator.config.ts");
+const CONFIG = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "orchestrator.config.ts",
+);
 const A = "1234567890abcdef1234567890abcdef";
 const B = "11111111111111111111111111111111";
 const TOKEN = "state-token-value-123";
@@ -43,52 +48,66 @@ describe("tokenCheck", () => {
     const r = await check(cloudflareFake({ accounts: [A], buckets: BUCKETS }), {
       runner: A,
     });
-    expect(r.ok).toBe(true);
-    expect(r.account).toBe(A);
-    expect(r.checks.map((c) => [c.name, c.state])).toEqual([
-      ["declared", "ok"],
-      ["account", "ok"],
-      ["bucket", "ok"],
-    ]);
+    assert.equal(r.ok, true);
+    assert.equal(r.account, A);
+    assert.deepEqual(
+      r.checks.map((c) => [c.name, c.state]),
+      [
+        ["declared", "ok"],
+        ["account", "ok"],
+        ["bucket", "ok"],
+      ],
+    );
   });
 
   it("refuses a repository pointing at an account that is not the runner's token's, naming both and never the token", async () => {
     const f = cloudflareFake({ accounts: [A], buckets: BUCKETS });
     const r = await check(f, { declared: B, runner: A });
-    expect(r.ok).toBe(false);
-    expect(r.checks).toHaveLength(1);
+    assert.equal(r.ok, false);
+    assert.equal(r.checks.length, 1);
     const text = JSON.stringify(r);
-    expect(text).toContain(A);
-    expect(text).toContain(B);
-    expect(text).toContain("trust boundary");
-    expect(text).not.toContain(TOKEN);
+    assert.ok(text.includes(A), text);
+    assert.ok(text.includes(B), text);
+    assert.ok(text.includes("trust boundary"), text);
+    assert.ok(!text.includes(TOKEN), text);
     // refused before anything was asked of Cloudflare
-    expect(f.calls).toEqual([]);
+    assert.deepEqual(f.calls, []);
   });
 
   it("refuses a token that opens a different account, and reads no bucket with it", async () => {
     const f = cloudflareFake({ accounts: [B], buckets: BUCKETS });
     const r = await check(f);
-    expect(r.ok).toBe(false);
-    expect(r.checks.map((c) => [c.name, c.state])).toEqual([
-      ["declared", "ok"],
-      ["account", "fail"],
-    ]);
-    expect(r.checks[1]!.detail).toContain(B);
-    expect(r.checks[1]!.detail).toContain(A);
-    expect(f.calls.every((c) => !c.url.includes("/objects"))).toBe(true);
+    assert.equal(r.ok, false);
+    assert.deepEqual(
+      r.checks.map((c) => [c.name, c.state]),
+      [
+        ["declared", "ok"],
+        ["account", "fail"],
+      ],
+    );
+    assert.ok(r.checks[1]!.detail.includes(B));
+    assert.ok(r.checks[1]!.detail.includes(A));
+    assert.equal(
+      f.calls.every((c) => !c.url.includes("/objects")),
+      true,
+    );
   });
 
   it("refuses a token wider than one account", async () => {
     const r = await check(
       cloudflareFake({ accounts: [A, B], buckets: BUCKETS }),
     );
-    expect(r.ok).toBe(false);
-    expect(r.checks.find((c) => c.name === "account")).toMatchObject({
-      state: "fail",
-    });
-    expect(r.checks.find((c) => c.name === "account")!.detail).toContain(
-      "opens 2 accounts",
+    assert.equal(r.ok, false);
+    assertParts(
+      r.checks.find((c) => c.name === "account"),
+      {
+        state: "fail",
+      },
+    );
+    assert.ok(
+      r.checks
+        .find((c) => c.name === "account")!
+        .detail.includes("opens 2 accounts"),
     );
   });
 
@@ -96,23 +115,26 @@ describe("tokenCheck", () => {
     const warned = await check(
       cloudflareFake({ accounts: 403, buckets: BUCKETS }),
     );
-    expect(warned.ok).toBe(true);
-    expect(warned.checks.map((c) => c.state)).toEqual(["ok", "warn", "ok"]);
+    assert.equal(warned.ok, true);
+    assert.deepEqual(
+      warned.checks.map((c) => c.state),
+      ["ok", "warn", "ok"],
+    );
     const refused = await check(
       cloudflareFake({ accounts: [A], buckets: BUCKETS, forbidden: [A] }),
     );
-    expect(refused.ok).toBe(false);
+    assert.equal(refused.ok, false);
     const bucket = refused.checks.find((c) => c.name === "bucket")!;
-    expect(bucket.state).toBe("fail");
-    expect(bucket.detail).toContain("HTTP 403");
-    expect(JSON.stringify(refused)).not.toContain(TOKEN);
+    assert.equal(bucket.state, "fail");
+    assert.ok(bucket.detail.includes("HTTP 403"), bucket.detail);
+    assert.ok(!JSON.stringify(refused).includes(TOKEN));
   });
 });
 
 describe("orchestrator infra token-check", () => {
   const env = {
     REPLICATOR_STATE_TOKEN: TOKEN,
-    ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+    ORCHESTRATOR_WORKDIR: tempDir("wd-"),
   };
   const cli = async (
     f: ReturnType<typeof cloudflareFake>,
@@ -145,26 +167,29 @@ describe("orchestrator infra token-check", () => {
     const r = await cli(cloudflareFake({ accounts: [A], buckets: BUCKETS }), {
       ORCHESTRATOR_STATE_ACCOUNT: A,
     });
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("fixture-app/staging: the state token matches");
-    expect(r.out).not.toContain(TOKEN);
+    assert.equal(r.code, 0);
+    assert.ok(
+      r.out.includes("fixture-app/staging: the state token matches"),
+      r.out,
+    );
+    assert.ok(!r.out.includes(TOKEN), r.out);
   });
 
   it("exits 1 when the runner's account is not the config's, with the reason", async () => {
     const r = await cli(cloudflareFake({ accounts: [B], buckets: {} }), {
       ORCHESTRATOR_STATE_ACCOUNT: B,
     });
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("FAIL declared");
-    expect(r.out).toContain(`state.accountId is ${A}`);
-    expect(r.out).toContain(B);
-    expect(r.out + r.err).not.toContain(TOKEN);
+    assert.equal(r.code, 1);
+    assert.ok(r.out.includes("FAIL declared"), r.out);
+    assert.ok(r.out.includes(`state.accountId is ${A}`), r.out);
+    assert.ok(r.out.includes(B), r.out);
+    assert.ok(!(r.out + r.err).includes(TOKEN));
   });
 
   it("exits 1 for a token of another account", async () => {
     const r = await cli(cloudflareFake({ accounts: [B], buckets: {} }));
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("FAIL account");
+    assert.equal(r.code, 1);
+    assert.ok(r.out.includes("FAIL account"), r.out);
   });
 
   it("--json prints the report; a missing token is a usage error; an unknown stage is refused", async () => {
@@ -173,12 +198,12 @@ describe("orchestrator infra token-check", () => {
       ok: boolean;
       account: string;
     };
-    expect(j).toMatchObject({ ok: true, account: A });
+    assertParts(j, { ok: true, account: A });
     const none = await cli(f, { REPLICATOR_STATE_TOKEN: undefined });
-    expect(none.code).toBe(2);
-    expect(none.err).toContain("REPLICATOR_STATE_TOKEN");
+    assert.equal(none.code, 2);
+    assert.ok(none.err.includes("REPLICATOR_STATE_TOKEN"), none.err);
     const errors: string[] = [];
-    expect(
+    assert.equal(
       await run(
         ["infra", "token-check", "--config", CONFIG, "--stage", "nope"],
         {
@@ -188,7 +213,8 @@ describe("orchestrator infra token-check", () => {
           fetch: f.fetch,
         },
       ),
-    ).toBe(1);
-    expect(errors.join("\n")).toMatch(/no stage `nope`/);
+      1,
+    );
+    assert.match(errors.join("\n"), /no stage `nope`/);
   });
 });

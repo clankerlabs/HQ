@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { expiryLifecycle } from "../src/host/expiry-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { expiryLifecycle } from "../src/host/expiry-lifecycle.ts";
 
 describe("the host expiry lifecycle: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -29,6 +31,6 @@ describe("the host expiry lifecycle: every (state, event) pair is decided", () =
         disarm: { to: "unarmed", effects: ["remove-expiry"] },
       },
     });
-    expect(pairs).toBe(9);
+    assert.equal(pairs, 9);
   });
 });

@@ -1,7 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
-import { readContainer } from "../src/devcontainer/container.js";
-import { readDevcontainer } from "../src/devcontainer/read.js";
+import { assertParts } from "@clankerlabs/common/testing";
+import { readContainer } from "../src/devcontainer/container.ts";
+import { readDevcontainer } from "../src/devcontainer/read.ts";
 
 /** What a file asks of its own container (devcontainer/container.ts), and `sudo` in its setup commands (images/bin/factory-sudo). */
 
@@ -23,14 +26,14 @@ describe("the container of a dev-container file", () => {
         "source=/repo,target=/workspaces/shop,type=bind",
       ],
     });
-    expect(r.extras).toEqual({
+    assert.deepEqual(r.extras, {
       volumes: [
         { name: "shop-gems", target: "/usr/local/bundle" },
         { name: "cache", target: "/cache", readOnly: true },
       ],
       tmpfs: ["/scratch"],
     });
-    expect(r.warnings).toEqual([]);
+    assert.deepEqual(r.warnings, []);
   });
 
   it("what is on the opener's machine, the host's engine and a folder of the pod's own are said", () => {
@@ -42,13 +45,18 @@ describe("the container of a dev-container file", () => {
         "nothing",
       ],
     });
-    expect(extras).toEqual({});
-    expect(warnings).toEqual([
-      expect.stringContaining("/.aws is not mounted"),
-      expect.stringContaining("container engine is not given"),
-      expect.stringContaining("a folder of the pod's own"),
-      expect.stringContaining("not a mount this engine reads"),
-    ]);
+    assert.deepEqual(extras, {});
+    assert.equal(warnings.length, 4);
+    assert.ok(warnings[0]!.includes("/.aws is not mounted"), warnings[0]!);
+    assert.ok(
+      warnings[1]!.includes("container engine is not given"),
+      warnings[1]!,
+    );
+    assert.ok(warnings[2]!.includes("a folder of the pod's own"), warnings[2]!);
+    assert.ok(
+      warnings[3]!.includes("not a mount this engine reads"),
+      warnings[3]!,
+    );
   });
 
   it("runArgs: values, volumes, memory and limits are applied, a pod's own are passed over", () => {
@@ -71,7 +79,7 @@ describe("the container of a dev-container file", () => {
         "--network=shop",
       ],
     });
-    expect(r).toEqual({
+    assert.deepEqual(r, {
       extras: {
         volumes: [{ name: "db", target: "/var/db" }],
         tmpfs: ["/run/x:size=64m"],
@@ -105,11 +113,11 @@ describe("the container of a dev-container file", () => {
       "`capAdd SYS_ADMIN`, `privileged` is not granted",
       "`--odd=1` is not applied",
     ])
-      expect(said).toContain(w);
+      assert.ok(said.includes(w), said);
   });
 
   it("the compose file's own service gives its container the same", () => {
-    expect(
+    assert.deepEqual(
       read(
         {},
         {
@@ -119,12 +127,13 @@ describe("the container of a dev-container file", () => {
           ulimits: { nproc: 65535 },
         },
       ).extras,
-    ).toEqual({
-      volumes: [{ name: "gems", target: "/bundle" }],
-      tmpfs: ["/run"],
-      shmMib: 128,
-      ulimits: { nproc: { soft: 65535, hard: 65535 } },
-    });
+      {
+        volumes: [{ name: "gems", target: "/bundle" }],
+        tmpfs: ["/run"],
+        shmMib: 128,
+        ulimits: { nproc: { soft: 65535, hard: 65535 } },
+      },
+    );
   });
 
   it("every command runs, in the standard's order; a recommended secret is an optional one", () => {
@@ -144,21 +153,21 @@ describe("the container of a dev-container file", () => {
     if (!r.ok) throw new Error(r.errors.join());
     const names = (l: (string | { name?: string | undefined })[]) =>
       l.map((h) => (typeof h === "string" ? h : h.name));
-    expect(names(r.manifest.hooks.postClone)).toEqual([
+    assert.deepEqual(names(r.manifest.hooks.postClone), [
       "initializeCommand",
       "a",
     ]);
-    expect(r.manifest.hooks.postClone[0]).toMatchObject({
+    assertParts(r.manifest.hooks.postClone[0], {
       run: "cp -n .env.example ${HOME:-}/.env",
       fatal: false,
     });
-    expect(names(r.manifest.hooks.provision)).toEqual([
+    assert.deepEqual(names(r.manifest.hooks.provision), [
       "deps",
       "seed",
       "postStartCommand",
       "postAttachCommand",
     ]);
-    expect(r.manifest.env.optionalSecrets).toEqual(["API_KEY"]);
+    assert.deepEqual(r.manifest.env.optionalSecrets, ["API_KEY"]);
   });
 });
 
@@ -174,7 +183,10 @@ const asRoot =
   ]).status === 0;
 
 describe("images/bin/factory-sudo", () => {
-  const SUDO = path.resolve(__dirname, "../../../images/bin/factory-sudo");
+  const SUDO = path.resolve(
+    import.meta.dirname,
+    "../../../images/bin/factory-sudo",
+  );
   const caps = "+cap_0,+cap_1,+cap_3,+cap_6,+cap_7";
   const run = (args: string[], held = caps) =>
     spawnSync(
@@ -198,22 +210,24 @@ describe("images/bin/factory-sudo", () => {
   (asRoot ? it : it.skip)(
     "is root for a process that holds the capabilities, with no privilege gained, and sudo's options mean what they do",
     () => {
-      expect(run(["id", "-u"]).stdout).toBe("0\n");
-      expect(
+      assert.equal(run(["id", "-u"]).stdout, "0\n");
+      assert.equal(
         run(["-n", "-H", "sh", "-c", 'echo "$HOME $SUDO_UID"']).stdout,
-      ).toBe("/root 65534\n");
-      expect(run(["-nE", "A=1 2", "sh", "-c", 'echo "$HOME $A"']).stdout).toBe(
+        "/root 65534\n",
+      );
+      assert.equal(
+        run(["-nE", "A=1 2", "sh", "-c", 'echo "$HOME $A"']).stdout,
         "/h 1 2\n",
       );
-      expect(run(["-u", "nobody", "--", "id", "-u"]).stdout).toBe("65534\n");
-      expect(run(["-i", "echo", "a b"]).stdout).toBe("a b\n");
-      expect(run(["-u", "no-such", "id"]).status).toBe(1);
+      assert.equal(run(["-u", "nobody", "--", "id", "-u"]).stdout, "65534\n");
+      assert.equal(run(["-i", "echo", "a b"]).stdout, "a b\n");
+      assert.equal(run(["-u", "no-such", "id"]).status, 1);
     },
   );
   (asRoot ? it : it.skip)(
     "hands a process that holds none to the real sudo, which refuses it",
     () => {
-      expect(run(["-n", "id", "-u"], "-all").stdout).toBe("");
+      assert.equal(run(["-n", "id", "-u"], "-all").stdout, "");
     },
   );
 });

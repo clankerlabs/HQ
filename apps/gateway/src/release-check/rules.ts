@@ -1,6 +1,7 @@
 // What the release check goes by, with no request in it: which versions a project is on, which releases count, and
-// what is worth saying about one. test/release-check.test.mjs reads this file as it is.
+// what is worth saying about one. test/release-check.test.ts reads this file as it is.
 
+import { escapeRegExp } from "@clankerlabs/common/core/values";
 export type Version = [number, number, number];
 export type Use = { key: string; version: string; runs: boolean };
 export type Release = {
@@ -59,8 +60,6 @@ export function filesToRead(paths: string[], most = 30): string[] {
   ];
 }
 
-const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /** What a lockfile says is installed of `name` for the manifest in `folder`; null when it does not say. */
 export function locked(
   path: string,
@@ -69,7 +68,7 @@ export function locked(
   name: string,
   range: string,
 ): string | null {
-  const n = escaped(name);
+  const n = escapeRegExp(name);
   const at = path.slice(0, path.lastIndexOf("/") + 1);
   const inside = folder.slice(at.length).replace(/\/$/, "");
   if (path.endsWith("package-lock.json")) {
@@ -110,7 +109,7 @@ export function locked(
     );
   return (
     new RegExp(
-      `^"?(?:[^\\n]*, )?"?${n}@(?:npm:)?${escaped(range)}"?[^\\n]*:\\n\\s+version:? "?(\\d+\\.\\d+\\.\\d+)`,
+      `^"?(?:[^\\n]*, )?"?${n}@(?:npm:)?${escapeRegExp(range)}"?[^\\n]*:\\n\\s+version:? "?(\\d+\\.\\d+\\.\\d+)`,
       "m",
     ).exec(text)?.[1] ?? null
   );

@@ -1,10 +1,10 @@
-import { isLoopbackName } from "../schema/origin.js";
+import { isLoopbackName } from "../schema/origin.ts";
 import * as yaml from "yaml";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan.js";
-import { containerName } from "../runtime/compose/render.js";
-import { portAuth, portRoutes, type PortRoute } from "../pod/routes.js";
-import { traefikToken } from "../schema/safe.js";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan/plan.ts";
+import { containerName } from "../runtime/compose/render.ts";
+import { portAuth, portRoutes, type PortRoute } from "../pod/routes.ts";
+import { traefikToken } from "../schema/safe.ts";
 
 /**
  * The Traefik FILE-PROVIDER document for one container — port of
@@ -148,8 +148,7 @@ export interface RoutesOptions {
    * `false` on a host with NO `gateway:` block: nothing declares
    * `pod-auth@file` or `gateway-svc@file` there, and a router naming an
    * undeclared middleware is one Traefik disables — the pod would answer
-   * nothing. The engine renders ungated routes and warns (lifecycle.ts); the
-   * default is the gate.
+   * nothing. The default is the gate.
    */
   gated?: boolean | undefined;
   /**

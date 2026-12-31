@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 
 // The web kit holds no look of its own: what a brand chooses (colour, label font, case and tracking) is a
 // token of the consumer's theme, so no component may spell one as a literal class.
-const UI = path.resolve(__dirname, "../src/ui");
+const UI = path.resolve(import.meta.dirname, "../src/ui");
 const FILES = readdirSync(UI).filter((f) => f.endsWith(".tsx"));
 
 const LITERALS: [string, RegExp][] = [
@@ -23,12 +25,13 @@ const LITERALS: [string, RegExp][] = [
 ];
 
 it("the kit has components to check", () => {
-  expect(FILES.length).toBeGreaterThan(8);
+  assert.ok(FILES.length > 8);
 });
 
-it.each(LITERALS)("no component sets %s", (_what, pattern) => {
-  const hits = FILES.filter((f) =>
-    pattern.test(readFileSync(path.join(UI, f), "utf8")),
-  );
-  expect(hits).toEqual([]);
-});
+for (const [what, pattern] of LITERALS)
+  it(`no component sets ${what}`, () => {
+    const hits = FILES.filter((f) =>
+      pattern.test(readFileSync(path.join(UI, f), "utf8")),
+    );
+    assert.deepEqual(hits, []);
+  });

@@ -1,34 +1,37 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { describe, it, expect } from "@jest/globals";
+import { renderWritten } from "../src/init/render.ts";
+
 import yaml from "yaml";
-import { renderConverge } from "../src/host/converge.js";
-import { readHostFiles } from "../src/host/files.js";
-import { gatewayEnv, renderGatewayRoute } from "../src/host/gateway.js";
-import { engineFetch } from "../src/host/loopback-fetch.js";
-import { initHost, renderInitHost } from "../src/init-host.js";
-import { ingressProvider } from "../src/providers/ingress/index.js";
+import { renderConverge } from "../src/host/converge.ts";
+import { readHostFiles } from "../src/host/files.ts";
+import { gatewayEnv, renderGatewayRoute } from "../src/host/gateway.ts";
+import { engineFetch } from "../src/host/loopback-fetch.ts";
+import { initHost } from "../src/init/init-host.ts";
+import { ingressProvider } from "../src/providers/ingress/index.ts";
 import {
   tailnetConverge,
   tailnetConvergeSecret,
   tailnetServeConfig,
-} from "../src/providers/ingress/tailnet.js";
+} from "../src/providers/ingress/tailnet.ts";
 import {
   engineGatewayOrigin,
   podGatewayOrigin,
-} from "../src/container/front-network.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { podGateDefaults } from "../src/schema/gateway-config.js";
-import { experimentalHostNotes } from "../src/experimental.js";
+} from "../src/container/front-network.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import { podGateDefaults } from "../src/schema/gateway-config.ts";
+import { experimentalHostNotes } from "../src/validate/experimental.ts";
 import {
   tailnetAppOrigin,
   tailnetDeviceName,
   tailnetGatewayHost,
-} from "../src/schema/tailnet.js";
-import { fakeFetch, tailscaleOAuthRoute } from "./helpers/fake-fetch.js";
-import { REPO_ROOT, TEST_SECRETS } from "./helpers/specs.js";
+} from "../src/schema/tailnet.ts";
+import { fakeFetch, tailscaleOAuthRoute } from "./helpers/fake-fetch.ts";
+import { REPO_ROOT, TEST_SECRETS } from "./helpers/specs.ts";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 
 /**
  * `ingress.provider: tailnet`: the gateway and the app of a host that is this machine, on the owner's
@@ -52,6 +55,7 @@ const tailnetHost = (over: Record<string, unknown> = {}) =>
     },
     dns: { provider: "manual", zones: ["localhost"] },
     access: { provider: "none" },
+    image: { namespace: "localhost/hq" },
     secrets: { provider: "orchestrator" },
     state: { backend: "file" },
     gateway: { host: NAME, imageTag: "v1.0.0", app: { serve: "host" } },
@@ -63,17 +67,17 @@ const refuses = (over: Record<string, unknown>) => {
     ...yaml.parse(yaml.stringify(tailnetHost())),
     ...over,
   });
-  expect(r.success).toBe(false);
+  assert.equal(r.success, false);
   return r.success ? "" : r.error.issues.map((i) => i.message).join("\n");
 };
 
 describe("the names", () => {
   it("derive from the host id and the tailnet, and the app is a second port of the same name", () => {
     const spec = tailnetHost();
-    expect(tailnetDeviceName(spec)).toBe("local-gateway");
-    expect(tailnetGatewayHost(spec)).toBe(NAME);
-    expect(tailnetAppOrigin(NAME)).toBe(`https://${NAME}:8443`);
-    expect(podGateDefaults(spec)).toMatchObject({
+    assert.equal(tailnetDeviceName(spec), "local-gateway");
+    assert.equal(tailnetGatewayHost(spec), NAME);
+    assert.equal(tailnetAppOrigin(NAME), `https://${NAME}:8443`);
+    assertParts(podGateDefaults(spec), {
       zone: "localhost",
       appOrigin: `https://${NAME}:8443`,
     });
@@ -82,71 +86,78 @@ describe("the names", () => {
 
 describe("the host spec", () => {
   it("accepts a host that is this machine with its gateway on the tailnet", () => {
-    expect(tailnetHost().ingress.provider).toBe("tailnet");
-    expect(tailnetHost().ingress.tailnet?.oauthFrom.clientId).toBe(
+    assert.equal(tailnetHost().ingress.provider, "tailnet");
+    assert.equal(
+      tailnetHost().ingress.tailnet?.oauthFrom.clientId,
       "secret:tailscaleOAuthClientId",
     );
   });
 
   it("needs its tailnet block, and the block is for no other provider", () => {
-    expect(refuses({ ingress: { provider: "tailnet" } })).toMatch(
+    assert.match(
+      refuses({ ingress: { provider: "tailnet" } }),
       /needs `ingress.tailnet`/,
     );
-    expect(
+    assert.match(
       refuses({
         ingress: {
           provider: "none",
           tailnet: { domain: DOMAIN, tag: "tag:dev-env" },
         },
       }),
-    ).toMatch(/belongs to `ingress.provider: tailnet`/);
+      /belongs to `ingress.provider: tailnet`/,
+    );
   });
 
   it("takes only a tailnet's own DNS name and a tag", () => {
-    expect(
+    assert.match(
       refuses({
         ingress: {
           provider: "tailnet",
           tailnet: { domain: "example.com", tag: "tag:dev-env" },
         },
       }),
-    ).toMatch(/tailnet's DNS name/);
-    expect(
+      /tailnet's DNS name/,
+    );
+    assert.match(
       refuses({
         ingress: {
           provider: "tailnet",
           tailnet: { domain: DOMAIN, tag: "dev-env" },
         },
       }),
-    ).toMatch(/ACL tag/);
+      /ACL tag/,
+    );
   });
 
   it("is for a host that is this machine, with the gateway named after the device and the app served by the host", () => {
-    expect(
+    assert.ok(
       refuses({
         transport: { provider: "ssh", ssh: { address: "203.0.113.5" } },
-      }).length,
-    ).toBeGreaterThan(0);
-    expect(
+      }).length > 0,
+    );
+    assert.ok(
       refuses({
         gateway: {
           host: `other.${DOMAIN}`,
           imageTag: "v1.0.0",
           app: { serve: "host" },
         },
-      }),
-    ).toContain(NAME);
-    expect(refuses({ gateway: { host: NAME, imageTag: "v1.0.0" } })).toMatch(
+      }).includes(NAME),
+    );
+    assert.match(
+      refuses({ gateway: { host: NAME, imageTag: "v1.0.0" } }),
       /app.serve/,
     );
-    expect(refuses({ gateway: undefined })).toMatch(/gateway/);
-    expect(
+    assert.match(refuses({ gateway: undefined }), /gateway/);
+    assert.match(
       refuses({ dns: { provider: "manual", zones: ["acme.example"] } }),
-    ).toMatch(/localhost/);
+      /localhost/,
+    );
   });
 
   it("is labelled experimental where the host's notes are printed", () => {
-    expect(experimentalHostNotes(tailnetHost()).join("\n")).toMatch(/tailnet/);
+    assert.match(experimentalHostNotes(tailnetHost()).join("\n"), /tailnet/);
   });
 });
 
@@ -156,17 +167,19 @@ describe("the serve file", () => {
       TCP: Record<string, { HTTPS: boolean }>;
       Web: Record<string, { Handlers: Record<string, { Proxy: string }> }>;
     };
-    expect(cfg.TCP).toEqual({
+    assert.deepEqual(cfg.TCP, {
       "443": { HTTPS: true },
       "8443": { HTTPS: true },
     });
-    expect(cfg.Web["${TS_CERT_DOMAIN}:443"]!.Handlers["/"]!.Proxy).toBe(
+    assert.equal(
+      cfg.Web["${TS_CERT_DOMAIN}:443"]!.Handlers["/"]!.Proxy,
       "http://gateway:8787",
     );
-    expect(cfg.Web["${TS_CERT_DOMAIN}:8443"]!.Handlers["/"]!.Proxy).toBe(
+    assert.equal(
+      cfg.Web["${TS_CERT_DOMAIN}:8443"]!.Handlers["/"]!.Proxy,
       "http://gateway:8788",
     );
-    expect(tailnetServeConfig(tailnetHost())).not.toMatch(/funnel/i);
+    assert.doesNotMatch(tailnetServeConfig(tailnetHost()), /funnel/i);
   });
 });
 
@@ -191,11 +204,12 @@ describe("the join key", () => {
       devices([`other.${DOMAIN}`, `local.${DOMAIN}`]),
       keys,
     ]);
-    expect(await tailnetConvergeSecret(tailnetHost(), get, fetch)).toBe(
+    assert.equal(
+      await tailnetConvergeSecret(tailnetHost(), get, fetch),
       "tskey-auth-NEW",
     );
     const mint = calls.find((c) => c.url.endsWith("/tailnet/-/keys"))!;
-    expect(JSON.parse(mint.body!).capabilities.devices.create).toEqual({
+    assert.deepEqual(JSON.parse(mint.body!).capabilities.devices.create, {
       reusable: false,
       ephemeral: false,
       preauthorized: true,
@@ -209,10 +223,14 @@ describe("the join key", () => {
       devices([`${NAME}.`]),
       keys,
     ]);
-    expect(
+    assert.equal(
       await tailnetConvergeSecret(tailnetHost(), get, fetch),
-    ).toBeUndefined();
-    expect(calls.some((c) => c.url.endsWith("/tailnet/-/keys"))).toBe(false);
+      undefined,
+    );
+    assert.equal(
+      calls.some((c) => c.url.endsWith("/tailnet/-/keys")),
+      false,
+    );
   });
 
   it("says which scope is missing when the tailnet refuses the client", async () => {
@@ -223,17 +241,17 @@ describe("the join key", () => {
           ? { status: 403, body: { message: "no" } }
           : undefined,
     ]);
-    await expect(
-      tailnetConvergeSecret(tailnetHost(), get, fetch),
-    ).rejects.toThrow(/devices:core/);
+    await assert.rejects(tailnetConvergeSecret(tailnetHost(), get, fetch), {
+      message: /devices:core/,
+    });
   });
 
   it("is asked for by the provider's preflight, and the host publishes no name", () => {
     const p = ingressProvider(tailnetHost());
-    expect(p.publishesNames).toBe(false);
-    expect(p.requiresTunnelId).toBe(false);
-    expect(() => p.checkConverge(tailnetHost(), "")).toThrow();
-    expect(p.dnsTarget(undefined, "203.0.113.5")).toBeUndefined();
+    assert.equal(p.publishesNames, false);
+    assert.equal(p.requiresTunnelId, false);
+    assert.throws(() => p.checkConverge(tailnetHost(), ""));
+    assert.equal(p.dnsTarget(undefined, "203.0.113.5"), undefined);
   });
 });
 
@@ -248,58 +266,68 @@ describe("the converge script", () => {
   it("is valid shell, with and without a key", () => {
     for (const s of [script, tailnetConverge(tailnetHost(), undefined)]) {
       const r = spawnSync("bash", ["-n"], { input: s, encoding: "utf8" });
-      expect(r.stderr).toBe("");
-      expect(r.status).toBe(0);
+      assert.equal(r.stderr, "");
+      assert.equal(r.status, 0);
     }
   });
 
   it("publishes no port, is not privileged, drops every capability and has a read-only root", () => {
     const c = commandsOf(script);
-    expect(c.slice(c.indexOf("docker run -d"))).not.toMatch(
+    assert.doesNotMatch(
+      c.slice(c.indexOf("docker run -d")),
       /\s-p\s|--publish|--privileged|--net(work)?[ =]host|--cap-add/,
     );
-    expect(c).toContain("--network traefik-public");
-    expect(c).toContain("--cap-drop ALL");
-    expect(c).toContain("--read-only");
-    expect(c).toMatch(/TS_USERSPACE=true/);
-    expect(c).not.toMatch(/funnel/i);
-    expect(c).toContain("ghcr.io/tailscale/tailscale:v1.106.6@sha256:");
+    assert.ok(c.includes("--network traefik-public"), c);
+    assert.ok(c.includes("--cap-drop ALL"), c);
+    assert.ok(c.includes("--read-only"), c);
+    assert.match(c, /TS_USERSPACE=true/);
+    assert.doesNotMatch(c, /funnel/i);
+    assert.ok(c.includes("ghcr.io/tailscale/tailscale:v1.106.6@sha256:"), c);
   });
 
   it("puts the join key in a private file and never on a command line", () => {
     const lines = script.split("\n");
     const write = lines.find((l) => l.includes("tskey-auth-SECRETKEY"))!;
-    expect(write).toContain("auth.env");
-    expect(
-      lines.filter((l) => l.includes("tskey-auth-SECRETKEY")),
-    ).toHaveLength(1);
-    expect(script.indexOf("umask 077")).toBeLessThan(
-      script.indexOf("tskey-auth-SECRETKEY"),
+    assert.ok(write.includes("auth.env"), write);
+    assert.equal(
+      lines.filter((l) => l.includes("tskey-auth-SECRETKEY")).length,
+      1,
     );
-    expect(tailnetConverge(tailnetHost(), undefined)).not.toContain(
-      "tskey-auth",
+    assert.ok(
+      script.indexOf("umask 077") < script.indexOf("tskey-auth-SECRETKEY"),
+    );
+    assert.ok(
+      !tailnetConverge(tailnetHost(), undefined).includes("tskey-auth"),
     );
   });
 
   it("starts again from nothing with a key, and refuses a device it has no state for without one", () => {
-    expect(script).toContain("docker volume rm -f tailnet-gateway-state");
+    assert.ok(
+      script.includes("docker volume rm -f tailnet-gateway-state"),
+      script,
+    );
     const without = tailnetConverge(tailnetHost(), undefined);
-    expect(without).not.toContain("docker volume rm");
-    expect(without).toContain(`delete ${NAME} in the tailnet's admin console`);
+    assert.ok(!without.includes("docker volume rm"), without);
+    assert.ok(
+      without.includes(`delete ${NAME} in the tailnet's admin console`),
+      without,
+    );
   });
 
   it("checks the name and the certificates and says what to switch on", () => {
-    expect(script).toContain(`"DNSName":"${NAME}."`);
-    expect(script).toContain(
-      "HTTPS certificates on once in the tailnet's settings",
+    assert.ok(script.includes(`"DNSName":"${NAME}."`), script);
+    assert.ok(
+      script.includes("HTTPS certificates on once in the tailnet's settings"),
+      script,
     );
-    expect(script).toContain('"BackendState":"Running"');
+    assert.ok(script.includes('"BackendState":"Running"'), script);
   });
 
   it("has no backtick, dollar or parenthesis run as shell inside an error message", () => {
     for (const s of [script, tailnetConverge(tailnetHost(), undefined)])
       for (const line of s.split("\n").filter((l) => l.includes("::error::")))
-        expect(line.replace(/\$\{TS_NAME:-an unknown name\}/, "")).not.toMatch(
+        assert.doesNotMatch(
+          line.replace(/\$\{TS_NAME:-an unknown name\}/, ""),
           /[`]|\$\(/,
         );
   });
@@ -316,19 +344,18 @@ describe("the converge script", () => {
       ),
     });
     const at = (s: string) => full.indexOf(s);
-    expect(at("tailnet-gateway")).toBeGreaterThan(
-      at("docker-compose.traefik.yml"),
-    );
+    assert.ok(at("tailnet-gateway") > at("docker-compose.traefik.yml"));
     for (const word of [
       "apt-get",
       "systemctl",
       "tailscale up",
       "tailscaled --",
     ])
-      expect(commandsOf(full)).not.toContain(word);
-    expect(
+      assert.ok(!commandsOf(full).includes(word));
+    assert.equal(
       spawnSync("bash", ["-n"], { input: full, encoding: "utf8" }).status,
-    ).toBe(0);
+      0,
+    );
   });
 });
 
@@ -338,7 +365,7 @@ describe("the converge script, run against a docker that says what a tailnet say
     status: string,
     o: { key?: string; volume: boolean },
   ): { code: number | null; err: string; calls: string } {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tailnet-"));
+    const dir = tempDir("tailnet-");
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
     fs.writeFileSync(
@@ -376,10 +403,10 @@ esac
 
   it("passes when the device is running under its name with a certificate domain", () => {
     const r = run(ok, { key: "tskey-auth-K", volume: false });
-    expect(r.err).toBe("");
-    expect(r.code).toBe(0);
-    expect(r.calls).toContain("run -d --name tailnet-gateway");
-    expect(r.calls).not.toContain("tskey");
+    assert.equal(r.err, "");
+    assert.equal(r.code, 0);
+    assert.ok(r.calls.includes("run -d --name tailnet-gateway"), r.calls);
+    assert.ok(!r.calls.includes("tskey"), r.calls);
   });
 
   it("stops and names the tailnet's setting when it issues no certificate", () => {
@@ -391,8 +418,8 @@ esac
       }),
       { key: "tskey-auth-K", volume: false },
     );
-    expect(r.code).not.toBe(0);
-    expect(r.err).toMatch(/switch HTTPS certificates on once/);
+    assert.notEqual(r.code, 0);
+    assert.match(r.err, /switch HTTPS certificates on once/);
   });
 
   it("stops and names the real name when the tailnet gave the device another one", () => {
@@ -404,14 +431,15 @@ esac
       }),
       { key: "tskey-auth-K", volume: false },
     );
-    expect(r.code).not.toBe(0);
-    expect(r.err).toContain(`local-gateway-1.${DOMAIN}.`);
-    expect(r.err).toContain(NAME);
+    assert.notEqual(r.code, 0);
+    assert.ok(r.err.includes(`local-gateway-1.${DOMAIN}.`), r.err);
+    assert.ok(r.err.includes(NAME), r.err);
     // the field to change is named, and no part of the message is run as a command
-    expect(r.err).toContain(
-      "ingress.tailnet.domain must be the tailnet's DNS name",
+    assert.ok(
+      r.err.includes("ingress.tailnet.domain must be the tailnet's DNS name"),
+      r.err,
     );
-    expect(r.err).not.toMatch(/command not found/);
+    assert.doesNotMatch(r.err, /command not found/);
   });
 
   it("stops when the device never reaches Running, and when the tailnet holds a device this machine has no state for", () => {
@@ -419,12 +447,12 @@ esac
       key: "tskey-auth-K",
       volume: false,
     });
-    expect(stuck.code).not.toBe(0);
-    expect(stuck.err).toMatch(/did not join the tailnet/);
+    assert.notEqual(stuck.code, 0);
+    assert.match(stuck.err, /did not join the tailnet/);
     const orphan = run(ok, { volume: false });
-    expect(orphan.code).not.toBe(0);
-    expect(orphan.err).toMatch(/delete .* in the tailnet's admin console/);
-    expect(orphan.calls).not.toContain("run -d");
+    assert.notEqual(orphan.code, 0);
+    assert.match(orphan.err, /delete .* in the tailnet's admin console/);
+    assert.ok(!orphan.calls.includes("run -d"), orphan.calls);
   });
 });
 
@@ -451,18 +479,19 @@ describe("a device the spec no longer declares", () => {
 
   it("is removed by the converge of a spec with another provider or no gateway block, its state kept", () => {
     const c = convergeOf(withoutTailnet);
-    expect(c).toContain("docker rm -f tailnet-gateway");
-    expect(c).not.toContain("docker run -d --name tailnet-gateway");
-    expect(c).not.toContain("volume rm -f tailnet-gateway-state");
-    expect(
+    assert.ok(c.includes("docker rm -f tailnet-gateway"), c);
+    assert.ok(!c.includes("docker run -d --name tailnet-gateway"), c);
+    assert.ok(!c.includes("volume rm -f tailnet-gateway-state"), c);
+    assert.equal(
       spawnSync("bash", ["-n"], { input: c, encoding: "utf8" }).status,
-    ).toBe(0);
+      0,
+    );
   });
 
   it("is not removed by the converge of a spec that declares it", () => {
     const c = convergeOf(tailnetHost());
-    expect(c).not.toContain("make sure no device of this host stays");
-    expect(c).toContain("docker run -d --name tailnet-gateway");
+    assert.ok(!c.includes("make sure no device of this host stays"), c);
+    assert.ok(c.includes("docker run -d --name tailnet-gateway"), c);
   });
 });
 
@@ -475,40 +504,41 @@ describe("the gateway's settings", () => {
   );
 
   it("names the tailnet origins, and tells pods to come through Traefik", () => {
-    expect(env.GATEWAY_PUBLIC_ORIGIN).toBe(`https://${NAME}`);
-    expect(env.GATEWAY_APP_ORIGIN).toBe(`https://${NAME}:8443`);
-    expect(env.GATEWAY_POD_ORIGIN).toBe("http://traefik");
+    assert.equal(env.GATEWAY_PUBLIC_ORIGIN, `https://${NAME}`);
+    assert.equal(env.GATEWAY_APP_ORIGIN, `https://${NAME}:8443`);
+    assert.equal(env.GATEWAY_POD_ORIGIN, "http://traefik");
   });
 
   it("routes the gateway by its tailnet name and by Traefik's own, and the app not at all", () => {
     const route = renderGatewayRoute(spec, files.gatewayRoute);
-    expect(route).toContain(`Host(\`${NAME}\`) || Host(\`traefik\`)`);
+    assert.ok(route.includes(`Host(\`${NAME}\`) || Host(\`traefik\`)`), route);
   });
 
   it("is reached by the engine and by a pod through Traefik, not the tailnet name", () => {
-    expect(podGatewayOrigin(spec)).toBe("http://traefik");
-    expect(engineGatewayOrigin(spec)).toBe("http://traefik");
+    assert.equal(podGatewayOrigin(spec), "http://traefik");
+    assert.equal(engineGatewayOrigin(spec), "http://traefik");
     const port = tailnetHost({
       transport: { provider: "local", local: { port: 8080 } },
     });
-    expect(engineGatewayOrigin(port)).toBe("http://traefik:8080");
-    expect(podGatewayOrigin(port)).toBe("http://traefik");
+    assert.equal(engineGatewayOrigin(port), "http://traefik:8080");
+    assert.equal(podGatewayOrigin(port), "http://traefik");
   });
 
   it("is sent to the loopback by the engine's fetch under Traefik's name", async () => {
     const urls: string[] = [];
-    await expect(
+    await assert.rejects(
       engineFetch(async (u) => {
         urls.push(u);
         return new Response("x");
       })("https://traefik/x"),
-    ).rejects.toThrow(/http on this machine/);
-    expect(urls).toEqual([]);
+      { message: /http on this machine/ },
+    );
+    assert.deepEqual(urls, []);
   });
 });
 
 describe("init host --tailnet", () => {
-  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "init-tailnet-"));
+  const tmp = () => tempDir("init-tailnet-");
 
   it("writes a host that parses, with the names and the steps a person needs", () => {
     const r = initHost({
@@ -517,33 +547,35 @@ describe("init host --tailnet", () => {
       gateway: true,
       tailnet: DOMAIN,
     });
-    expect(r.errors).toEqual([]);
-    expect(r.ok).toBe(true);
-    expect(r.spec?.ingress.provider).toBe("tailnet");
-    expect(r.spec?.gateway?.host).toBe(NAME);
-    const text = renderInitHost(r);
-    expect(text).toContain("HTTPS certificates");
-    expect(text).toContain(`https://${NAME}:8443`);
-    expect(text).toContain(`hq login --server https://${NAME}`);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.ok, true);
+    assert.equal(r.spec?.ingress.provider, "tailnet");
+    assert.equal(r.spec?.gateway?.host, NAME);
+    const text = renderWritten(r);
+    assert.ok(text.includes("HTTPS certificates"), text);
+    assert.ok(text.includes(`https://${NAME}:8443`), text);
+    assert.ok(text.includes(`hq login --server https://${NAME}`), text);
   });
 
   it("is refused without a gateway, with a name that is not a tailnet's, and on a server", () => {
-    expect(
+    assert.match(
       initHost({
         dir: tmp(),
         profile: "docker",
         tailnet: DOMAIN,
       }).errors.join(),
-    ).toMatch(/--gateway/);
-    expect(
+      /--gateway/,
+    );
+    assert.match(
       initHost({
         dir: tmp(),
         profile: "docker",
         gateway: true,
         tailnet: "example.com",
       }).errors.join(),
-    ).toMatch(/tailnet's DNS name/);
-    expect(
+      /tailnet's DNS name/,
+    );
+    assert.match(
       initHost({
         dir: tmp(),
         profile: "ssh",
@@ -553,13 +585,14 @@ describe("init host --tailnet", () => {
         email: "a@b.co",
         tailnet: DOMAIN,
       }).errors.join(),
-    ).toMatch(/--tailnet belongs to --profile docker/);
+      /--tailnet belongs to --profile docker/,
+    );
   });
 
   it("writes no tailnet block without the flag", () => {
     const r = initHost({ dir: tmp(), profile: "docker", gateway: true });
-    expect(r.spec?.ingress.provider).toBe("none");
-    expect(r.spec?.gateway?.host).toBe("gateway.localhost");
+    assert.equal(r.spec?.ingress.provider, "none");
+    assert.equal(r.spec?.gateway?.host, "gateway.localhost");
   });
 });
 
@@ -580,21 +613,21 @@ describe("the device's name is a field of the ingress", () => {
 
   it("replaces the name derived from the host id, in every origin and in the converge", () => {
     const spec = named("acme-gateway");
-    expect(tailnetDeviceName(spec)).toBe("acme-gateway");
-    expect(tailnetGatewayHost(spec)).toBe(`acme-gateway.${DOMAIN}`);
-    expect(podGateDefaults(spec)).toMatchObject({
+    assert.equal(tailnetDeviceName(spec), "acme-gateway");
+    assert.equal(tailnetGatewayHost(spec), `acme-gateway.${DOMAIN}`);
+    assertParts(podGateDefaults(spec), {
       appOrigin: `https://acme-gateway.${DOMAIN}:8443`,
     });
     const script = tailnetConverge(spec, undefined);
-    expect(script).toContain("TS_HOSTNAME=acme-gateway");
-    expect(script).toContain(`"DNSName":"acme-gateway.${DOMAIN}."`);
-    expect(script).not.toContain("local-gateway");
+    assert.ok(script.includes("TS_HOSTNAME=acme-gateway"), script);
+    assert.ok(script.includes(`"DNSName":"acme-gateway.${DOMAIN}."`), script);
+    assert.ok(!script.includes("local-gateway"), script);
     // Without the field it is still the host's id and `-gateway`.
-    expect(tailnetDeviceName(tailnetHost())).toBe("local-gateway");
+    assert.equal(tailnetDeviceName(tailnetHost()), "local-gateway");
   });
 
   it("is the gateway's name, and the spec is refused when they differ", () => {
-    expect(
+    assert.match(
       refuses({
         ingress: {
           provider: "tailnet",
@@ -605,21 +638,23 @@ describe("the device's name is a field of the ingress", () => {
           },
         },
       }),
-    ).toMatch(/`ingress.tailnet.device`/);
+      /`ingress.tailnet.device`/,
+    );
   });
 
   it("is a DNS label, and never the host's own device", () => {
     for (const bad of ["Acme", "a.b", "-a", "a_b", "x".repeat(64)])
-      expect(
+      assert.match(
         refuses({
           ingress: {
             provider: "tailnet",
             tailnet: { domain: DOMAIN, tag: "tag:dev-env", device: bad },
           },
         }),
-      ).toMatch(/device name/);
+        /device name/,
+      );
     for (const own of ["local", "local-2", "local-17"])
-      expect(
+      assert.match(
         refuses({
           ingress: {
             provider: "tailnet",
@@ -631,11 +666,13 @@ describe("the device's name is a field of the ingress", () => {
             app: { serve: "host" },
           },
         }),
-      ).toMatch(/how the host's own device is named/);
+        /how the host's own device is named/,
+      );
     // `local-gateway` and `local-x` are not the host's own.
-    expect(named("local-gateway").ingress.tailnet?.device).toBe(
+    assert.equal(
+      named("local-gateway").ingress.tailnet?.device,
       "local-gateway",
     );
-    expect(named("local-x").ingress.tailnet?.device).toBe("local-x");
+    assert.equal(named("local-x").ingress.tailnet?.device, "local-x");
   });
 });

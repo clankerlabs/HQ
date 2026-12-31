@@ -9,7 +9,7 @@
 // anything else, so of any number of requests presenting the same session exactly one gets the
 // row back and the rest find it spent. (Before, each request read the session, awaited GitHub
 // and the mint, and only then deleted it: all of them minted.) The table test is
-// test/web-session-lifecycle.test.mjs; the exchange is `WebSignIn` (src/auth/web-sign-in.ts).
+// test/web-session-lifecycle.test.ts; the exchange is `WebSignIn` (src/auth/web-sign-in.ts).
 import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 export const webSessionLifecycle = defineLifecycle({

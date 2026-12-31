@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { loadAction } from "./helpers/run-workflow-step";
+import { tempDir } from "@clankerlabs/common/testing";
+import { loadAction } from "./helpers/run-workflow-step.ts";
 
 /**
  * The `publish-images` action a repository's rendered `images.yml` calls once both platforms are built:
@@ -31,7 +33,7 @@ const GATEWAY = "ghcr.io/acme/factory-gateway";
  * that records its argv.
  */
 function tools(table: Record<string, string>, signed = false) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-images-"));
+  const dir = tempDir("publish-images-");
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   const log = path.join(dir, "calls.log");
@@ -120,42 +122,51 @@ const CALLER = {
 
 describe("the publish-images action is a composite that signs with the run's own identity", () => {
   it("is composite, takes the workflow's own token and reads no secrets context", () => {
-    expect(doc.runs.using).toBe("composite");
-    expect(doc.inputs.token!.default).toBe("${{ github.token }}");
-    expect(code).not.toMatch(/\bsecrets\./);
-    expect(code).not.toMatch(/permissions:/);
+    assert.equal(doc.runs.using, "composite");
+    assert.equal(doc.inputs.token!.default, "${{ github.token }}");
+    assert.doesNotMatch(code, /\bsecrets\./);
+    assert.doesNotMatch(code, /permissions:/);
     // keyless: no key file, no password, no key reference anywhere
-    expect(code).not.toMatch(/--key\b|COSIGN_PASSWORD|COSIGN_PRIVATE_KEY/);
+    assert.doesNotMatch(code, /--key\b|COSIGN_PASSWORD|COSIGN_PRIVATE_KEY/);
   });
 
   it("uses only SHA-pinned actions, and the one cosign release", () => {
     const uses = steps.map((s) => s.uses).filter((u): u is string => !!u);
-    expect(uses.map((u) => u.split("@")[0])).toEqual([
-      "docker/setup-buildx-action",
-      "docker/login-action",
-      "sigstore/cosign-installer",
-    ]);
-    for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
+    assert.deepEqual(
+      uses.map((u) => u.split("@")[0]),
+      [
+        "docker/setup-buildx-action",
+        "docker/login-action",
+        "sigstore/cosign-installer",
+      ],
+    );
+    for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/);
     const installer = steps.find((s) =>
       s.uses?.startsWith("sigstore/cosign-installer"),
     )!;
-    expect(installer.with!["cosign-release"]).toMatch(/^v\d+\.\d+\.\d+$/);
+    assert.match(String(installer.with!["cosign-release"]), /^v\d+\.\d+\.\d+$/);
   });
 
   it("every run step names bash, and no run body holds an expression", () => {
     for (const s of steps.filter((x) => x.run !== undefined)) {
-      expect({ step: s.name, shell: s.shell }).toEqual({
-        step: s.name,
-        shell: "bash",
-      });
+      assert.deepEqual(
+        { step: s.name, shell: s.shell },
+        {
+          step: s.name,
+          shell: "bash",
+        },
+      );
       const body = (s.run ?? "")
         .split("\n")
         .filter((l) => !/^\s*#/.test(l))
         .join("\n");
-      expect({ step: s.name, expr: /\$\{\{/.test(body) }).toEqual({
-        step: s.name,
-        expr: false,
-      });
+      assert.deepEqual(
+        { step: s.name, expr: /\$\{\{/.test(body) },
+        {
+          step: s.name,
+          expr: false,
+        },
+      );
     }
   });
 
@@ -163,36 +174,47 @@ describe("the publish-images action is a composite that signs with the run's own
     const holders = steps.filter((s) =>
       JSON.stringify(s).includes("inputs.token"),
     );
-    expect(holders.map((s) => s.uses?.split("@")[0])).toEqual([
-      "docker/login-action",
-    ]);
+    assert.deepEqual(
+      holders.map((s) => s.uses?.split("@")[0]),
+      ["docker/login-action"],
+    );
   });
 
   it("signs the index by its digest, never a tag, and only after the platforms were checked", () => {
     const sign = named("Sign each image");
-    expect(sign.i).toBeGreaterThan(named("Make each multi-arch image").i);
-    expect(sign.step.run).toContain('cosign sign --yes "$ref"');
-    expect(sign.step.run).toContain('sign "$BASE" "$BASE_DIGEST"');
-    expect(sign.step.run).toContain('sign "$GATEWAY" "$GATEWAY_DIGEST"');
-    expect(named("Move the base image's float").i).toBeGreaterThan(sign.i);
+    assert.ok(sign.i > named("Make each multi-arch image").i);
+    assert.ok(
+      sign.step.run?.includes('cosign sign --yes "$ref"'),
+      sign.step.run,
+    );
+    assert.ok(
+      sign.step.run?.includes('sign "$BASE" "$BASE_DIGEST"'),
+      sign.step.run,
+    );
+    assert.ok(
+      sign.step.run?.includes('sign "$GATEWAY" "$GATEWAY_DIGEST"'),
+      sign.step.run,
+    );
+    assert.ok(named("Move the base image's float").i > sign.i);
   });
 });
 
 describe("the publish-images action publishes the Dev Container Features", () => {
   it("from the engine checkout's images/features/src, to <namespace>/features, with the pinned Dev Containers CLI, after the images are signed", () => {
     const publish = named("Publish the Features");
-    expect(publish.i).toBeGreaterThan(named("Sign each image").i);
-    expect(publish.step["working-directory"]).toBe("${{ inputs.engine }}");
+    assert.ok(publish.i > named("Sign each image").i);
+    assert.equal(publish.step["working-directory"], "${{ inputs.engine }}");
     const body = String(publish.step.run);
-    expect(body).toMatch(
+    assert.match(
+      body,
       /corepack pnpm dlx @devcontainers\/cli@\d+\.\d+\.\d+ features publish/,
     );
-    expect(body).toContain('--namespace "$namespace/features"');
-    expect(body).toContain("images/features/src");
+    assert.ok(body.includes('--namespace "$namespace/features"'), body);
+    assert.ok(body.includes("images/features/src"), body);
     // The token reaches only the registry login: the CLI reads that login, not a variable of ours.
-    expect(JSON.stringify(publish.step)).not.toContain("inputs.token");
+    assert.ok(!JSON.stringify(publish.step).includes("inputs.token"));
     const engine = (doc.inputs as Record<string, { default?: string }>).engine;
-    expect(engine?.default).toBe(".factory");
+    assert.equal(engine?.default, ".factory");
   });
 
   it("derives the namespace from the base image's repository", () => {
@@ -208,7 +230,7 @@ describe("the publish-images action publishes the Dev Container Features", () =>
       ],
       { encoding: "utf8" },
     );
-    expect(run.stdout.trim()).toBe("acme");
+    assert.equal(run.stdout.trim(), "acme");
   });
 });
 
@@ -219,8 +241,8 @@ describe("the publish-images action, executed", () => {
     it("takes both images with a digest for each platform", () => {
       const t = tools({});
       const r = exec(step, t, CALLER);
-      expect(r.status).toBe(0);
-      expect(r.outputs).toEqual({
+      assert.equal(r.status, 0);
+      assert.deepEqual(r.outputs, {
         registry: "ghcr.io",
         version: "1.45.0",
         major: "1",
@@ -229,10 +251,10 @@ describe("the publish-images action, executed", () => {
 
     it("takes an image that was not built in this run (no digests)", () => {
       const r = exec(step, tools({}), { ...CALLER, BASE_DIGESTS: "" });
-      expect(r.status).toBe(0);
+      assert.equal(r.status, 0);
     });
 
-    it.each([
+    for (const [_, change, message] of [
       [
         "one platform's digest alone",
         { BASE_DIGESTS: AMD },
@@ -255,12 +277,13 @@ describe("the publish-images action, executed", () => {
         { GITHUB_EVENT_NAME: "pull_request" },
         /not run for a pull request/,
       ],
-    ])("refuses %s", (_, change, message) => {
-      const r = exec(step, tools({}), { ...CALLER, ...change });
-      expect(r.status).not.toBe(0);
-      expect(r.out).toMatch(message);
-      expect(r.outputs.version).toBeUndefined();
-    });
+    ] as const)
+      it(`refuses ${_}`, () => {
+        const r = exec(step, tools({}), { ...CALLER, ...change });
+        assert.notEqual(r.status, 0);
+        assert.match(r.out, message);
+        assert.equal(r.outputs.version, undefined);
+      });
   });
 
   describe("the multi-arch image", () => {
@@ -275,39 +298,43 @@ describe("the publish-images action, executed", () => {
     it("joins each platform's digest under the exact tag and answers the index's digest", () => {
       const t = tools(both(["linux/amd64", "linux/arm64"]));
       const r = exec(step, t, CALLER);
-      expect(r.status).toBe(0);
-      expect(r.outputs).toEqual({ base: INDEX, gateway: INDEX });
+      assert.equal(r.status, 0);
+      assert.deepEqual(r.outputs, { base: INDEX, gateway: INDEX });
       const calls = t.calls();
-      expect(calls).toContain(
-        `docker buildx imagetools create --tag ${BASE}:v1.45.0 ${BASE}@${AMD} ${BASE}@${ARM}`,
+      assert.ok(
+        calls.includes(
+          `docker buildx imagetools create --tag ${BASE}:v1.45.0 ${BASE}@${AMD} ${BASE}@${ARM}`,
+        ),
+        calls,
       );
-      expect(calls).toContain(
-        `docker buildx imagetools create --tag ${GATEWAY}:v1.45.0 ${GATEWAY}@${GW_AMD} ${GATEWAY}@${GW_ARM}`,
+      assert.ok(
+        calls.includes(
+          `docker buildx imagetools create --tag ${GATEWAY}:v1.45.0 ${GATEWAY}@${GW_AMD} ${GATEWAY}@${GW_ARM}`,
+        ),
+        calls,
       );
     });
 
-    it.each([
+    for (const [_, platforms] of [
       ["one platform", ["linux/amd64"]],
       ["two of the same", ["linux/amd64", "linux/amd64"]],
       ["a third platform", ["linux/amd64", "linux/arm64", "linux/riscv64"]],
-    ])(
-      "refuses an index that holds %s, before anything is signed",
-      (_, platforms) => {
+    ] as [string, string[]][])
+      it(`refuses an index that holds ${_}, before anything is signed`, () => {
         const t = tools(both(platforms));
         const r = exec(step, t, CALLER);
-        expect(r.status).not.toBe(0);
-        expect(r.out).toContain("not linux/amd64 and linux/arm64");
-        expect(r.outputs.base).toBeUndefined();
-      },
-    );
+        assert.notEqual(r.status, 0);
+        assert.ok(r.out.includes("not linux/amd64 and linux/arm64"), r.out);
+        assert.equal(r.outputs.base, undefined);
+      });
 
     it("makes no tag for an image that was not built in this run, and answers the digest the existing tag holds, so it is signed", () => {
       const t = tools(both(["linux/amd64", "linux/arm64"]));
       const r = exec(step, t, { ...CALLER, BASE_DIGESTS: "" });
-      expect(r.status).toBe(0);
-      expect(r.outputs).toEqual({ base: INDEX, gateway: INDEX });
-      expect(t.calls()).not.toContain(`--tag ${BASE}:v1.45.0`);
-      expect(t.calls()).toContain(`--tag ${GATEWAY}:v1.45.0`);
+      assert.equal(r.status, 0);
+      assert.deepEqual(r.outputs, { base: INDEX, gateway: INDEX });
+      assert.ok(!t.calls().includes(`--tag ${BASE}:v1.45.0`));
+      assert.ok(t.calls().includes(`--tag ${GATEWAY}:v1.45.0`));
     });
 
     it("reads the blank the workflow joins two empty outputs with as no digests", () => {
@@ -317,9 +344,9 @@ describe("the publish-images action, executed", () => {
         BASE_DIGESTS: " ",
         GATEWAY_DIGESTS: " ",
       });
-      expect(r.status).toBe(0);
-      expect(r.outputs).toEqual({ base: INDEX, gateway: INDEX });
-      expect(t.calls()).not.toContain("imagetools create");
+      assert.equal(r.status, 0);
+      assert.deepEqual(r.outputs, { base: INDEX, gateway: INDEX });
+      assert.ok(!t.calls().includes("imagetools create"));
     });
 
     it("checks an existing tag's platforms like a new one's, and refuses one that does not exist", () => {
@@ -327,13 +354,14 @@ describe("the publish-images action, executed", () => {
         ...CALLER,
         BASE_DIGESTS: "",
       });
-      expect(wrong.status).not.toBe(0);
-      expect(wrong.out).toContain("not linux/amd64 and linux/arm64");
-      const missing = exec(step, tools({}), { ...CALLER, BASE_DIGESTS: "" });
-      expect(missing.status).not.toBe(0);
-      expect(missing.out).toMatch(
-        /was not built in this run and does not exist/,
+      assert.notEqual(wrong.status, 0);
+      assert.ok(
+        wrong.out.includes("not linux/amd64 and linux/arm64"),
+        wrong.out,
       );
+      const missing = exec(step, tools({}), { ...CALLER, BASE_DIGESTS: "" });
+      assert.notEqual(missing.status, 0);
+      assert.match(missing.out, /was not built in this run and does not exist/);
     });
   });
 
@@ -353,8 +381,8 @@ describe("the publish-images action, executed", () => {
     it("signs each published index by digest, keyless", () => {
       const t = tools({});
       const r = exec(step, t, env);
-      expect(r.status).toBe(0);
-      expect(t.calls().trim().split("\n")).toEqual([
+      assert.equal(r.status, 0);
+      assert.deepEqual(t.calls().trim().split("\n"), [
         VERIFY(BASE),
         `cosign sign --yes ${BASE}@${INDEX}`,
         VERIFY(GATEWAY),
@@ -367,21 +395,24 @@ describe("the publish-images action, executed", () => {
       // signed because this workflow's signature is not on it.
       const t = tools({}, false);
       exec(step, t, { ...env, GATEWAY_DIGEST: "" });
-      expect(t.calls()).toContain(`cosign sign --yes ${BASE}@${INDEX}`);
+      assert.ok(t.calls().includes(`cosign sign --yes ${BASE}@${INDEX}`));
     });
 
     it("an image that already carries this workflow's signature is not signed twice", () => {
       const t = tools({}, true);
       const r = exec(step, t, env);
-      expect(r.status).toBe(0);
-      expect(t.calls()).not.toContain("cosign sign");
-      expect(r.out).toContain("already carries this workflow's signature");
+      assert.equal(r.status, 0);
+      assert.ok(!t.calls().includes("cosign sign"));
+      assert.ok(
+        r.out.includes("already carries this workflow's signature"),
+        r.out,
+      );
     });
 
     it("signs nothing that was not published in this run", () => {
       const t = tools({});
       exec(step, t, { ...env, BASE_DIGEST: "", GATEWAY_DIGEST: "" });
-      expect(t.calls()).toBe("");
+      assert.equal(t.calls(), "");
     });
   });
 
@@ -418,39 +449,44 @@ describe("the publish-images action, executed", () => {
 
     it("is made when there is none, as a copy of the exact tag (the same digest, so the same signature)", () => {
       const r = run({});
-      expect(r.status).toBe(0);
-      expect(r.t.calls()).toContain(
-        `docker buildx imagetools create --tag ${FLOAT} ${BASE}:v1.45.0`,
+      assert.equal(r.status, 0);
+      assert.ok(
+        r.t
+          .calls()
+          .includes(
+            `docker buildx imagetools create --tag ${FLOAT} ${BASE}:v1.45.0`,
+          ),
       );
     });
 
     it("moves forward from a multi-arch float and from a single-platform one, and stays on the same version", () => {
-      expect(run({ [`${FLOAT} image`]: image("v1.44.0") }).moved).toBe(true);
-      expect(run({ [`${FLOAT} image`]: image("v1.44.0", false) }).moved).toBe(
+      assert.equal(run({ [`${FLOAT} image`]: image("v1.44.0") }).moved, true);
+      assert.equal(
+        run({ [`${FLOAT} image`]: image("v1.44.0", false) }).moved,
         true,
       );
-      expect(run({ [`${FLOAT} image`]: image("v1.45.0") }).moved).toBe(true);
-      expect(run({ [`${FLOAT} image`]: image("v1.9.0") }).moved).toBe(true);
+      assert.equal(run({ [`${FLOAT} image`]: image("v1.45.0") }).moved, true);
+      assert.equal(run({ [`${FLOAT} image`]: image("v1.9.0") }).moved, true);
     });
 
     it("never moves backward", () => {
       const r = run({ [`${FLOAT} image`]: image("v1.46.0") });
-      expect(r.status).toBe(0);
-      expect(r.moved).toBe(false);
-      expect(r.out).toContain("newer than 1.45.0");
+      assert.equal(r.status, 0);
+      assert.equal(r.moved, false);
+      assert.ok(r.out.includes("newer than 1.45.0"), r.out);
     });
 
     it("leaves a float that does not say its version, and one it cannot read", () => {
-      expect(run({ [`${FLOAT} image`]: image(undefined) }).moved).toBe(false);
+      assert.equal(run({ [`${FLOAT} image`]: image(undefined) }).moved, false);
       const denied = run({ [`${FLOAT} image`]: "denied" });
-      expect(denied.status).not.toBe(0);
-      expect(denied.moved).toBe(false);
+      assert.notEqual(denied.status, 0);
+      assert.equal(denied.moved, false);
     });
 
     it("is never moved by a pre-release", () => {
       const r = run({}, { VERSION: "1.46.0-rc.1", TAG: "v1.46.0-rc.1" });
-      expect(r.status).toBe(0);
-      expect(r.moved).toBe(false);
+      assert.equal(r.status, 0);
+      assert.equal(r.moved, false);
     });
   });
 });

@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { hostMove } from "../src/host/move-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { hostMoveLifecycle } from "../src/host/move-lifecycle.ts";
 
 /** Every (state, event) pair of the host move lifecycle is decided here. */
 describe("the host move lifecycle", () => {
@@ -8,7 +10,7 @@ describe("the host move lifecycle", () => {
     ({ to, ...(effects.length ? { effects } : {}) }) as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(hostMove, {
+    const decided = expectTable(hostMoveLifecycle, {
       planned: {
         refused: stay("planned", "report-refusals"),
         target_ready: stay("target_up", "secrets-copied", "target-up"),
@@ -72,7 +74,7 @@ describe("the host move lifecycle", () => {
         unfroze: no,
       },
     });
-    expect(decided).toBe(48);
+    assert.equal(decided, 48);
   });
 
   it("liveness: every state but the end can reach the end", () => {
@@ -80,8 +82,8 @@ describe("the host move lifecycle", () => {
     let grew = true;
     while (grew) {
       grew = false;
-      for (const s of hostMove.stateNames) {
-        const on = hostMove.spec.states[s].on ?? {};
+      for (const s of hostMoveLifecycle.stateNames) {
+        const on = hostMoveLifecycle.spec.states[s].on ?? {};
         for (const t of Object.values(on)) {
           const to = (Array.isArray(t) ? t[0] : t)?.to;
           if (to && reach.has(to) && !reach.has(s)) {
@@ -91,6 +93,9 @@ describe("the host move lifecycle", () => {
         }
       }
     }
-    expect([...reach].sort()).toEqual([...hostMove.stateNames].sort());
+    assert.deepEqual(
+      [...reach].sort(),
+      [...hostMoveLifecycle.stateNames].sort(),
+    );
   });
 });

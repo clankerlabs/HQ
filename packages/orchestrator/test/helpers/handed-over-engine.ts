@@ -1,15 +1,15 @@
-import { expect } from "@jest/globals";
+import assert from "node:assert/strict";
 import type {
   Automation,
   HostEngineDeps,
   OpenStackArgs,
   StackHandle,
-} from "../../src/host/engine.js";
-import { NO_MACHINE_ADDRESS } from "../../src/providers/machine/exec.js";
-import type { SshRunner, SshTarget } from "../../src/transport/ssh.js";
-import { fakeFetch } from "./fake-fetch.js";
-import { fakeSecretStore } from "./fake-infra.js";
-import { REPO_ROOT } from "./specs.js";
+} from "../../src/host/deps.ts";
+import { NO_MACHINE_ADDRESS } from "../../src/providers/machine/exec.ts";
+import type { SshRunner, SshTarget } from "../../src/transport/ssh.ts";
+import { fakeFetch } from "./fake-fetch.ts";
+import { fakeSecretStore } from "./fake-infra.ts";
+import { REPO_ROOT } from "./specs.ts";
 
 /** The engine's seams, as `host-engine.test.ts` fakes them, with a stack that holds the program's address. */
 export function handedOverEngine(
@@ -47,7 +47,7 @@ export function handedOverEngine(
         destroy: async (o) => {
           ops.push(o?.previewOnly ? "destroy:preview" : "destroy");
           // The machine is still there when the stack goes: the program removes it afterwards.
-          expect(w.machines() > 0 || !held).toBe(true);
+          assert.equal(w.machines() > 0 || !held, true);
           return { steps: [["delete", "x:index/y:Y", "urn:x"]] };
         },
         outputs: async () => ({ serverIp: "stale-address-from-state" }),

@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { pollLifecycle } from "../src/transport/poll-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { pollLifecycle } from "../src/transport/poll-lifecycle.ts";
 
 describe("the transport poll lifecycle", () => {
   const no = { refused: "no-transition" } as const;
@@ -20,6 +22,6 @@ describe("the transport poll lifecycle", () => {
       refused: none,
       exhausted: none,
     });
-    expect(decided).toBe(4 * 3);
+    assert.equal(decided, 4 * 3);
   });
 });

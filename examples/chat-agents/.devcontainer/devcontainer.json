@@ -5,12 +5,12 @@
   // with no `chat` at all; it is written out here so you can change it.
   // The keys are explained in docs/devcontainer.md, "Several agents in the chat".
   // Set `image` to the base image of your release, as `hq init` writes it.
-  "image": "ghcr.io/example/factory-base:4",
+  "image": "ghcr.io/example/factory-base:5",
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "web" } },
   "customizations": {
     "orchestrator": {
-      "engine": ">=4.2.0 <5.0.0",
+      "engine": ">=5.0.0 <6.0.0",
       "repo": { "name": "acme-api" },
       "ports": { "web": { "public": true, "health": "/" } },
       "coordination": { "actorLabel": "dev" },

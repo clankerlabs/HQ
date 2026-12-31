@@ -1,5 +1,5 @@
-import type { MailDeps } from "../types.js";
-import type { MailProvider } from "./index.js";
+import type { MailDeps } from "../types.ts";
+import type { MailProvider } from "./index.ts";
 
 /**
  * Records each message in `deps.outbox` (tests, local runs) and delivers

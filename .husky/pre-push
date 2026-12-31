@@ -1,4 +1,4 @@
-# Pre-push: the agent's verification (scripts/verify.mjs, `pnpm run verify`).
+# Pre-push: the agent's verification (scripts/verify.ts, `pnpm run verify`).
 # A branch no longer waits for CI (the trunk process):
 # the author verifies HERE, against origin/main, and pushes to `main`; CI repeats
 # the checks on `main` as the gate a deploy waits for. The script runs the same
@@ -20,4 +20,4 @@ case "$branch" in
 esac
 
 echo "Pre-push: pnpm run verify (against origin/main)..."
-node scripts/verify.mjs || exit 1
+node scripts/verify.ts || exit 1

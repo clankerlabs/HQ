@@ -3,7 +3,7 @@ import {
   REDIS_REST_IMAGE,
   S3_BINARY,
   S3_IMAGE,
-} from "../../pod/build.js";
+} from "../../pod/build.ts";
 
 /**
  * The images and the release a sandbox's services are, which are the pod's: `sandbox setup --pins` prints

@@ -12,7 +12,7 @@ import {
   type ApplyStoredThemeOptions,
   type ThemeGlobals,
   type ThemeMode,
-} from "../core/theme.js";
+} from "../core/theme.ts";
 
 interface MediaQueryLike {
   matches: boolean;
@@ -61,7 +61,7 @@ export function useMedia(query: string): boolean {
 export type UseThemeOptions = ApplyStoredThemeOptions;
 
 /**
- * The theme choice and its setter. On mount the stored choice (a legacy key moved over)
+ * The theme choice and its setter. On mount the stored choice
  * is applied to the document; `system` follows the platform while it is selected. Call
  * `applyStoredTheme(globalThis, opts)` once before React renders to avoid a flash.
  * `opts` is read on the first render only.

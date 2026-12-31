@@ -1,7 +1,7 @@
 # The Model Context Protocol schemas
 
 The official JSON Schema of each revision of the Model Context Protocol that `coordinator mcp` (the board's tool
-server, `packages/coordinator/src/mcp.mjs`) claims, kept byte for byte:
+server, `packages/coordinator/src/mcp/server.ts`) claims, kept byte for byte:
 
 | Directory     | File          | JSON Schema draft | What it is                                         |
 | ------------- | ------------- | ----------------- | -------------------------------------------------- |
@@ -16,8 +16,8 @@ Licence: the project's `LICENSE` says it is moving from the MIT licence to Apach
 contributions are under Apache-2.0, and contributions that were not relicensed stay under MIT. The terms are
 recorded in `NOTICE`.
 
-Use: `apps/gateway/test/mcp-conformance.test.mjs` starts the real server, speaks each revision to it, and checks
+Use: `apps/gateway/test/mcp-conformance.test.ts` starts the real server, speaks each revision to it, and checks
 every line the server writes against that revision's definitions. The two older revisions are agreed with
 `initialize`; `2026-07-28` has no handshake, so each request names it in `_meta`, and the server answers
 `server/discover` and `subscriptions/listen` there. A revision is added to `PROTOCOL_VERSIONS` in
-`mcp.mjs` together with its schema here, and the test fails when one has no partner.
+`packages/coordinator/src/mcp/protocol.ts` together with its schema here, and the test fails when one has no partner.

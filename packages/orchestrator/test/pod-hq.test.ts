@@ -1,6 +1,8 @@
-import { planPod } from "../src/plan.js";
-import { podRecord } from "../src/container/lifecycle.js";
-import { acmeHost, memberFile, podRead } from "./helpers/pod-read.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { planPod } from "../src/plan/plan.ts";
+import { podRecord } from "../src/container/pod-record.ts";
+import { acmeHost, memberFile, podRead } from "./helpers/pod-read.ts";
 
 /**
  * The pod knows which of its entries is the HQ (the one whose checkout holds the
@@ -35,19 +37,19 @@ describe("the pod's HQ", () => {
       ...podRead(entries, { pod: { default: "acme/api" } }),
       hq: "acme/home",
     });
-    expect(pod.hq).toEqual({
+    assert.deepEqual(pod.hq, {
       slug: "acme/home",
       path: "/workspace/home",
     });
-    expect(r.hq).toEqual({ slug: "acme/home", path: "/workspace/home" });
+    assert.deepEqual(r.hq, { slug: "acme/home", path: "/workspace/home" });
   });
 
   it("is absent when the HQ is not one of the entries, and a record then carries no HQ", () => {
     const { pod, record: r } = record(
       podRead(entries, { pod: { default: "acme/api" } }),
     );
-    expect(pod.hq).toBeUndefined();
-    expect("hq" in r).toBe(false);
+    assert.equal(pod.hq, undefined);
+    assert.equal("hq" in r, false);
   });
 
   it("is absent when the named entry is not in the pod (a stale answer is never a path)", () => {
@@ -55,6 +57,6 @@ describe("the pod's HQ", () => {
       ...podRead(entries, { pod: { default: "acme/api" } }),
       hq: "acme/not-there",
     });
-    expect(pod.hq).toBeUndefined();
+    assert.equal(pod.hq, undefined);
   });
 });

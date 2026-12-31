@@ -1,17 +1,20 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
 import {
   assertPrivateFile,
   envNamesFor,
   parseEnvFile,
   upperSnake,
-} from "../src/secrets-import.js";
-import { fakeDeps } from "./helpers/fake-engine.js";
-import { fakeSecretStore } from "./helpers/fake-infra.js";
-import { REPO_ROOT, TEST_SECRETS } from "./helpers/specs.js";
-import { hostSecretNames, loadHostSpec } from "../src/host/engine.js";
+} from "../src/host/secrets-import.ts";
+import { fakeDeps } from "./helpers/fake-engine.ts";
+import { fakeSecretStore } from "./helpers/fake-infra.ts";
+import { REPO_ROOT, TEST_SECRETS } from "./helpers/specs.ts";
+import { hostSecretNames } from "../src/host/secrets.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
 
 /**
  * `orchestrator secrets import`: a private `NAME=value` file reaches the host's
@@ -36,7 +39,7 @@ function harness(store: Record<string, string>) {
     env: {} as NodeJS.ProcessEnv,
     engineDeps: deps,
   };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "import-"));
+  const dir = tempDir("import-");
   const file = (text: string, mode = 0o600) => {
     const f = path.join(dir, `${Math.random().toString(36).slice(2)}.env`);
     fs.writeFileSync(f, text, { mode });
@@ -50,7 +53,7 @@ function harness(store: Record<string, string>) {
 
 describe("parsing", () => {
   it("reads NAME=value lines, quotes, export and comments, and expands nothing", () => {
-    expect(
+    assert.deepEqual(
       parseEnvFile(
         [
           "# a comment",
@@ -62,32 +65,39 @@ describe("parsing", () => {
           "not a line",
         ].join("\n"),
       ),
-    ).toEqual({
-      A: "1",
-      B: "two words",
-      C: 'line1\nline2 with "quotes" and $HOME',
-      D: "raw $x # not a comment",
-      E: "",
-    });
+      {
+        A: "1",
+        B: "two words",
+        C: 'line1\nline2 with "quotes" and $HOME',
+        D: "raw $x # not a comment",
+        E: "",
+      },
+    );
   });
 
   it("looks a secret up under a mapping, its own name, its UPPER_SNAKE form, then the conventional names", () => {
-    expect(upperSnake("tailscaleOAuthClientId")).toBe(
+    assert.equal(
+      upperSnake("tailscaleOAuthClientId"),
       "TAILSCALE_OAUTH_CLIENT_ID",
     );
-    expect(envNamesFor("cloudflareApiKey")).toEqual([
+    assert.deepEqual(envNamesFor("cloudflareApiKey"), [
       "cloudflareApiKey",
       "CLOUDFLARE_API_KEY",
       "CLOUDFLARE_API_TOKEN",
       "CF_API_TOKEN",
     ]);
-    expect(envNamesFor("gatewayAppId", { gatewayAppId: "APP" })[0]).toBe("APP");
+    assert.equal(
+      envNamesFor("gatewayAppId", { gatewayAppId: "APP" })[0],
+      "APP",
+    );
   });
 
   it("refuses a file other users can read", () => {
     const h = harness({});
-    expect(() => assertPrivateFile(h.file("A=1", 0o644))).toThrow(/chmod 600/);
-    expect(() => assertPrivateFile(h.file("A=1", 0o600))).not.toThrow();
+    assert.throws(() => assertPrivateFile(h.file("A=1", 0o644)), {
+      message: /chmod 600/,
+    });
+    assert.doesNotThrow(() => assertPrivateFile(h.file("A=1", 0o600)));
   });
 });
 
@@ -98,8 +108,9 @@ describe("secrets import", () => {
   it("stores what the file holds for this host, keeps what is stored, and prints names only", async () => {
     const { cloudflareApiKey: _c, hetznerToken: _h, ...rest } = TEST_SECRETS;
     const h = harness({ ...rest });
-    expect(required).toEqual(
-      expect.arrayContaining(["cloudflareApiKey", "hetznerToken"]),
+    assert.deepEqual(
+      ["cloudflareApiKey", "hetznerToken"].filter((x) => !required.includes(x)),
+      [],
     );
     const f = h.file(
       [
@@ -109,31 +120,33 @@ describe("secrets import", () => {
         "UNRELATED=x",
       ].join("\n"),
     );
-    expect(await h.importFrom(f)).toBe(0);
-    expect(h.store["cloudflareApiKey"]).toBe(CF);
-    expect(h.store["hetznerToken"]).toBe(HZ);
+    assert.equal(await h.importFrom(f), 0);
+    assert.equal(h.store["cloudflareApiKey"], CF);
+    assert.equal(h.store["hetznerToken"], HZ);
     // A stored secret is left alone without --overwrite.
-    expect(h.store["gatewayBridgeSecret"]).toBe(
+    assert.equal(
+      h.store["gatewayBridgeSecret"],
       TEST_SECRETS["gatewayBridgeSecret"],
     );
-    expect(h.fake.writes.map((w) => w.value).sort()).toEqual([CF, HZ].sort());
+    assert.deepEqual(h.fake.writes.map((w) => w.value).sort(), [CF, HZ].sort());
     const text = h.out.join("\n");
-    expect(text).toContain(
-      "stored cloudflareApiKey (from CLOUDFLARE_API_TOKEN)",
+    assert.ok(
+      text.includes("stored cloudflareApiKey (from CLOUDFLARE_API_TOKEN)"),
+      text,
     );
-    expect(text).toContain("stored hetznerToken (from hetznerToken)");
-    expect(text).toContain("kept gatewayBridgeSecret");
-    expect(text).toContain("not used by this host: UNRELATED");
+    assert.ok(text.includes("stored hetznerToken (from hetznerToken)"), text);
+    assert.ok(text.includes("kept gatewayBridgeSecret"), text);
+    assert.ok(text.includes("not used by this host: UNRELATED"), text);
     for (const line of [
       ...h.out,
       ...h.err,
       ...h.logs,
       ...h.fake.calls.map((c) => c.args.join(" ")),
     ]) {
-      expect(line).not.toContain(CF);
-      expect(line).not.toContain(HZ);
+      assert.ok(!line.includes(CF), line);
+      assert.ok(!line.includes(HZ), line);
     }
-    expect(h.fake.writes.map((w) => w.name).sort()).toEqual([
+    assert.deepEqual(h.fake.writes.map((w) => w.name).sort(), [
       "cloudflareApiKey",
       "hetznerToken",
     ]);
@@ -145,37 +158,46 @@ describe("secrets import", () => {
     const f = h.file(
       `MY_CF=${CF}\ngatewayBridgeSecret=fresh-bridge-secret-value`,
     );
-    expect(
+    assert.equal(
       await h.importFrom(f, "--dry-run", "--map", "cloudflareApiKey=MY_CF"),
-    ).toBe(1);
-    expect(h.fake.writes.map((w) => w.value)).toEqual([]);
-    expect(h.store["cloudflareApiKey"]).toBeUndefined();
-    expect(h.out.join("\n")).toContain(
-      "would store cloudflareApiKey (from MY_CF)",
+      1,
     );
-    expect(h.out.join("\n")).toContain("missing hetznerToken");
+    assert.deepEqual(
+      h.fake.writes.map((w) => w.value),
+      [],
+    );
+    assert.equal(h.store["cloudflareApiKey"], undefined);
+    assert.ok(
+      h.out.join("\n").includes("would store cloudflareApiKey (from MY_CF)"),
+    );
+    assert.ok(h.out.join("\n").includes("missing hetznerToken"));
 
-    expect(
+    assert.equal(
       await h.importFrom(f, "--overwrite", "--map", "cloudflareApiKey=MY_CF"),
-    ).toBe(1);
-    expect(h.store["cloudflareApiKey"]).toBe(CF);
-    expect(h.store["gatewayBridgeSecret"]).toBe("fresh-bridge-secret-value");
+      1,
+    );
+    assert.equal(h.store["cloudflareApiKey"], CF);
+    assert.equal(h.store["gatewayBridgeSecret"], "fresh-bridge-secret-value");
   });
 
   it("needs both flags, a well-formed --map and a private file", async () => {
     const h = harness({ ...TEST_SECRETS });
-    expect(
+    assert.equal(
       await run(["secrets", "import", "--host", "x"], {
         out: () => {},
         err: (s) => h.err.push(s),
         env: {} as NodeJS.ProcessEnv,
         engineDeps: h.deps,
       }),
-    ).toBe(2);
-    expect(await h.importFrom(h.file("A=1"), "--map", "nope")).toBe(2);
-    expect(await h.importFrom(h.file("A=1", 0o640))).toBe(1);
-    expect(h.err.join("\n")).toMatch(/chmod 600/);
-    expect(h.fake.writes.map((w) => w.value)).toEqual([]);
+      2,
+    );
+    assert.equal(await h.importFrom(h.file("A=1"), "--map", "nope"), 2);
+    assert.equal(await h.importFrom(h.file("A=1", 0o640)), 1);
+    assert.match(h.err.join("\n"), /chmod 600/);
+    assert.deepEqual(
+      h.fake.writes.map((w) => w.value),
+      [],
+    );
   });
 
   it("--from-env says that a session token makes the AWS keys temporary", async () => {
@@ -187,7 +209,7 @@ describe("secrets import", () => {
       engineDeps: h.deps,
     };
     await run(["secrets", "import", "--host", HOST, "--from-env"], io);
-    expect(h.err.join("\n")).toContain("AWS_SESSION_TOKEN is set");
+    assert.ok(h.err.join("\n").includes("AWS_SESSION_TOKEN is set"));
   });
 
   it("--from-env reads the process environment, the way a workflow holds its secrets, and prints names only", async () => {
@@ -203,18 +225,19 @@ describe("secrets import", () => {
       } as NodeJS.ProcessEnv,
       engineDeps: h.deps,
     };
-    expect(
+    assert.equal(
       await run(["secrets", "import", "--host", HOST, "--from-env"], io),
-    ).toBe(0);
-    expect(h.store["cloudflareApiKey"]).toBe(CF);
-    expect(h.store["hetznerToken"]).toBe(HZ);
+      0,
+    );
+    assert.equal(h.store["cloudflareApiKey"], CF);
+    assert.equal(h.store["hetznerToken"], HZ);
     const text = h.out.join("\n");
-    expect(text).toContain("stored hetznerToken (from HCLOUD_TOKEN)");
+    assert.ok(text.includes("stored hetznerToken (from HCLOUD_TOKEN)"), text);
     // The environment's other variables are not a finding.
-    expect(text).not.toContain("not used by this host");
+    assert.ok(!text.includes("not used by this host"), text);
     for (const line of [...h.out, ...h.err, ...h.logs]) {
-      expect(line).not.toContain(CF);
-      expect(line).not.toContain(HZ);
+      assert.ok(!line.includes(CF), line);
+      assert.ok(!line.includes(HZ), line);
     }
   });
 
@@ -227,13 +250,14 @@ describe("secrets import", () => {
       engineDeps: h.deps,
     };
     const f = h.file("A=1");
-    expect(
+    assert.equal(
       await run(
         ["secrets", "import", "--host", HOST, "--env-file", f, "--from-env"],
         io,
       ),
-    ).toBe(2);
-    expect(await run(["secrets", "import", "--host", HOST], io)).toBe(2);
+      2,
+    );
+    assert.equal(await run(["secrets", "import", "--host", HOST], io), 2);
   });
 
   it("--mint writes the gateway secret the engine generates when the store lacks it, and never replaces a held one", async () => {
@@ -246,13 +270,13 @@ describe("secrets import", () => {
       engineDeps: h.deps,
     };
     const args = ["secrets", "import", "--host", HOST, "--from-env", "--mint"];
-    expect(await run(args, io)).toBe(0);
+    assert.equal(await run(args, io), 0);
     const minted = h.store["gatewayBridgeSecret"];
-    expect(minted).toMatch(/^[0-9a-f]{64}$/);
-    expect(h.out.join("\n")).toContain("minted gatewayBridgeSecret");
-    expect(h.out.join("\n")).not.toContain(minted!);
+    assert.match(minted!, /^[0-9a-f]{64}$/);
+    assert.ok(h.out.join("\n").includes("minted gatewayBridgeSecret"));
+    assert.ok(!h.out.join("\n").includes(minted!));
     // A second run keeps it.
-    expect(await run(args, io)).toBe(0);
-    expect(h.store["gatewayBridgeSecret"]).toBe(minted);
+    assert.equal(await run(args, io), 0);
+    assert.equal(h.store["gatewayBridgeSecret"], minted);
   });
 });

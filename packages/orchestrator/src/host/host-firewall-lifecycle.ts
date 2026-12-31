@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The host's own firewall table over one converge.
@@ -20,7 +20,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  * - `unconfirmed`: the fresh connection failed. The timer is left running so
  *   the host opens itself again, and the verb FAILS loudly (`fail-loudly`).
  */
-export const hostFirewall = defineLifecycle({
+export const hostFirewallLifecycle = defineLifecycle({
   name: "host-firewall",
   initial: "unobserved",
   events: [

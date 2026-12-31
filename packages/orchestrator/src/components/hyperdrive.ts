@@ -1,6 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { withPriorType } from "./prior-type.js";
 
 export interface HyperdriveArgs {
   accountId: pulumi.Input<string>;
@@ -42,12 +41,7 @@ export class Hyperdrive extends pulumi.ComponentResource {
     args: HyperdriveArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:Hyperdrive",
-      name,
-      {},
-      withPriorType("Hyperdrive", opts),
-    );
+    super("orchestrator:index:Hyperdrive", name, {}, opts);
     this.config = new cloudflare.HyperdriveConfig(
       `${name}-config`,
       {

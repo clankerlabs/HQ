@@ -1,11 +1,13 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import type { ExportedResource, StackHandle } from "../src/host/engine.js";
-import type { Step } from "../src/host/dns-gate.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import type { ExportedResource, StackHandle } from "../src/host/deps.ts";
+import type { Step } from "../src/host/dns-gate.ts";
 import {
   stageApplyLifecycle,
   stageRemoveLifecycle,
-} from "../src/runtime/stage-lifecycle.js";
-import { applyStack, removeStack } from "../src/runtime/stage-run.js";
+} from "../src/runtime/stage-lifecycle.ts";
+import { applyStack, removeStack } from "../src/runtime/stage-run.ts";
 
 const no = { refused: "no-transition" } as const;
 
@@ -34,7 +36,7 @@ describe("the stage apply lifecycle", () => {
       applied: none,
       unchanged: none,
     });
-    expect(decided).toBe(6 * 4);
+    assert.equal(decided, 6 * 4);
   });
 });
 
@@ -84,7 +86,7 @@ describe("the stage remove lifecycle", () => {
       removed: none,
       kept: none,
     });
-    expect(decided).toBe(10 * 5);
+    assert.equal(decided, 10 * 5);
   });
 });
 
@@ -130,20 +132,20 @@ describe("walking an apply", () => {
   it("reads a held stage back before it previews, and applies a change", async () => {
     const t = fakeStack([res("t:T", "a")], [change]);
     const told: number[] = [];
-    expect(await applyStack(t.stack, (s) => told.push(s.length))).toEqual([
+    assert.deepEqual(await applyStack(t.stack, (s) => told.push(s.length)), [
       change,
     ]);
-    expect(t.calls).toEqual(["export", "refresh", "preview", "up"]);
-    expect(told).toEqual([1]);
+    assert.deepEqual(t.calls, ["export", "refresh", "preview", "up"]);
+    assert.deepEqual(told, [1]);
   });
 
   it("a new stage has nothing to refresh, and no change is no apply", async () => {
     const fresh = fakeStack([], [change]);
     await applyStack(fresh.stack, () => {});
-    expect(fresh.calls).toEqual(["export", "preview", "up"]);
+    assert.deepEqual(fresh.calls, ["export", "preview", "up"]);
     const same = fakeStack([res("t:T", "a")], []);
     await applyStack(same.stack, () => {});
-    expect(same.calls).toEqual(["export", "refresh", "preview"]);
+    assert.deepEqual(same.calls, ["export", "refresh", "preview"]);
   });
 });
 
@@ -162,21 +164,21 @@ describe("walking a removal", () => {
   it("a dry run lists and changes nothing", async () => {
     const t = fakeStack(held);
     const r = await removeStack({ ...base(t.stack), dryRun: true });
-    expect(r.ended).toBe("previewed");
-    expect(r.steps).toHaveLength(2);
-    expect(t.calls).toEqual(["export"]);
+    assert.equal(r.ended, "previewed");
+    assert.equal(r.steps.length, 2);
+    assert.deepEqual(t.calls, ["export"]);
   });
 
   it("an empty stage has nothing to remove", async () => {
     const t = fakeStack([]);
-    expect((await removeStack(base(t.stack))).ended).toBe("nothing");
-    expect(t.calls).toEqual(["export"]);
+    assert.equal((await removeStack(base(t.stack))).ended, "nothing");
+    assert.deepEqual(t.calls, ["export"]);
   });
 
   it("a stage with no narrowing is removed as it is held", async () => {
     const t = fakeStack(held);
-    expect((await removeStack(base(t.stack))).ended).toBe("removed");
-    expect(t.calls).toEqual(["export", "destroy"]);
+    assert.equal((await removeStack(base(t.stack))).ended, "removed");
+    assert.deepEqual(t.calls, ["export", "destroy"]);
   });
 
   it("a narrowing is applied before the stage is removed, on the narrowed stack", async () => {
@@ -191,10 +193,10 @@ describe("walking a removal", () => {
         return narrowed.stack;
       },
     });
-    expect(r.ended).toBe("removed");
-    expect(order).toEqual(["narrow"]);
-    expect(narrowed.calls).toEqual(["up", "destroy"]);
-    expect(t.calls).toEqual(["export"]);
+    assert.equal(r.ended, "removed");
+    assert.deepEqual(order, ["narrow"]);
+    assert.deepEqual(narrowed.calls, ["up", "destroy"]);
+    assert.deepEqual(t.calls, ["export"]);
   });
 
   it("a narrowing that keeps the stage leaves it, holding what is kept", async () => {
@@ -208,20 +210,21 @@ describe("walking a removal", () => {
         return narrowed.stack;
       },
     });
-    expect(r.ended).toBe("kept");
-    expect(narrowed.calls).toEqual(["up"]);
+    assert.equal(r.ended, "kept");
+    assert.deepEqual(narrowed.calls, ["up"]);
   });
 
   it("a narrowing that fails ends the removal before the stage is removed", async () => {
     const t = fakeStack(held);
-    await expect(
+    await assert.rejects(
       removeStack({
         ...base(t.stack),
         narrow: async () => {
           throw new Error("the apply failed");
         },
       }),
-    ).rejects.toThrow("the apply failed");
-    expect(t.calls).toEqual(["export"]);
+      { message: /the apply failed/ },
+    );
+    assert.deepEqual(t.calls, ["export"]);
   });
 });

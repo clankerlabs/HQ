@@ -5,8 +5,8 @@ import {
   parseRecord,
   registryKey,
   type ClientRecord,
-} from "../contract.js";
-import type { KvLike } from "./types.js";
+} from "../contract.ts";
+import type { KvLike } from "./types.ts";
 
 /** How long a read of the registry is reused inside one isolate. */
 export const REGISTRY_TTL_MS = 30_000;
@@ -29,7 +29,11 @@ export class Registry {
   /** Per record value: things derived from it (an opened secret), dropped with it. */
   private derived = new WeakMap<ClientRecord, Map<string, Promise<unknown>>>();
 
-  constructor(private now: () => number) {}
+  private now: () => number;
+
+  constructor(now: () => number) {
+    this.now = now;
+  }
 
   async record(kv: KvLike, clientId: string): Promise<ClientRecord | null> {
     if (!CLIENT_ID.test(clientId)) return null;

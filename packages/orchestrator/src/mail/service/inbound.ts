@@ -10,13 +10,13 @@ import {
   effectiveLimits,
   type ClientRecord,
   type WebhookPayload,
-} from "../contract.js";
-import { callObject, type HandlerContext } from "./context.js";
-import { parseInbound, readCapped } from "./inbound-mime.js";
-import { plainHeaderText } from "./mime.js";
-import type { InboundCommand } from "./object.js";
-import type { InboundMessageLike } from "./types.js";
-import { idOf, logEvent, nowOf } from "./util.js";
+} from "../contract.ts";
+import { callObject, type HandlerContext } from "./context.ts";
+import { parseInbound, readCapped } from "./inbound-mime.ts";
+import { plainHeaderText } from "./mime.ts";
+import type { InboundCommand } from "./object.ts";
+import type { InboundMessageLike } from "./types.ts";
+import { idOf, logEvent, nowOf } from "./util.ts";
 
 /** Bytes of an inbound mail the service reads to build its webhook. */
 const MAX_INBOUND_PARSE = 1024 * 1024;

@@ -55,16 +55,16 @@ install_tree() {
   local current missing=""
   current="$(fingerprint "$@")"
   [ -e "$required" ] && missing="$(missing_dependencies "$dir")"
-  if [ -s "$stamp" ] &&
-    [ "$(cat "$stamp")" = "$current" ] &&
-    [ -e "$required" ] && [ -z "$missing" ]; then
+  if [ -s "$stamp" ] \
+    && [ "$(cat "$stamp")" = "$current" ] \
+    && [ -e "$required" ] && [ -z "$missing" ]; then
     echo "dependencies current: $name"
     return 0
   fi
 
   if [ -e "$required" ] && [ -z "$missing" ]; then
     echo "dependencies usable; skipping repair: $name"
-    printf '%s\n' "$current" > "$stamp"
+    printf '%s\n' "$current" >"$stamp"
     return 0
   fi
 
@@ -80,7 +80,7 @@ install_tree() {
     pnpm install --frozen-lockfile
   )
 
-  printf '%s\n' "$current" > "$stamp"
+  printf '%s\n' "$current" >"$stamp"
 }
 
 install_tree site apps/site apps/site/node_modules/.bin/astro \

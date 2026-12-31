@@ -5,11 +5,13 @@
  *
  * The name is put together at run time, so this file does not hold it either.
  */
-import { describe, it, expect } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ROOT } from "./helpers/repository.ts";
 
-const ROOT = path.resolve(__dirname, "..");
 const SKIP = new Set([
   "node_modules",
   ".git",
@@ -37,6 +39,6 @@ describe("third-party tool names", () => {
       if (NAMES.some((n) => text.includes(n)))
         hits.push(path.relative(ROOT, file));
     }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 });

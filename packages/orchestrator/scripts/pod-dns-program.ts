@@ -6,9 +6,9 @@
  * is the half a test against one can run for real: the per-developer DNS
  * program of a provider that declares names as resources.
  *
- *   pnpm exec tsx scripts/pod-dns-program.ts <host spec> publish <project> <address | tunnel:ID> <name>...
- *   pnpm exec tsx scripts/pod-dns-program.ts <host spec> remove  <project> [<name>...]
- *   pnpm exec tsx scripts/pod-dns-program.ts <host spec> sync    <address | tunnel:ID> <project>=<name>[,<name>]...
+ *   node scripts/pod-dns-program.ts <host spec> publish <project> <address | tunnel:ID> <name>...
+ *   node scripts/pod-dns-program.ts <host spec> remove  <project> [<name>...]
+ *   node scripts/pod-dns-program.ts <host spec> sync    <address | tunnel:ID> <project>=<name>[,<name>]...
  *
  * `sync` publishes several developers' names in ONE process, one after the
  * other, the way the fleet sync does: their programs share one work folder.
@@ -16,14 +16,12 @@
 import {
   publishContainerDns,
   removeContainerDns,
-} from "../src/container/dns.js";
-import {
-  defaultDeps,
-  loadHostSpec,
-  stateBackend,
-  secretsProvider,
-} from "../src/host/engine.js";
-import { dnsProvider } from "../src/providers/dns/index.js";
+} from "../src/container/dns.ts";
+import { defaultDeps } from "../src/host/deps.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
+import { stateFor } from "../src/infra/index.ts";
+import { secretsProvider } from "../src/host/secrets.ts";
+import { dnsProvider } from "../src/providers/dns/index.ts";
 
 async function main(): Promise<void> {
   const [file, verb, project, ...rest] = process.argv.slice(2);
@@ -39,7 +37,7 @@ async function main(): Promise<void> {
   const spec = loadHostSpec(file, deps.root);
   const zone = spec.dns.zones[0]!;
   // Only what the DNS provider asks of the store (a program gets no more).
-  const provider = secretsProvider(spec, deps, stateBackend(spec, deps.env));
+  const provider = secretsProvider(spec, deps, stateFor(spec, deps.env));
   const secrets: Record<string, string> = {};
   const names = dnsProvider(spec)
     .preflightSecrets(spec)

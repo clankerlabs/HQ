@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * `host down` of a host whose stack the engine removes (a server, or a runtime declared as stage

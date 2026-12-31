@@ -1,8 +1,8 @@
 import * as pulumi from "@pulumi/pulumi";
-import { secretValue, type ProviderContext } from "../context.js";
-import { sshSettings } from "../../schema/host.js";
-import { RawResource } from "../raw.js";
-import { firewallRules, type FirewallRule } from "./firewall.js";
+import { secretValue, type ProviderContext } from "../context.ts";
+import { sshSettings } from "../../schema/host.ts";
+import { RawResource } from "../raw.ts";
+import { firewallRules, type FirewallRule } from "./firewall.ts";
 
 /**
  * The AWS provider version. The engine names it on every AWS resource, because

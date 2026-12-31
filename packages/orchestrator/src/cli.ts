@@ -1,12 +1,17 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
-import { ActionNeededError } from "./action-needed.js";
-import { UsageError, type Io, type VerbContext } from "./verb-io.js";
-import { GROUP_ERRORS, USAGE_FOOTER, VERBS, type VerbSpec } from "./verbs.js";
+import { messageOf } from "@clankerlabs/common/core/values";
+import { UsageError, type Io, type VerbContext } from "./commands/context.ts";
+import {
+  GROUP_ERRORS,
+  USAGE_FOOTER,
+  VERBS,
+  type VerbSpec,
+} from "./commands/table.ts";
 
-export type { Io } from "./verb-io.js";
+export type { Io } from "./commands/context.ts";
 
 /**
- * The `orchestrator` CLI: ONE dispatcher over ONE verb table (verbs.ts). The
+ * The `orchestrator` CLI: ONE dispatcher over ONE verb table (table.ts). The
  * verbs, their flags and the text `help` prints are that table's; this file
  * lists none of them.
  *
@@ -179,7 +184,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   const ctx: VerbContext = {
     args: parsed.positionals,
-    // Every option is a string, a repeated string or a bare flag (verbs.ts): never a repeated bare one.
+    // Every option is a string, a repeated string or a bare flag (table.ts): never a repeated bare one.
     flags: parsed.values as VerbContext["flags"],
     argv: rest,
     io,
@@ -191,9 +196,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (e instanceof UsageError) return usageError(io, spec, e.message);
     // An ActionNeededError says what a person must do; anything else is the
     // verb failing. Both are one line and exit 1.
-    io.err(
-      `error: ${e instanceof ActionNeededError || e instanceof Error ? e.message : String(e)}`,
-    );
+    io.err(`error: ${messageOf(e)}`);
     return 1;
   }
 }
@@ -212,5 +215,3 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     },
   );
 }
-
-if (require.main === module) main();

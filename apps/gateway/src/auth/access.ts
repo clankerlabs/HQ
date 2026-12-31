@@ -4,7 +4,7 @@
 // GATEWAY_ACCESS_UNKNOWN_MS (24 h): then the person is refused until somebody answers. One lifecycle
 // (src/auth/admission-lifecycle.ts) for all three; the rows are `PeopleStore`'s (src/auth/people.ts).
 import { transition } from "@clankerlabs/common/core/lifecycle";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { type BoardTeam, gateMode } from "../shared/gate.ts";
 import {
   admissionLifecycle,

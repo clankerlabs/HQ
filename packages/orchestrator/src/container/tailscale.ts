@@ -1,7 +1,7 @@
-import { usesPrivateNetwork } from "../providers/access/index.js";
-import type { HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
+import { usesPrivateNetwork } from "../providers/access/index.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
 import {
   isOwnDeviceRegistration,
   NO_DEVICE_CLAIMS,
@@ -9,9 +9,14 @@ import {
   preauthKeyRequest,
   type DeviceClaims,
   type TailnetDevice,
-} from "../providers/access/tailscale.js";
-import { hostDir } from "../host/layout.js";
-import { shellQuote } from "../host/converge.js";
+  DEVICE_URL,
+  DEVICES_URL,
+  KEYS_URL,
+  accessToken,
+  type TailscaleClient,
+} from "../providers/access/tailscale.ts";
+import { hostDir } from "../host/layout.ts";
+import { shellQuote } from "../host/converge.ts";
 
 /**
  * The container's Tailscale device — RUNNER SIDE, like the host's
@@ -29,17 +34,6 @@ import { shellQuote } from "../host/converge.js";
  * record is gone. `isHostDeviceName` is that predicate; it is shared with
  * the host prune so the two can never disagree.
  */
-const OAUTH_TOKEN_URL = "https://api.tailscale.com/api/v2/oauth/token";
-const KEYS_URL = "https://api.tailscale.com/api/v2/tailnet/-/keys";
-const DEVICES_URL = "https://api.tailscale.com/api/v2/tailnet/-/devices";
-const DEVICE_URL = (id: string) =>
-  `https://api.tailscale.com/api/v2/device/${encodeURIComponent(id)}`;
-
-export interface TailscaleClient {
-  fetch: FetchLike;
-  clientId: string;
-  clientSecret: string;
-}
 
 export function tailscaleClient(
   spec: HostSpec,
@@ -55,23 +49,6 @@ export function tailscaleClient(
       `host ${spec.id}: the Tailscale OAuth client (${secretName(ts.oauthFrom.clientId)} / ${secretName(ts.oauthFrom.clientSecret)}) is not resolved`,
     );
   return { fetch, clientId, clientSecret };
-}
-
-async function accessToken(c: TailscaleClient): Promise<string> {
-  const res = await c.fetch(OAUTH_TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `client_id=${encodeURIComponent(c.clientId)}&client_secret=${encodeURIComponent(c.clientSecret)}`,
-  });
-  const text = await res.text();
-  if (!res.ok)
-    throw new Error(
-      `Tailscale OAuth token exchange failed: HTTP ${res.status} — check the client id/secret and scopes (auth_keys write, devices write)`,
-    );
-  const token = (JSON.parse(text) as { access_token?: string }).access_token;
-  if (!token)
-    throw new Error("Tailscale OAuth token exchange returned no access_token");
-  return token;
 }
 
 /**

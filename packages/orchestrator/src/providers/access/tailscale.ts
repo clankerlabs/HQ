@@ -1,6 +1,6 @@
-import type { HostSpec } from "../../schema/host.js";
-import { tailscaleHostname } from "../../host/layout.js";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
+import type { HostSpec } from "../../schema/host.ts";
+import { tailscaleHostname } from "../../host/layout.ts";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
 
 /**
  * `access.provider: tailscale` — RUNNER SIDE ONLY. Nothing here is a Pulumi
@@ -24,9 +24,9 @@ import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
  * which is safe to remove immediately.
  */
 const OAUTH_TOKEN_URL = "https://api.tailscale.com/api/v2/oauth/token";
-const KEYS_URL = "https://api.tailscale.com/api/v2/tailnet/-/keys";
-const DEVICES_URL = "https://api.tailscale.com/api/v2/tailnet/-/devices";
-const DEVICE_URL = (id: string) =>
+export const KEYS_URL = "https://api.tailscale.com/api/v2/tailnet/-/keys";
+export const DEVICES_URL = "https://api.tailscale.com/api/v2/tailnet/-/devices";
+export const DEVICE_URL = (id: string) =>
   `https://api.tailscale.com/api/v2/device/${encodeURIComponent(id)}`;
 
 export const PREAUTH_KEY_TTL_SECONDS = 3600;
@@ -38,7 +38,7 @@ export interface TailscaleClient {
   clientSecret: string;
 }
 
-async function accessToken(c: TailscaleClient): Promise<string> {
+export async function accessToken(c: TailscaleClient): Promise<string> {
   const res = await c.fetch(OAUTH_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -324,7 +324,7 @@ export function selectStaleHostDevices(
   });
 }
 
-/** Every current/legacy exact or suffixed registration removed during a hostname repair. */
+/** Every registration of the host's own names, exact or suffixed, removed during a hostname repair. */
 export function selectHostDevicesForRepair(
   spec: HostSpec,
   devices: TailnetDevice[],

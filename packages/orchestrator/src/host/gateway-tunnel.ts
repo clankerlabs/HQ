@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { HostSpecSchema, type HostSpec } from "../schema/host.js";
-import { gatewayTunnelName, type GatewayTunnelRole } from "./layout.js";
-import { ingressProvider } from "../providers/ingress/index.js";
+import { HostSpecSchema, type HostSpec } from "../schema/host.ts";
+import { gatewayTunnelName, type GatewayTunnelRole } from "./layout.ts";
+import { ingressProvider } from "../providers/ingress/index.ts";
 
 /** What this host does about its gateway's tunnel, as its ingress answers: `none` for an ingress with no tunnel to share. */
 export function tunnelRole(spec: HostSpec): GatewayTunnelRole {

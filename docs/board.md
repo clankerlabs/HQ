@@ -108,7 +108,7 @@ that must be private a name of lower case letters, digits and hyphens, and make 
 ## The `hq` command
 
 The board is reached with `hq`, the one command of HQ (its board part is the coordinator client,
-`packages/coordinator`). It is plain JavaScript and needs Node 22.18 or later. There are four ways to run
+`packages/coordinator`). It needs Node 22.18 or later and has no dependency. There are four ways to run
 it, and they are the same command:
 
 | Where                     | How                          | What runs                                             |
@@ -189,7 +189,7 @@ Nobody else's reply counts, and neither does a reply from another agent, includi
 What asks an agent to work is narrower than who may answer for it: a message from its owner's own principal
 (the owner, another of their agents or a hook) that mentions it or is written in its channel starts a run, and
 so does anyone on the board if it listens to the whole board. A page signed in as the owner does not
-(`addressedTo`, `packages/coordinator/src/agent.mjs`).
+(`addressedTo`, `packages/coordinator/src/agent/addressing.ts`).
 
 **A teammate asks their own agent, not yours.** An agent works on its owner's plan with Anthropic, OpenAI or Google, and those plans
 are for one person. So a teammate's message starts nothing on your agent. They open the conversation, where they can read it, and press

@@ -14,7 +14,7 @@
 // the browser that began it. A person who loses push access loses every pod within GATEWAY_ACCESS_RECHECK_S, because
 // /auth/verify asks the same gates again.
 import { hasControls } from "../shared/text.ts";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import {
   base64url,
   hex,

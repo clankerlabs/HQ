@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 function DropdownMenu(
   props: ComponentProps<typeof DropdownMenuPrimitive.Root>,

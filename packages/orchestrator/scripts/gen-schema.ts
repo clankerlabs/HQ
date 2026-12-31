@@ -1,17 +1,17 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { GENERATED_SCHEMAS } from "../src/json-schema.js";
+import { GENERATED_SCHEMAS } from "../src/schema/json-schema.ts";
 
 /**
  * `pnpm run schema:generate` writes every generated JSON Schema under
  * `schemas/` at the repo root (`factory-fleet.v1.json` for the fleet file);
- * `pnpm run schema:check` (CI)
+ * `pnpm run check:schema` (CI)
  * exits 1 when any committed file differs from what the zod schema
  * generates now. The test in test/json-schema.test.ts asserts the same
  * thing, so a stale file fails both `pnpm test` and the dedicated check —
  * whichever a contributor runs.
  */
-const DIR = path.resolve(__dirname, "..", "..", "..", "schemas");
+const DIR = path.resolve(import.meta.dirname, "..", "..", "..", "schemas");
 const mode = process.argv[2];
 let stale = false;
 

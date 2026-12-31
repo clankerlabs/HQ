@@ -1,26 +1,27 @@
-import { assertRuntimeBuilt, runtimeOf } from "../src/runtime/index.js";
-import type { HostSpec } from "../src/schema/host.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertRuntimeBuilt, runtimeOf } from "../src/runtime/index.ts";
+import type { HostSpec } from "../src/schema/host.ts";
 
 const RUNTIMES: HostSpec["runtime"][] = ["compose", "in-place"];
 
 describe("whether a runtime is built, and why not", () => {
-  it.each(RUNTIMES)(
-    "%s: built exactly when it has no reason, and a reason when it is not",
-    (runtime) => {
+  for (const runtime of RUNTIMES)
+    it(`${runtime}: built exactly when it has no reason, and a reason when it is not`, () => {
       const r = runtimeOf({ runtime });
-      if (r.built) expect(r.notBuilt).toBeUndefined();
-      else expect(r.notBuilt).toMatch(/\S/);
-    },
-  );
+      if (r.built) assert.equal(r.notBuilt, undefined);
+      else assert.match(r.notBuilt, /\S/);
+    });
 
   it("a verb that meets a runtime that is not built is refused with that runtime's reason, naming the host", () => {
     for (const runtime of RUNTIMES) {
       const r = runtimeOf({ runtime });
       const spec = { id: "box", runtime };
-      if (r.built) expect(() => assertRuntimeBuilt(spec)).not.toThrow();
+      if (r.built) assert.doesNotThrow(() => assertRuntimeBuilt(spec));
       else
-        expect(() => assertRuntimeBuilt(spec)).toThrow(
-          `host box: ${r.notBuilt}`,
+        assert.throws(
+          () => assertRuntimeBuilt(spec),
+          (e: Error) => e.message.includes(`host box: ${r.notBuilt}`),
         );
     }
   });
@@ -28,8 +29,9 @@ describe("whether a runtime is built, and why not", () => {
   it("what a runtime that is not built is asked for answers with the same reason, not a second one", () => {
     const spec = { id: "box", runtime: "in-place" } as HostSpec;
     const reason = runtimeOf(spec).notBuilt!;
-    expect(() => runtimeOf(spec).gatewayOrigin(spec)).toThrow(
-      `host box: ${reason}`,
+    assert.throws(
+      () => runtimeOf(spec).gatewayOrigin(spec),
+      (e: Error) => e.message.includes(`host box: ${reason}`),
     );
   });
 });

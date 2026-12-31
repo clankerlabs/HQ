@@ -1,10 +1,12 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   daysSince,
   membershipEffects,
   membershipOf,
   podMembershipLifecycle,
-} from "../../src/container/pod-membership-lifecycle.js";
+} from "../../src/container/pod-membership-lifecycle.ts";
 
 const no = { refused: true } as const;
 
@@ -80,40 +82,45 @@ describe("the pod membership lifecycle: every (state, event) pair is decided", (
         age_checked: no,
       },
     });
-    expect(pairs).toBe(9);
+    assert.equal(pairs, 9);
   });
 
   it("the default closes, a report does not, and teardown waits for the default age (14 days) when none is given", () => {
-    expect(
+    assert.equal(
       membershipEffects("unauthorised", "age_checked", {
         offboard: "teardown",
         days: 13,
       }).to,
-    ).toBe("unauthorised");
-    expect(
+      "unauthorised",
+    );
+    assert.equal(
       membershipEffects("unauthorised", "age_checked", {
         offboard: "teardown",
         days: 14,
       }).to,
-    ).toBe("torn_down");
-    expect(
+      "torn_down",
+    );
+    assert.equal(
       membershipEffects("unauthorised", "age_checked", { days: 999 }).to,
-    ).toBe("unauthorised");
+      "unauthorised",
+    );
   });
 
   it("reads the state and the age from the record", () => {
-    expect(membershipOf(undefined)).toEqual({
+    assert.deepEqual(membershipOf(undefined), {
       state: "active",
       since: undefined,
     });
-    expect(
+    assert.deepEqual(
       membershipOf({
         membership: { state: "unauthorised", since: "2026-09-07T00:00:00Z" },
       }),
-    ).toEqual({ state: "unauthorised", since: "2026-09-07T00:00:00Z" });
-    expect(
+      { state: "unauthorised", since: "2026-09-07T00:00:00Z" },
+    );
+    assert.equal(
       daysSince("2026-09-07T00:00:00Z", new Date("2026-09-16T12:00:00Z")),
-    ).toBe(9);
-    expect(daysSince("nonsense", new Date())).toBe(0);
+      9,
+    );
+    assert.equal(daysSince("nonsense", new Date()), 0);
   });
 });

@@ -27,7 +27,7 @@ export default orchestrator.app({
       // What the rendered CI runs for the root workspace; `pnpm run verify` also covers the gateway,
       // the app and the coordinator, each with its own install.
       ciCommands:
-        "check:lockfile,lint,knip,check:format,typecheck,schema:check,test",
+        "check:lockfile,lint,knip,check:format,check:types,check:schema,test",
     },
     exempt: [],
   },

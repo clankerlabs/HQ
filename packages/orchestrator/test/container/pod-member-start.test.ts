@@ -1,12 +1,12 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import {
-  provisionPod,
-  selectPod,
-  type PodRecord,
-} from "../../src/container/lifecycle.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { selectPod } from "../../src/container/pod-select.ts";
+import { type PodRecord } from "../../src/container/pod-record.ts";
 import {
   containerFake,
   defaultPodEntries,
@@ -14,7 +14,7 @@ import {
   heredocFile,
   podInputFor,
   podRecordFixture,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * Starting an on-demand member (`select` of a member the pod does not run yet) is a machine
@@ -102,7 +102,7 @@ function hook(host: Host, tmp: string) {
 }
 
 async function podHost(o: Partial<Host> = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pod-member-start-"));
+  const tmp = tempDir("pod-member-start-");
   const host: Host = {
     record: (await podRecordFixture({ entries: entries() })) as Rec,
     dead: false,
@@ -126,22 +126,22 @@ maybe("an on-demand member's start is finished by the next verb", () => {
   it("before anything: the fixture pod runs acme/other and acme/hello is not started", async () => {
     const { host, tmp } = await podHost();
     tmps.push(tmp);
-    expect(host.record.selected).toBe("acme/other");
-    expect(started(host.record)).toEqual([]);
+    assert.equal(host.record.selected, "acme/other");
+    assert.deepEqual(started(host.record), []);
   });
 
   it("a start killed before verify is reverted by the next select: the member leaves `started` and the name stays on the last good one", async () => {
     const { host, f, tmp } = await podHost({ killAfterProvision: true });
     tmps.push(tmp);
-    await expect(
+    await assert.rejects(
       selectPod(
         podInputFor(f, { entries: entries(), entry: "acme/hello" }),
         f.deps,
       ),
-    ).rejects.toThrow();
+    );
     // What the dead run left: the member recorded as started, the name on it.
-    expect(started(host.record)).toEqual(["acme/hello"]);
-    expect(host.record.selected).toBe("acme/hello");
+    assert.deepEqual(started(host.record), ["acme/hello"]);
+    assert.equal(host.record.selected, "acme/hello");
 
     // The next run: hello never came up (the front door can only reach acme/other).
     host.dead = false;
@@ -151,22 +151,22 @@ maybe("an on-demand member's start is finished by the next verb", () => {
       podInputFor(f, { entries: entries(), entry: "acme/other" }),
       f.deps,
     );
-    expect(r.member.plan.slug).toBe("acme/other");
-    expect(started(host.record)).toEqual([]);
-    expect(host.record.pod.starting).toBeUndefined();
-    expect(host.record.selected).toBe("acme/other");
-    expect(host.record.pod.frontDoor.target).toBe(2202);
+    assert.equal(r.member.plan.slug, "acme/other");
+    assert.deepEqual(started(host.record), []);
+    assert.equal(host.record.pod.starting, undefined);
+    assert.equal(host.record.selected, "acme/other");
+    assert.equal(host.record.pod.frontDoor.target, 2202);
   });
 
   it("a start killed before verify is promoted by the next verb when the member is up", async () => {
     const { host, f, tmp } = await podHost({ killAfterProvision: true });
     tmps.push(tmp);
-    await expect(
+    await assert.rejects(
       selectPod(
         podInputFor(f, { entries: entries(), entry: "acme/hello" }),
         f.deps,
       ),
-    ).rejects.toThrow();
+    );
     host.dead = false;
     host.killAfterProvision = false;
     host.frontDoor = () => host.record.pod.frontDoor.target;
@@ -174,10 +174,10 @@ maybe("an on-demand member's start is finished by the next verb", () => {
       podInputFor(f, { entries: entries(), entry: "acme/hello" }),
       f.deps,
     );
-    expect(r.member.plan.slug).toBe("acme/hello");
-    expect(started(host.record)).toEqual(["acme/hello"]);
-    expect(host.record.pod.starting).toBeUndefined();
-    expect(host.record.selected).toBe("acme/hello");
+    assert.equal(r.member.plan.slug, "acme/hello");
+    assert.deepEqual(started(host.record), ["acme/hello"]);
+    assert.equal(host.record.pod.starting, undefined);
+    assert.equal(host.record.selected, "acme/hello");
   });
 
   it("a start whose revert could not be written is finished by the next provision", async () => {
@@ -192,25 +192,24 @@ maybe("an on-demand member's start is finished by the next verb", () => {
       }
       return 2202;
     };
-    await expect(
+    await assert.rejects(
       selectPod(
         podInputFor(f, { entries: entries(), entry: "acme/hello" }),
         f.deps,
       ),
-    ).rejects.toThrow();
-    expect(started(host.record)).toEqual(["acme/hello"]);
+    );
+    assert.deepEqual(started(host.record), ["acme/hello"]);
 
     host.dead = false;
     host.frontDoor = () => 2202;
     await provisionPod(podInputFor(f, { entries: entries() }), f.deps);
-    expect(started(host.record)).toEqual([]);
-    expect(host.record.pod.starting).toBeUndefined();
-    expect(host.record.selected).toBe("acme/other");
-    expect(host.record.repos.map((x) => `${x.slug}:${x.kind}`).sort()).toEqual([
-      "acme/hello:workspace",
-      "acme/notes:workspace",
-      "acme/other:container",
-    ]);
+    assert.deepEqual(started(host.record), []);
+    assert.equal(host.record.pod.starting, undefined);
+    assert.equal(host.record.selected, "acme/other");
+    assert.deepEqual(
+      host.record.repos.map((x) => `${x.slug}:${x.kind}`).sort(),
+      ["acme/hello:workspace", "acme/notes:workspace", "acme/other:container"],
+    );
   });
 
   it("a member that starts normally is promoted in one record edit and leaves no intent", async () => {
@@ -221,11 +220,15 @@ maybe("an on-demand member's start is finished by the next verb", () => {
       podInputFor(f, { entries: entries(), entry: "acme/hello" }),
       f.deps,
     );
-    expect(r.pod.selected).toBe("acme/hello");
-    expect(started(host.record)).toEqual(["acme/hello"]);
-    expect(host.record.pod.starting).toBeUndefined();
-    expect(f.logs.join("\n")).toContain(
-      "select: acme/hello is on-demand and not running — starting it (no other container is recreated)",
+    assert.equal(r.pod.selected, "acme/hello");
+    assert.deepEqual(started(host.record), ["acme/hello"]);
+    assert.equal(host.record.pod.starting, undefined);
+    assert.ok(
+      f.logs
+        .join("\n")
+        .includes(
+          "select: acme/hello is on-demand and not running — starting it (no other container is recreated)",
+        ),
     );
   });
 
@@ -233,15 +236,15 @@ maybe("an on-demand member's start is finished by the next verb", () => {
     const { host, f, tmp } = await podHost();
     tmps.push(tmp);
     host.frontDoor = () => 2202;
-    await expect(
+    await assert.rejects(
       selectPod(
         podInputFor(f, { entries: entries(), entry: "acme/hello" }),
         f.deps,
       ),
-    ).rejects.toThrow();
-    expect(started(host.record)).toEqual([]);
-    expect(host.record.pod.starting).toBeUndefined();
-    expect(host.record.selected).toBe("acme/other");
+    );
+    assert.deepEqual(started(host.record), []);
+    assert.equal(host.record.pod.starting, undefined);
+    assert.equal(host.record.selected, "acme/other");
     const scripts = f.sshScripts.map((x) => x.script);
     const edit = scripts.findIndex(
       (x) => x.includes(".pod.starting") && x.includes("del(.pod.starting)"),
@@ -249,13 +252,19 @@ maybe("an on-demand member's start is finished by the next verb", () => {
     const back = scripts.findIndex(
       (x) => x.includes("factory-pod-select") && x.includes("'acme/other'"),
     );
-    expect(edit).toBeGreaterThanOrEqual(0);
-    expect(back).toBeGreaterThan(edit);
-    expect(f.logs.join("\n")).toContain(
-      "acme/hello did not come up — the pod's name is back on acme/other",
+    assert.ok(edit >= 0);
+    assert.ok(back > edit);
+    assert.ok(
+      f.logs
+        .join("\n")
+        .includes(
+          "acme/hello did not come up — the pod's name is back on acme/other",
+        ),
     );
-    expect(f.logs.join("\n")).toContain(
-      "select: acme/hello is no longer recorded as started",
+    assert.ok(
+      f.logs
+        .join("\n")
+        .includes("select: acme/hello is no longer recorded as started"),
     );
   });
 });
@@ -291,12 +300,12 @@ maybe("the cron and a start in flight", () => {
     await provisionPod(podInputFor(f, { entries: entries() }), f.deps, {
       unattended: true,
     });
-    expect(host.record.pod.starting).toEqual({
+    assert.deepEqual(host.record.pod.starting, {
       slug: "acme/hello",
       previous: "acme/other",
       at: "2026-09-15T23:50:00Z",
     });
-    expect(started(host.record)).toEqual(["acme/hello"]);
+    assert.deepEqual(started(host.record), ["acme/hello"]);
   });
 
   it("finishes a start older than any run could be", async () => {
@@ -304,7 +313,7 @@ maybe("the cron and a start in flight", () => {
     await provisionPod(podInputFor(f, { entries: entries() }), f.deps, {
       unattended: true,
     });
-    expect(host.record.pod.starting).toBeUndefined();
-    expect(started(host.record)).toEqual(["acme/hello"]);
+    assert.equal(host.record.pod.starting, undefined);
+    assert.deepEqual(started(host.record), ["acme/hello"]);
   });
 });

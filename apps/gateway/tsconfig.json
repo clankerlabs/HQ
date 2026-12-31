@@ -2,15 +2,9 @@
   // The Worker (src) and the server around it (src/server), which share a few modules: workerd's globals and Node's both.
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2024"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "allowImportingTsExtensions": true,
     "allowJs": true,
-    "erasableSyntaxOnly": true,
-    "verbatimModuleSyntax": true,
-    "noEmit": true,
-    "noImplicitOverride": true,
     "types": ["@cloudflare/workers-types", "node"],
     // One copy of the sign-in's packages, this package's: `packages/common` finds its own (scripts/build.ts bundles one too).
     "paths": {
@@ -22,6 +16,6 @@
       ]
     }
   },
-  "include": ["src/**/*.ts", "scripts/**/*.ts"],
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
   "exclude": ["src/release-check/index.ts"]
 }

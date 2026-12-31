@@ -2,7 +2,7 @@
 // Auth object's `revocations`, src/connect/store.ts) in the same write that removes the row; it stays there, backed off,
 // until the issuer took it. A request that ended a connection tries at once, the object's alarm keeps trying.
 import { authStore } from "../auth/client.ts";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { discover } from "./discovery.ts";
 import { ConnectFailure } from "./failure.ts";
 import { call, postForm } from "./oauth.ts";

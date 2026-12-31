@@ -1,9 +1,9 @@
 // The list of boards: one object, one table, and the making of a board as its lifecycle says
 // (src/board/board-lifecycle.ts). Only the Worker reaches it, by the calls below.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { DurableObject } from "cloudflare:workers";
 import { transition } from "@clankerlabs/common/core/lifecycle";
-import type { Env } from "../env.ts";
-import { messageOf } from "../shared/http.ts";
+import type { Env } from "../shared/env.ts";
 import { parseManagers } from "../shared/names.ts";
 import { type Migration, migrate, rows } from "../shared/sql.ts";
 import { boardLifecycle } from "./board-lifecycle.ts";

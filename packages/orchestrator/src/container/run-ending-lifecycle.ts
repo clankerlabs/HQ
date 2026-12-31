@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * Two small lifecycles of `pod run`, both read off the one script's output (container/run.ts). The

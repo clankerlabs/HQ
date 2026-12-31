@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isSha } from "../schema/fleet.js";
-import { FLEET_DIR } from "./fleet-file.js";
-import { relativeInside } from "./layout.js";
-import { selectTargets, type HqFleet } from "./list.js";
-import { runOne, type RunOne } from "./runner.js";
+import { isSha } from "../schema/fleet.ts";
+import { FLEET_DIR } from "./fleet-file.ts";
+import { relativeInside } from "./layout.ts";
+import { selectTargets, type HqFleet } from "./list.ts";
+import { runOne, type RunOne } from "./runner.ts";
 
 /**
  * `orchestrator fleet clone`: puts the missing siblings next to the HQ

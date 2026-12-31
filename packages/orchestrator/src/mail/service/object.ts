@@ -14,9 +14,9 @@ import {
   type ClientLimits,
   type MailErrorCode,
   type SendResult,
-} from "../contract.js";
-import { sha256Hex, sign } from "../crypto.js";
-import { KeyRing } from "./keys.js";
+} from "../contract.ts";
+import { sha256Hex, sign } from "../crypto.ts";
+import { KeyRing } from "./keys.ts";
 import {
   LIST_EXPIRING_PREFIXES,
   ListStore,
@@ -24,18 +24,18 @@ import {
   unsubscribeToken,
   type CountCommand,
   type SubscribeCommand,
-} from "./list-store.js";
+} from "./list-store.ts";
 import {
   providerFor,
   ProviderError,
   type MailProvider,
-} from "./providers/index.js";
+} from "./providers/index.ts";
 import type {
   DurableStateLike,
   DurableStorageLike,
   MailDeps,
   MailEnv,
-} from "./types.js";
+} from "./types.ts";
 import {
   configOf,
   fetchOf,
@@ -45,7 +45,7 @@ import {
   nowOf,
   utcDay,
   utcHour,
-} from "./util.js";
+} from "./util.ts";
 
 /** One message the queue must get out. */
 export type Delivery =
@@ -147,11 +147,13 @@ export class ClientObjectCore {
   private provider?: MailProvider;
   private readonly lists: ListStore;
 
-  constructor(
-    state: DurableStateLike,
-    private readonly env: MailEnv,
-    private readonly deps: MailDeps = {},
-  ) {
+  private readonly env: MailEnv;
+  private readonly deps: MailDeps;
+
+  constructor(state: DurableStateLike, env: MailEnv, deps: MailDeps = {}) {
+    this.env = env;
+    this.deps = deps;
+
     this.storage = state.storage;
     this.lists = new ListStore({
       storage: this.storage,

@@ -107,7 +107,7 @@ name: Orchestrator deploy
 # the checkpoint without decrypting it) lists the host stack's outputs and
 # refuses anything outside the four-name allow-list or rendered as `[secret]`
 # -- the no-secret-outputs gate the engine also applies to its own result
-# (packages/orchestrator/src/outputs-gate.ts).
+# (packages/orchestrator/src/app/outputs-gate.ts).
 
 on:
   workflow_call:
@@ -766,7 +766,7 @@ jobs:
           # reads the repos itself and reports each; a container verb reads
           # its ONE entry.
           if [ "$KIND" = host ]; then args+=(--offline); fi
-          # The SAME checks every verb runs first (packages/orchestrator/src/validate.ts),
+          # The SAME checks every verb runs first (packages/orchestrator/src/validate/validate.ts),
           # run on their own so a refused manifest is the first line of the
           # log, not the last. The JSON carries the NON-SECRET half of the
           # state backend (stack name + URL) for the login and the gate below.
@@ -1110,7 +1110,7 @@ jobs:
         run: |
           set -euo pipefail
           node "$FACTORY_BIN" host outputs --host "$GATE_HOST" \
-            | "$FACTORY_PKG/node_modules/.bin/tsx" "$FACTORY_PKG/scripts/no-secret-outputs.ts"
+            | node "$FACTORY_PKG/scripts/no-secret-outputs.ts"
 
       - name: Leave the tailnet
         # The ephemeral node this job joined as (if any) goes with the logout;

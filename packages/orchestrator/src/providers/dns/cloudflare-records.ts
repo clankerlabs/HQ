@@ -1,6 +1,6 @@
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
-import { assertOwned, RECORD_TTL_AUTO } from "./cloudflare.js";
-import type { ContainerDnsResult } from "./types.js";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
+import { assertOwned, RECORD_TTL_AUTO } from "./cloudflare.ts";
+import type { ContainerDnsResult } from "./types.ts";
 
 /**
  * CONTAINER records on Cloudflare: one proxied CNAME per public hostname,
@@ -147,20 +147,20 @@ export async function reconcileContainerDns(
       }
       continue;
     }
-    const legacy = others[0];
-    if (legacy) {
+    const untagged = others[0];
+    if (untagged) {
       // ONE untagged CNAME under the name: adopt it in place. A second one
       // would be a Cloudflare state that cannot exist (one CNAME per name).
       await cf(
         a.fetch,
         a.apiToken,
         "PUT",
-        `/zones/${a.zoneId}/dns_records/${legacy.id}`,
+        `/zones/${a.zoneId}/dns_records/${untagged.id}`,
         body(name),
       );
       r.adopted.push(name);
       log(
-        `adopted untagged CNAME ${name} (was "${legacy.comment ?? ""}") → ${a.target}, now ${a.ownerTag}`,
+        `adopted untagged CNAME ${name} (was "${untagged.comment ?? ""}") → ${a.target}, now ${a.ownerTag}`,
       );
       continue;
     }

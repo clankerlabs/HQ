@@ -1,5 +1,8 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ROOT } from "./helpers/repository.ts";
 
 /**
  * ONE board version on three sides (docs/board.md): the server runs `@vercel/board` as an exact
@@ -8,7 +11,6 @@ import * as path from "node:path";
  * verbs to (its `version` option's default). A bump moves all three in one commit, or the client and the
  * server speak different protocol versions.
  */
-const ROOT = path.resolve(__dirname, "..");
 const json = (
   rel: string,
 ): Record<string, unknown> & {
@@ -29,14 +31,17 @@ describe("the board version is pinned once on each side, and the sides agree", (
 
   it("each is an exact version", () => {
     for (const v of [server, client, image])
-      expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+      assert.match(v!, /^\d+\.\d+\.\d+$/);
   });
 
   it("the gateway, the client and the Feature name the same one", () => {
-    expect({ server, client, image }).toEqual({
-      server,
-      client: server,
-      image: server,
-    });
+    assert.deepEqual(
+      { server, client, image },
+      {
+        server,
+        client: server,
+        image: server,
+      },
+    );
   });
 });

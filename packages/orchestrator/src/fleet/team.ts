@@ -1,18 +1,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isSameName } from "@clankerlabs/common/core/values";
 import * as yaml from "yaml";
-import { unifiedDiff } from "../repo-new.js";
-import { memberName, type Fleet } from "../schema/fleet.js";
-import { GITHUB_LOGIN_PATTERN } from "../schema/refs.js";
+import { unifiedDiff } from "../init/repo-new.ts";
+import { memberName, type Fleet } from "../schema/fleet.ts";
+import { GITHUB_LOGIN_PATTERN } from "../schema/refs.ts";
 import {
   emit,
   flagString,
   UsageError,
   type VerbContext,
   type VerbHandler,
-} from "../verb-io.js";
-import { FLEET_FILE, resolveFleetFile } from "./fleet-file.js";
-import { parseFleetText } from "./read.js";
+} from "../commands/context.ts";
+import { FLEET_FILE, resolveFleetFile } from "./fleet-file.ts";
+import { parseFleetText } from "./read.ts";
 
 /**
  * `team list`, `team add <login>`, `team remove <login>`: who may hold a pod, as the fleet file says it
@@ -107,9 +108,6 @@ function removeFrom(
   return { from, to: eol === -1 ? text.length : eol + 1, text: "" };
 }
 
-const same = (a: string, b: string): boolean =>
-  a.toLowerCase() === b.toLowerCase();
-
 /** The fleet text with `login` on (or off) every list of logins; `errors` where an edit cannot do it. */
 export function editTeam(
   text: string,
@@ -120,7 +118,7 @@ export function editTeam(
   const changed: string[] = [];
   const errors: string[] = [];
   for (const list of userLists(yaml.parseDocument(text))) {
-    const at = list.users.findIndex((u) => same(u, login));
+    const at = list.users.findIndex((u) => isSameName(u, login));
     if (action === "add" ? at !== -1 : at === -1) continue;
     if (action === "remove" && list.users.length === 1) {
       errors.push(
@@ -153,7 +151,7 @@ export function teamOf(fleet: Fleet): { orgs: string[]; users: string[] } {
   const orgs: string[] = [];
   const users: string[] = [];
   const add = (to: string[], name: string): void => {
-    if (!to.some((x) => same(x, name))) to.push(name);
+    if (!to.some((x) => isSameName(x, name))) to.push(name);
   };
   for (const { access } of [...fleet.repos, ...(fleet.discover ?? [])]) {
     if (access?.github?.org) add(orgs, access.github.org);

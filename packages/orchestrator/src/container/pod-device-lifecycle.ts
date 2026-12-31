@@ -1,10 +1,13 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * A pod's tailnet device. The pod record holds the device id
  * once a join was verified; the id, not a name pattern, says which device is the pod's.
  *
- *   unregistered     no id in the record (a first provision, or a record an older engine wrote)
+ *   unregistered     no id in the record (no join of this pod was verified yet)
  *   registered       the record names the device by id
  *   stale_duplicate  registrations of the pod's OWN name beside the device (`-N`, offline or old),
  *                    none of them another pod's (`isOwnDeviceRegistration` decides that)

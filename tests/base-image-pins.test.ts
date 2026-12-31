@@ -12,11 +12,13 @@
  * FACTORY_SUDO; an image that carried `NOPASSWD:ALL` would give it to every container that starts
  * without the setting.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
+import { ROOT, read } from "./helpers/repository.ts";
 
-const ROOT = path.resolve(__dirname, "..");
-const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const DOCKERFILE = read("images/base/Dockerfile");
 const FEATURES_DIR = "images/features/src";
 const FEATURES = fs.readdirSync(path.join(ROOT, FEATURES_DIR)).sort();
@@ -78,8 +80,8 @@ describe("image pins", () => {
   );
 
   it("finds the global installs (not vacuous)", () => {
-    expect(installs().length).toBeGreaterThanOrEqual(6);
-    for (const i of installs()) expect(i.specs.length).toBeGreaterThan(0);
+    assert.ok(installs().length >= 6);
+    for (const i of installs()) assert.ok(i.specs.length > 0);
   });
 
   it("names every globally installed package by an exact version", () => {
@@ -109,52 +111,54 @@ describe("image pins", () => {
         }
         if (!value || !EXACT.test(value)) bad.push(`${where}: ${pkg}@${ver}`);
       }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("pins the package manager the installs run on", () => {
-    expect(args.PNPM_VERSION).toMatch(EXACT);
+    assert.match(args.PNPM_VERSION!, EXACT);
   });
 
   it("bakes no passwordless sudo rule for the developer", () => {
     for (const text of [DOCKERFILE, ...FEATURES.map(script)])
-      expect(text).not.toMatch(/NOPASSWD/);
+      assert.doesNotMatch(text, /NOPASSWD/);
   });
 
   it("pins the three coding agents: Claude Code and Codex by exact version, Antigravity by the pin file", () => {
     for (const f of ["claude-code", "codex"]) {
       const options = feature(f).options!;
-      expect(options.version!.default).toMatch(EXACT);
-      expect(options.acpVersion!.default).toMatch(EXACT);
+      assert.match(String(options.version!.default), EXACT);
+      assert.match(String(options.acpVersion!.default), EXACT);
     }
-    expect(PIN.version).toMatch(EXACT);
+    assert.match(PIN.version, EXACT);
     for (const arch of ["amd64", "arm64"] as const) {
       const entry = PIN[arch];
       // Google's release bucket, the exact file of this version, and a full SHA-512.
-      expect(entry.url).toMatch(
+      assert.match(
+        entry.url,
         /^https:\/\/storage\.googleapis\.com\/antigravity-public\/antigravity-cli\/\d+\.\d+\.\d+-\d+\/[\w-]+\/cli_linux_\w+\.tar\.gz$/,
       );
-      expect(entry.url).toContain(`/${PIN.version}-`);
-      expect(entry.sha512).toMatch(/^[0-9a-f]{128}$/);
+      assert.ok(entry.url.includes(`/${PIN.version}-`), entry.url);
+      assert.match(entry.sha512, /^[0-9a-f]{128}$/);
     }
-    expect(PIN.amd64.sha512).not.toBe(PIN.arm64.sha512);
+    assert.notEqual(PIN.amd64.sha512, PIN.arm64.sha512);
   });
 
   it("pins a Claude Code that opens MCP with server/discover, and its recorded requests are of that version", () => {
     // Claude Code 2.1.331 and later open an MCP server with server/discover (the per-request revision), never initialize;
-    // apps/gateway/test/mcp.test.mjs replays what the pinned version sends, so the two move together.
+    // apps/gateway/test/mcp.test.ts replays what the pinned version sends, so the two move together.
     const claudeVersion = feature("claude-code").options!.version!
       .default as string;
     const at = (v: string) => v.split(".").map(Number);
     const [major, minor, patch] = at(claudeVersion);
-    expect(
+    assert.equal(
       major! > 2 ||
         (major === 2 && (minor! > 1 || (minor === 1 && patch! >= 331))),
-    ).toBe(true);
+      true,
+    );
     const recorded = fs
       .readFileSync(
         path.resolve(
-          __dirname,
+          import.meta.dirname,
           "../apps/gateway/test/fixtures/mcp-clients/claude-code.jsonl",
         ),
         "utf8",
@@ -171,36 +175,38 @@ describe("image pins", () => {
             }
           ).params._meta["io.modelcontextprotocol/clientInfo"]!,
       );
-    expect(recorded.length).toBeGreaterThan(0);
+    assert.ok(recorded.length > 0);
     for (const info of recorded) {
-      expect(info.name).toBe("claude-code");
-      expect(info.version).toBe(claudeVersion);
+      assert.equal(info.name, "claude-code");
+      assert.equal(info.version, claudeVersion);
     }
   });
 
   it("installs agy from the Feature's pin file: the architecture's own entry, the SHA-512 checked before the install, as /usr/local/bin/agy", () => {
     const text = script("antigravity");
-    expect(text).toContain("dpkg --print-architecture");
+    assert.ok(text.includes("dpkg --print-architecture"), text);
     // Every read of the pin is `jq -e`: an architecture the pin has no entry for (or a missing field)
     // is a null, and `-e` turns a null into a failed build rather than a download of the URL "null".
     const reads = text.match(/jq [^ ]+ /g) ?? [];
-    expect(reads).toHaveLength(3);
-    for (const r of reads) expect(r).toMatch(/^jq -er /);
-    expect(text).toMatch(/jq -er '\.files\.antigravity\.version' "\$pin"/);
-    expect(text).toMatch(/\.files\.antigravity\[\$a\]\.url/);
-    expect(text).toMatch(/\.files\.antigravity\[\$a\]\.sha512/);
+    assert.equal(reads.length, 3);
+    for (const r of reads) assert.match(r, /^jq -er /);
+    assert.match(text, /jq -er '\.files\.antigravity\.version' "\$pin"/);
+    assert.match(text, /\.files\.antigravity\[\$a\]\.url/);
+    assert.match(text, /\.files\.antigravity\[\$a\]\.sha512/);
     const check = text.indexOf("sha512sum -c -");
-    expect(check).toBeGreaterThan(text.indexOf("curl "));
-    expect(check).toBeLessThan(text.indexOf("tar -xzf"));
-    expect(check).toBeLessThan(text.indexOf("install -m 0755"));
+    assert.ok(check > text.indexOf("curl "));
+    assert.ok(check < text.indexOf("tar -xzf"));
+    assert.ok(check < text.indexOf("install -m 0755"));
     // Only the one binary is taken out of the archive, and it lands as /usr/local/bin/agy.
-    expect(text).toMatch(
+    assert.match(
+      text,
       /tar -xzf "\$work\/agy\.tar\.gz" -C "\$work\/agy" antigravity/,
     );
-    expect(text).toContain("/usr/local/bin/agy");
+    assert.ok(text.includes("/usr/local/bin/agy"), text);
     // It runs as the developer and as root before the layer is kept.
-    expect(text).toMatch(/setpriv --reuid="\$user" .*agy --version/s);
-    expect(text).toMatch(
+    assert.match(text, /setpriv --reuid="\$user" .*agy --version/s);
+    assert.match(
+      text,
       /^AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version \| grep -F "\$version"$/m,
     );
   });
@@ -215,7 +221,10 @@ describe("image pins", () => {
             /antigravity\.google\/cli\/install\.sh/.test(l) ||
             /\bagy install\b/.test(l)),
       );
-    expect(bad.map((l) => l.slice(0, 100))).toEqual([]);
+    assert.deepEqual(
+      bad.map((l) => l.slice(0, 100)),
+      [],
+    );
   });
 
   it("names no moving target for agy: no manifest URL, no `latest`, in any instruction", () => {
@@ -227,13 +236,16 @@ describe("image pins", () => {
           (/run\.app\/manifests/.test(l) ||
             (/\bagy\b|antigravity/i.test(l) && /\blatest\b/i.test(l))),
       );
-    expect(bad.map((l) => l.slice(0, 100))).toEqual([]);
+    assert.deepEqual(
+      bad.map((l) => l.slice(0, 100)),
+      [],
+    );
   });
 
   it("turns the CLI's own background updater off, so a pinned image stays pinned", () => {
-    expect(feature("antigravity").containerEnv).toMatchObject({
+    assertParts(feature("antigravity").containerEnv, {
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
-    expect(DOCKERFILE).toMatch(/^ENV AGY_CLI_DISABLE_AUTO_UPDATE=true$/m);
+    assert.match(DOCKERFILE, /^ENV AGY_CLI_DISABLE_AUTO_UPDATE=true$/m);
   });
 });

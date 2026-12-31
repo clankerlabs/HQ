@@ -6,7 +6,7 @@
 
 import type { ComponentType } from "react";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 export interface SegmentedOption<V extends string = string> {
   value: V;

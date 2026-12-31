@@ -1,17 +1,12 @@
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from "@jest/globals";
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import * as yaml from "yaml";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   checkpointForProvision,
   checkpointId,
@@ -31,32 +26,26 @@ import {
   takeCheckpoint,
   type CheckpointMeta,
   type CheckpointSubject,
-} from "../../src/container/checkpoint.js";
-import { podInputFromRead } from "../../src/container/input.js";
-import {
-  isPodInput,
-  provision,
-  provisionPod,
-  type PodInput,
-} from "../../src/container/lifecycle.js";
-import { sha256 } from "../../src/host/archive-wire.js";
-import { localRunner } from "../../src/transport/local.js";
-import type { SshRunner, SshTarget } from "../../src/transport/ssh.js";
-import { stateFor } from "../../src/infra/state.js";
-import { buildContainerModel } from "../../src/pod/build.js";
-import { folderObjects } from "../../src/providers/state/objects.js";
-import { planContainer } from "../../src/plan.js";
-import { HostSpecSchema, type HostSpec } from "../../src/schema/host.js";
-import { podRead } from "../helpers/pod-read.js";
+} from "../../src/container/checkpoint.ts";
+import { provision } from "../../src/container/single-container.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { sha256 } from "../../src/shared/values.ts";
+import { localRunner } from "../../src/transport/local.ts";
+import type { SshRunner, SshTarget } from "../../src/transport/ssh.ts";
+import { stateFor } from "../../src/infra/state.ts";
+import { buildContainerModel } from "../../src/pod/build.ts";
+import { folderObjects } from "../../src/providers/state/objects.ts";
+import { planContainer } from "../../src/plan/plan.ts";
+import { HostSpecSchema, type HostSpec } from "../../src/schema/host.ts";
 import {
   containerFake,
-  defaultPodEntries,
   findScript,
   heredocFile,
   loadInput,
   podInputFor,
   podRecordFixture,
-} from "./helpers.js";
+  podOn,
+} from "./helpers.ts";
 
 /**
  * POD CHECKPOINTS (container/checkpoint.ts): one developer container saved into the host's state
@@ -75,25 +64,11 @@ const thisMachine = (): HostSpec =>
     transport: { provider: "local", local: { port: 8080 } },
     ingress: { provider: "none" },
     access: { provider: "none" },
+    image: { namespace: "localhost/hq" },
     dns: { provider: "manual", zones: ["localhost"] },
     secrets: { provider: "orchestrator" },
     state: { backend: "file" },
   });
-
-function podOn(host: HostSpec, entry?: string): PodInput {
-  const read = podRead(defaultPodEntries(), {
-    pod: { default: "acme/other", limits: { memory: "3g", cpus: 2 } },
-    host,
-  });
-  const loaded = podInputFromRead(read, {
-    user: "alice",
-    fleetPath: "/work/home/.hq/factory.yml",
-    entry,
-  });
-  if (!loaded.ok || !isPodInput(loaded.input))
-    throw new Error(loaded.ok ? "not a pod" : loaded.errors.join("; "));
-  return loaded.input;
-}
 
 const SUBJECT: CheckpointSubject = {
   project: "alice-hello",
@@ -132,7 +107,7 @@ function fakeRunner(answer: (script: string) => string): SshRunner & {
 /** What the checkpoint script prints for `archive`. */
 function sent(archive: Buffer, extra = ""): string {
   const b64 = (archive.toString("base64").match(/.{1,76}/g) ?? []).join("\n");
-  return `${extra}@@HQ-IMAGE@@ localhost/hq/factory-base:4
+  return `${extra}@@HQ-IMAGE@@ localhost/hq/factory-base:5
 @@HQ-HOLDS@@ 3 1 10240 20480 40960
 @@HQ-SHA256@@ ${sha256(archive)} ${archive.length}
 @@HQ-ARCHIVE-BEGIN@@
@@ -150,7 +125,7 @@ function meta(over: Partial<CheckpointMeta> = {}): CheckpointMeta {
     project: SUBJECT.project,
     container: SUBJECT.container,
     repo: SUBJECT.repo,
-    image: "localhost/hq/factory-base:4",
+    image: "localhost/hq/factory-base:5",
     createdAt: "2026-12-18T00:15:00.000Z",
     archive: { sha256: "", bytes: 0 },
     holds: { changed: 3, deleted: 1, changes: 1, clone: 2, database: 3 },
@@ -184,7 +159,7 @@ const stateEnv = (dir: string): NodeJS.ProcessEnv => ({
 const stateFolderOf = (dir: string): string =>
   stateFor(thisMachine(), stateEnv(dir)).backendUrl.replace(/^file:\/\//, "");
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hq-checkpoint-"));
+  tmp = tempDir("hq-checkpoint-");
 });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -192,21 +167,21 @@ describe("what a checkpoint is taken of", () => {
   it("a lone container: its app container and its clone and database volumes", async () => {
     const input = await loadInput("minimal", "alice");
     const s = checkpointSubject(input);
-    expect(s.container).toBe(`${s.project}-app-1`);
-    expect(s.volumes).toEqual({
+    assert.equal(s.container, `${s.project}-app-1`);
+    assert.deepEqual(s.volumes, {
       clone: "repo-data",
       database: "postgres-data",
     });
-    expect(s.service).toBeUndefined();
+    assert.equal(s.service, undefined);
   });
 
   it("a pod: the member --entry names, else the selected one, with its own volumes", () => {
     const input = podOn(thisMachine());
     const selected = checkpointSubject(input);
-    expect(selected.repo.slug).toBe("acme/other");
+    assert.equal(selected.repo.slug, "acme/other");
     const hello = checkpointSubject(input, "acme/hello");
     const m = input.members.find((x) => x.plan.slug === "acme/hello")!;
-    expect(hello).toMatchObject({
+    assertParts(hello, {
       project: input.pod.project,
       container: m.plan.container,
       service: m.plan.service,
@@ -215,12 +190,15 @@ describe("what a checkpoint is taken of", () => {
         database: `${m.plan.service}-postgres-data`,
       },
     });
-    expect(m.plan.volumes).toEqual(
-      expect.arrayContaining([hello.volumes.clone, hello.volumes.database]),
+    assert.deepEqual(
+      [hello.volumes.clone, hello.volumes.database].filter(
+        (x) => !m.plan.volumes.includes(x),
+      ),
+      [],
     );
-    expect(() => checkpointSubject(input, "acme/nope")).toThrow(
-      /not a container member/,
-    );
+    assert.throws(() => checkpointSubject(input, "acme/nope"), {
+      message: /not a container member/,
+    });
   });
 
   it("an id names the container and the time, lowercase, fit for a Docker tag and a state key", () => {
@@ -228,7 +206,7 @@ describe("what a checkpoint is taken of", () => {
       { ...SUBJECT, project: "Alice-hello", service: "web" },
       new Date("2026-12-18T00:15:00.123Z"),
     );
-    expect(id).toBe("alice-hello-web-20261218t001500z");
+    assert.equal(id, "alice-hello-web-20261218t001500z");
   });
 });
 
@@ -240,66 +218,73 @@ describe("the host scripts", () => {
   });
 
   it("stops the container for the copy and starts it again whatever happens", () => {
-    expect(script).toMatch(/trap cleanup EXIT/);
-    expect(script).toMatch(
-      /if \[ "\$running" = true \]; then docker stop "\$c"/,
-    );
+    assert.match(script, /trap cleanup EXIT/);
+    assert.match(script, /if \[ "\$running" = true \]; then docker stop "\$c"/);
     // Started again before the archive is packed and sent, and on the way out.
-    expect(script.indexOf("\nagain\n")).toBeGreaterThan(0);
-    expect(script.indexOf("\nagain\n")).toBeLessThan(
-      script.indexOf('send_archive "$work/archive"'),
+    assert.ok(script.indexOf("\nagain\n") > 0);
+    assert.ok(
+      script.indexOf("\nagain\n") <
+        script.indexOf('send_archive "$work/archive"'),
     );
-    expect(script).toMatch(/cleanup\(\) \{[^}]*\n {2}again\n\}/);
+    assert.match(script, /cleanup\(\) \{[^}]*\n {2}again\n\}/);
   });
 
   it("is an image commit: the changed paths come from `docker commit`, never from under a mount or the runtime's own", () => {
-    expect(script).toMatch(/docker diff "\$c"/);
-    expect(script).toMatch(/docker commit "\$c" "\$snap"/);
-    expect(script).toMatch(
+    assert.match(script, /docker diff "\$c"/);
+    assert.match(script, /docker commit "\$c" "\$snap"/);
+    assert.match(
+      script,
       /--entrypoint tar "\$snap" -C \/ --numeric-owner --no-recursion -cf - -T -/,
     );
-    expect(script).toMatch(/\{\{range \.Mounts\}\}/);
-    expect(script).toMatch(/proc\|sys\|dev\|run\|tmp/);
-    expect(script).toContain('docker image rm "$snap"');
+    assert.match(script, /\{\{range \.Mounts\}\}/);
+    assert.match(script, /proc\|sys\|dev\|run\|tmp/);
+    assert.ok(script.includes('docker image rm "$snap"'), script);
   });
 
   it("copies the clone and the database volumes, read-only, and nothing else", () => {
-    expect(script).toContain('-v "alice-hello_repo-data:/v:ro"');
-    expect(script).toContain('-v "alice-hello_postgres-data:/v:ro"');
-    expect(script).not.toMatch(/tailscale-state|ssh-keys|docker-data/);
+    assert.ok(script.includes('-v "alice-hello_repo-data:/v:ro"'), script);
+    assert.ok(script.includes('-v "alice-hello_postgres-data:/v:ro"'), script);
+    assert.doesNotMatch(script, /tailscale-state|ssh-keys|docker-data/);
   });
 
   it("marks the clone so the next boot keeps its branch, before the clone is copied", () => {
     const mark = script.indexOf(`: > /v/${KEEP_CHECKOUT}`);
-    expect(KEEP_CHECKOUT).toBe(".git/hq-keep-checkout");
-    expect(mark).toBeGreaterThan(0);
-    expect(mark).toBeLessThan(
-      script.indexOf('-v "alice-hello_repo-data:/v:ro"'),
-    );
-    expect(mark).toBeLessThan(script.indexOf("\nagain\n"));
+    assert.equal(KEEP_CHECKOUT, ".git/hq-keep-checkout");
+    assert.ok(mark > 0);
+    assert.ok(mark < script.indexOf('-v "alice-hello_repo-data:/v:ro"'));
+    assert.ok(mark < script.indexOf("\nagain\n"));
     // The entrypoint reads the same name.
     const entrypoint = fs.readFileSync(
-      path.resolve(__dirname, "../../../../images/entrypoint.sh"),
+      path.resolve(import.meta.dirname, "../../../../images/entrypoint.sh"),
       "utf8",
     );
-    expect(entrypoint).toContain(`"$CFG_REPO_DIR/${KEEP_CHECKOUT}"`);
+    assert.ok(
+      entrypoint.includes(`"$CFG_REPO_DIR/${KEEP_CHECKOUT}"`),
+      entrypoint,
+    );
   });
 
   it("leaves out what the engine wrote for its own boot: the broker credential file and the env file", () => {
     // The broker capability lives in /run/factory, which the image diff never lists.
-    expect(script).toContain("^/(proc|sys|dev|run|");
+    assert.ok(script.includes("^/(proc|sys|dev|run|"), script);
     // The clone's copy: the env file (the resolved env.secrets) is excluded, by its exact path.
     const withEnv = checkpointScript({
       subject: { ...SUBJECT, envFile: "./config/.env.dev" },
       id: "alice-hello-20261218t001500z",
       head: "{",
     });
-    expect(withEnv).toContain(
-      "--numeric-owner --anchored --no-wildcards --exclude='./config/.env.dev' -cf - . > \"$work/c/volumes/clone.tar\"",
+    assert.ok(
+      withEnv.includes(
+        "--numeric-owner --anchored --no-wildcards --exclude='./config/.env.dev' -cf - . > \"$work/c/volumes/clone.tar\"",
+      ),
+      withEnv,
     );
     // The database's copy has no such exclude.
-    expect(withEnv).toContain(
-      '-C /v --numeric-owner -cf - . > "$work/c/volumes/database.tar"',
+    assert.ok(
+      withEnv.includes(
+        '-C /v --numeric-owner -cf - . > "$work/c/volumes/database.tar"',
+      ),
+      withEnv,
     );
   });
 
@@ -307,13 +292,13 @@ describe("the host scripts", () => {
     const refuse = script.indexOf(
       'case "$image" in localhost/hq-checkpoint/*) echo "@@HQ-RESTORED-IMAGE@@ $image"; exit 0',
     );
-    expect(refuse).toBeGreaterThan(0);
-    expect(refuse).toBeLessThan(script.indexOf('docker stop "$c"'));
+    assert.ok(refuse > 0);
+    assert.ok(refuse < script.indexOf('docker stop "$c"'));
   });
 
   it("refuses data over the format's limits before it sends anything", () => {
-    expect(script).toMatch(/-gt 536870912 \]; then echo "@@HQ-TOO-BIG@@/);
-    expect(script).toMatch(/-gt 268435456 \]; then echo "@@HQ-TOO-BIG@@/);
+    assert.match(script, /-gt 536870912 \]; then echo "@@HQ-TOO-BIG@@/);
+    assert.match(script, /-gt 268435456 \]; then echo "@@HQ-TOO-BIG@@/);
   });
 
   it("a restore checks the sum and refuses a container or a volume that exists, before it makes anything", () => {
@@ -321,28 +306,32 @@ describe("the host scripts", () => {
     const r = restoreScript({
       subject: SUBJECT,
       id: "alice-hello-20261218t001500z",
-      base: "localhost/hq/factory-base:4",
+      base: "localhost/hq/factory-base:5",
       archive,
     });
     const sum = r.indexOf(`${sha256(archive)} ${archive.length}`);
     const exists = r.indexOf("docker volume inspect 'alice-hello_repo-data'");
     const create = r.indexOf("docker volume create");
-    expect(sum).toBeGreaterThan(0);
-    expect(exists).toBeGreaterThan(sum);
-    expect(create).toBeGreaterThan(exists);
-    expect(r).toContain("docker inspect 'alice-hello-app-1'");
+    assert.ok(sum > 0);
+    assert.ok(exists > sum);
+    assert.ok(create > exists);
+    assert.ok(r.includes("docker inspect 'alice-hello-app-1'"), r);
     // Compose's own labels, so the provision takes the volumes as the project's.
-    expect(r).toContain(
-      "--label com.docker.compose.project='alice-hello' --label com.docker.compose.volume='repo-data'",
+    assert.ok(
+      r.includes(
+        "--label com.docker.compose.project='alice-hello' --label com.docker.compose.volume='repo-data'",
+      ),
+      r,
     );
     // What it made goes again when it does not finish; never what it found.
-    expect(r).toMatch(/if \[ "\$finished" != yes \]/);
-    expect(r).toMatch(/made="\$made alice-hello_repo-data"/);
-    expect(r).toContain(
-      "localhost/hq-checkpoint/alice-hello-20261218t001500z:1",
+    assert.match(r, /if \[ "\$finished" != yes \]/);
+    assert.match(r, /made="\$made alice-hello_repo-data"/);
+    assert.ok(
+      r.includes("localhost/hq-checkpoint/alice-hello-20261218t001500z:1"),
+      r,
     );
     // Only the names a checkpoint holds are unpacked.
-    expect(r).toMatch(/case "\$n" in checkpoint\.json\|image\/\|/);
+    assert.match(r, /case "\$n" in checkpoint\.json\|image\/\|/);
   });
 });
 
@@ -359,27 +348,33 @@ describe("a restore: a retry, a login, taking it back", () => {
     const login = r.indexOf(
       "docker login 'ghcr.io' -u 'alice' --password-stdin",
     );
-    expect(login).toBeGreaterThan(0);
-    expect(r).toContain("printf '%s' 'pull-TOKEN-1' | docker login");
-    expect(login).toBeLessThan(r.indexOf('docker pull --quiet "$base"'));
+    assert.ok(login > 0);
+    assert.ok(r.includes("printf '%s' 'pull-TOKEN-1' | docker login"), r);
+    assert.ok(login < r.indexOf('docker pull --quiet "$base"'));
     // The token goes only to the registry that serves the image.
-    expect(
-      script({ registry: { ...registry, host: "registry.example.com" } }),
-    ).not.toContain("docker login");
-    expect(script()).not.toContain("docker login");
+    assert.ok(
+      !script({
+        registry: { ...registry, host: "registry.example.com" },
+      }).includes("docker login"),
+    );
+    assert.ok(!script().includes("docker login"));
   });
 
   it("labels what it makes, and takes a restore of the same checkpoint as it is (a retry)", () => {
     const r = script();
-    expect(r).toContain(`--label 'hq.checkpoint=${id}'`);
+    assert.ok(r.includes(`--label 'hq.checkpoint=${id}'`), r);
     const retry = r.indexOf("@@HQ-REUSED@@");
-    expect(retry).toBeGreaterThan(0);
+    assert.ok(retry > 0);
     // Decided before the refusal of a container or a volume that exists, and only for the same label.
-    expect(retry).toBeLessThan(r.indexOf("@@HQ-EXISTS@@ container"));
-    expect(r).toContain(
-      `docker volume inspect -f '{{index .Labels "hq.checkpoint"}}' 'alice-hello_repo-data'`,
+    assert.ok(retry < r.indexOf("@@HQ-EXISTS@@ container"));
+    assert.ok(
+      r.includes(
+        `docker volume inspect -f '{{index .Labels "hq.checkpoint"}}' 'alice-hello_repo-data'`,
+      ),
+      r,
     );
-    expect(r).toMatch(
+    assert.match(
+      r,
       /\[ "\$mine" = yes \] && \{ \[ -z "\$cur" \] \|\| \[ "\$cur" = "\$image" \]; \}/,
     );
   });
@@ -398,31 +393,32 @@ describe("a restore: a retry, a login, taking it back", () => {
         },
         registry,
       );
-    expect(await run("@@HQ-RESTORED@@ i\n")).toEqual({ made: true });
-    expect(await run("@@HQ-REUSED@@ i\n")).toEqual({ made: false });
-    await expect(run("@@HQ-NO-BASE@@\n")).rejects.toThrow(
-      /does not have the image.*cannot pull it.*pull token/,
-    );
+    assert.deepEqual(await run("@@HQ-RESTORED@@ i\n"), { made: true });
+    assert.deepEqual(await run("@@HQ-REUSED@@ i\n"), { made: false });
+    await assert.rejects(run("@@HQ-NO-BASE@@\n"), {
+      message: /does not have the image.*cannot pull it.*pull token/,
+    });
   });
 
   it("takes back the image and the labelled volumes, unless the container exists", async () => {
     const d = discardScript({ subject: SUBJECT, id });
     const kept = d.indexOf("@@HQ-KEPT@@");
-    expect(d).toContain("docker container inspect 'alice-hello-app-1'");
-    expect(kept).toBeGreaterThan(0);
-    expect(kept).toBeLessThan(d.indexOf("docker volume rm"));
+    assert.ok(d.includes("docker container inspect 'alice-hello-app-1'"), d);
+    assert.ok(kept > 0);
+    assert.ok(kept < d.indexOf("docker volume rm"));
     // Only what carries this checkpoint's label.
-    expect(d).toContain(`= '${id}' ]; then docker volume rm`);
-    expect(d).toContain(`= '${id}' ]; then docker image rm`);
+    assert.ok(d.includes(`= '${id}' ]; then docker volume rm`), d);
+    assert.ok(d.includes(`= '${id}' ]; then docker image rm`), d);
     const r = { meta: meta(), archive, subject: SUBJECT, image: "i" };
     const deps = (out: string) => ({
       ssh: fakeRunner(() => out),
       log: () => {},
     });
-    expect(await discardRestore(deps("@@HQ-RESTORED@@\n"), target, r)).toBe(
+    assert.equal(
+      await discardRestore(deps("@@HQ-RESTORED@@\n"), target, r),
       true,
     );
-    expect(await discardRestore(deps("@@HQ-KEPT@@\n"), target, r)).toBe(false);
+    assert.equal(await discardRestore(deps("@@HQ-KEPT@@\n"), target, r), false);
   });
 
   it("reads which containers run a checkpoint's image, and nothing else", async () => {
@@ -435,14 +431,14 @@ describe("a restore: a retry, a login, taking it back", () => {
       target,
       ["a-1", "b-1"],
     );
-    expect([...found]).toEqual([["a-1", "localhost/hq-checkpoint/x:1"]]);
-    expect(ssh.scripts[0]).toContain("for c in 'a-1' 'b-1'; do");
+    assert.deepEqual([...found], [["a-1", "localhost/hq-checkpoint/x:1"]]);
+    assert.ok(ssh.scripts[0]?.includes("for c in 'a-1' 'b-1'; do"));
     const none = await runningCheckpointImages(
       { ssh: fakeRunner(() => "@@HQ-CHECKPOINT-IMAGES@@\n"), log: () => {} },
       target,
       ["a-1"],
     );
-    expect(none.size).toBe(0);
+    assert.equal(none.size, 0);
   });
 });
 
@@ -462,16 +458,16 @@ describe("taking one: what the host sends", () => {
       target,
       c,
     );
-    expect(r.archive.equals(archive)).toBe(true);
-    expect(r.image).toBe("localhost/hq/factory-base:4");
-    expect(r.holds).toEqual({
+    assert.equal(r.archive.equals(archive), true);
+    assert.equal(r.image, "localhost/hq/factory-base:5");
+    assert.deepEqual(r.holds, {
       changed: 3,
       deleted: 1,
       changes: 10240,
       clone: 20480,
       database: 40960,
     });
-    expect(logs).toEqual(["stopped", ""]);
+    assert.deepEqual(logs, ["stopped", ""]);
   });
 
   it("refuses an archive that arrived damaged (a stray line inside it)", async () => {
@@ -480,18 +476,19 @@ describe("taking one: what the host sends", () => {
       "@@HQ-ARCHIVE-BEGIN@@\n",
       "@@HQ-ARCHIVE-BEGIN@@\nwarning\n",
     );
-    await expect(
+    await assert.rejects(
       takeCheckpoint(
         spec,
         { ssh: fakeRunner(() => damaged), log: () => {} },
         target,
         c,
       ),
-    ).rejects.toThrow(/did not arrive intact/);
+      { message: /did not arrive intact/ },
+    );
   });
 
   it("refuses a container that runs a restored image, with the reason", async () => {
-    await expect(
+    await assert.rejects(
       takeCheckpoint(
         spec,
         {
@@ -503,8 +500,10 @@ describe("taking one: what the host sends", () => {
         target,
         c,
       ),
-    ).rejects.toThrow(
-      /runs localhost\/hq-checkpoint\/x:1, the image a checkpoint restore made.*nothing was stopped/,
+      {
+        message:
+          /runs localhost\/hq-checkpoint\/x:1, the image a checkpoint restore made.*nothing was stopped/,
+      },
     );
   });
 
@@ -516,17 +515,18 @@ describe("taking one: what the host sends", () => {
         target,
         c,
       );
-    await expect(run("@@HQ-NO-CONTAINER@@\n")).rejects.toThrow(
-      /has no container alice-hello-app-1/,
-    );
-    await expect(
-      run("@@HQ-NO-VOLUME@@ alice-hello_postgres-data\n"),
-    ).rejects.toThrow(/no volume alice-hello_postgres-data/);
-    await expect(
+    await assert.rejects(run("@@HQ-NO-CONTAINER@@\n"), {
+      message: /has no container alice-hello-app-1/,
+    });
+    await assert.rejects(run("@@HQ-NO-VOLUME@@ alice-hello_postgres-data\n"), {
+      message: /no volume alice-hello_postgres-data/,
+    });
+    await assert.rejects(
       run(
         "@@HQ-IMAGE@@ x\n@@HQ-HOLDS@@ 1 0 1 1 999999999\n@@HQ-TOO-BIG@@ 999999999\n",
       ),
-    ).rejects.toThrow(/more than one checkpoint carries/);
+      { message: /more than one checkpoint carries/ },
+    );
   });
 });
 
@@ -539,21 +539,24 @@ describe("the state home", () => {
       meta({ id: "bob-hello-20261218t001500z", user: "bob" }),
       archive,
     );
-    expect((await listCheckpoints(objects, "Alice")).map((x) => x.id)).toEqual([
-      m.id,
-    ]);
+    assert.deepEqual(
+      (await listCheckpoints(objects, "Alice")).map((x) => x.id),
+      [m.id],
+    );
     const read = await readCheckpoint(objects, "alice", m.id);
-    expect(read.archive.equals(archive)).toBe(true);
+    assert.equal(read.archive.equals(archive), true);
     // Another person's checkpoint is not there for this one.
-    await expect(
+    await assert.rejects(
       readCheckpoint(objects, "alice", "bob-hello-20261218t001500z"),
-    ).rejects.toThrow(/alice has no checkpoint bob-hello/);
-    expect(await deleteCheckpoint(objects, "alice", m.id)).toBe(true);
-    expect(await listCheckpoints(objects, "alice")).toEqual([]);
-    expect(fs.readdirSync(path.join(tmp, "hq-checkpoints", "alice"))).toEqual(
+      { message: /alice has no checkpoint bob-hello/ },
+    );
+    assert.equal(await deleteCheckpoint(objects, "alice", m.id), true);
+    assert.deepEqual(await listCheckpoints(objects, "alice"), []);
+    assert.deepEqual(
+      fs.readdirSync(path.join(tmp, "hq-checkpoints", "alice")),
       [],
     );
-    expect(await deleteCheckpoint(objects, "alice", m.id)).toBe(false);
+    assert.equal(await deleteCheckpoint(objects, "alice", m.id), false);
   });
 
   it("refuses an archive that is not the one it was written with", async () => {
@@ -563,20 +566,21 @@ describe("the state home", () => {
       `hq-checkpoints/alice/${m.id}.tar.gz`,
       gzipSync(Buffer.from("another")),
     );
-    await expect(readCheckpoint(objects, "alice", m.id)).rejects.toThrow(
-      /not the one it was written with/,
-    );
+    await assert.rejects(readCheckpoint(objects, "alice", m.id), {
+      message: /not the one it was written with/,
+    });
   });
 
   it("refuses an id that is no checkpoint id (no path into the home)", async () => {
-    await expect(
+    await assert.rejects(
       readCheckpoint(folderObjects(tmp), "alice", "../app/x"),
-    ).rejects.toThrow(/not a checkpoint id/);
+      { message: /not a checkpoint id/ },
+    );
   });
 
   it("they are kept beside the host's state: in its folder, or in its bucket", () => {
     const file = stateFor(thisMachine(), stateEnv(tmp));
-    expect(file.objects({}).where).toBe(stateFolderOf(tmp));
+    assert.equal(file.objects({}).where, stateFolderOf(tmp));
     const aws = HostSpecSchema.parse({
       ...yaml.parse(yaml.stringify(thisMachine())),
       state: {
@@ -586,7 +590,7 @@ describe("the state home", () => {
         app: "x",
       },
     });
-    expect(stateFor(aws, {}).objects({}).where).toContain("acme-state");
+    assert.ok(stateFor(aws, {}).objects({}).where.includes("acme-state"));
   });
 
   it("refuses a new checkpoint at the cap, before anything on the host is stopped", async () => {
@@ -609,16 +613,18 @@ describe("the state home", () => {
       throw new Error("the host was reached");
     });
     const f = await containerFake();
-    await expect(
+    await assert.rejects(
       createCheckpoint(input, {
         ...f.deps,
         ssh,
         env: stateEnv(tmp),
       }),
-    ).rejects.toThrow(
-      /holds 5 checkpoints, the most one person keeps \(5\); nothing was stopped/,
+      {
+        message:
+          /holds 5 checkpoints, the most one person keeps \(5\); nothing was stopped/,
+      },
     );
-    expect(ssh.scripts).toEqual([]);
+    assert.deepEqual(ssh.scripts, []);
   });
 });
 
@@ -646,20 +652,23 @@ describe("putting one back", () => {
       deps,
       "alice-hello-20261218t001500z",
     );
-    expect(r.subject.container).toBe(checkpointSubject(input).container);
-    expect(r.image).toBe(
+    assert.equal(r.subject.container, checkpointSubject(input).container);
+    assert.equal(
+      r.image,
       "localhost/hq-checkpoint/alice-hello-20261218t001500z:1",
     );
-    await expect(
+    await assert.rejects(
       checkpointForProvision(input, deps, "alice-other-20261218t001500z"),
-    ).rejects.toThrow(/is of acme\/other, which this provision does not run/);
-    await expect(
+      { message: /is of acme\/other, which this provision does not run/ },
+    );
+    await assert.rejects(
       checkpointForProvision(
         { ...input, user: "bob" },
         deps,
         "alice-hello-20261218t001500z",
       ),
-    ).rejects.toThrow(/bob has no checkpoint/);
+      { message: /bob has no checkpoint/ },
+    );
   });
 
   it("a pod: the member of the checkpoint's repository", async () => {
@@ -675,7 +684,7 @@ describe("putting one back", () => {
       { env: stateEnv(tmp), fetch: fetch as never },
       "alice-hello-20261218t001500z",
     );
-    expect(r.subject).toEqual(subject);
+    assert.deepEqual(r.subject, subject);
   });
 
   it("the container runs the restored image, never pulled", async () => {
@@ -688,7 +697,7 @@ describe("putting one back", () => {
       reservedNames: [],
       image: "localhost/hq-checkpoint/alice-hello-20261218t001500z:1",
     });
-    expect(model.containers[0]).toMatchObject({
+    assertParts(model.containers[0], {
       image: "localhost/hq-checkpoint/alice-hello-20261218t001500z:1",
       pull: "never",
     });
@@ -720,10 +729,10 @@ describe("putting one back", () => {
       s.includes("--from-checkpoint: the container's image and volumes"),
     );
     const up = scripts.findIndex((s) => s.includes(" up -d --force-recreate"));
-    expect(restore).toBeGreaterThanOrEqual(0);
-    expect(up).toBeGreaterThan(restore);
-    expect(scripts[up]).toContain(`image: localhost/hq-checkpoint/${id}:1`);
-    expect(scripts[up]).toContain("pull_policy: never");
+    assert.ok(restore >= 0);
+    assert.ok(up > restore);
+    assert.ok(scripts[up]?.includes(`image: localhost/hq-checkpoint/${id}:1`));
+    assert.ok(scripts[up]?.includes("pull_policy: never"));
   });
 
   const RESTORE_MARK = "--from-checkpoint: the container's image and volumes";
@@ -743,7 +752,7 @@ describe("putting one back", () => {
       },
     });
     const subject = checkpointSubject(f.input);
-    await expect(
+    await assert.rejects(
       provision(f.input, f.deps, {
         checkpoint: {
           meta: meta({ id: CKPT_ID, project: subject.project }),
@@ -752,13 +761,14 @@ describe("putting one back", () => {
           image: CKPT_IMAGE,
         },
       }),
-    ).rejects.toThrow(/compose up failed/);
+      { message: /compose up failed/ },
+    );
     const scripts = f.sshScripts.map((x) => x.script);
     const restore = scripts.findIndex((x) => x.includes(RESTORE_MARK));
     const discard = scripts.findIndex((x) => x.includes(DISCARD_MARK));
-    expect(restore).toBeGreaterThanOrEqual(0);
-    expect(discard).toBeGreaterThan(restore);
-    expect(scripts[discard]).toContain("hq.checkpoint");
+    assert.ok(restore >= 0);
+    assert.ok(discard > restore);
+    assert.ok(scripts[discard]?.includes("hq.checkpoint"));
   });
 
   it("a retry that finds its own restore leaves it, and a failure after it takes nothing back", async () => {
@@ -772,7 +782,7 @@ describe("putting one back", () => {
       },
     });
     const subject = checkpointSubject(f.input);
-    await expect(
+    await assert.rejects(
       provision(f.input, f.deps, {
         checkpoint: {
           meta: meta({ id: CKPT_ID, project: subject.project }),
@@ -781,8 +791,10 @@ describe("putting one back", () => {
           image: CKPT_IMAGE,
         },
       }),
-    ).rejects.toThrow(/compose up failed/);
-    expect(f.sshScripts.some((x) => x.script.includes(DISCARD_MARK))).toBe(
+      { message: /compose up failed/ },
+    );
+    assert.equal(
+      f.sshScripts.some((x) => x.script.includes(DISCARD_MARK)),
       false,
     );
   });
@@ -800,10 +812,11 @@ describe("putting one back", () => {
     const up = f.sshScripts
       .map((x) => x.script)
       .find((x) => x.includes(" up -d --force-recreate"))!;
-    expect(up).toContain(`image: ${CKPT_IMAGE}`);
-    expect(up).toContain("pull_policy: never");
+    assert.ok(up.includes(`image: ${CKPT_IMAGE}`), up);
+    assert.ok(up.includes("pull_policy: never"), up);
     // Nothing was restored, so nothing is taken back either.
-    expect(f.sshScripts.some((x) => x.script.includes(RESTORE_MARK))).toBe(
+    assert.equal(
+      f.sshScripts.some((x) => x.script.includes(RESTORE_MARK)),
       false,
     );
   });
@@ -821,9 +834,12 @@ describe("putting one back", () => {
       findScript(f, "pod-selected="),
       "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml.tmp",
     );
-    expect(compose).toContain(`image: ${CKPT_IMAGE}`);
+    assert.ok(compose.includes(`image: ${CKPT_IMAGE}`), compose);
     // The other member keeps the repository's image.
-    expect(compose.match(/image: localhost\/hq-checkpoint\//g)).toHaveLength(1);
+    assert.equal(
+      compose.match(/image: localhost\/hq-checkpoint\//g)?.length,
+      1,
+    );
 
     const g = await containerFake({
       sshHook: hook,
@@ -831,7 +847,10 @@ describe("putting one back", () => {
     });
     await provisionPod(podInputFor(g), g.deps, { unattended: true });
     const sync = findScript(g, "image_moved");
-    expect(sync).toContain(`image_moved '${container}' '${CKPT_IMAGE}'`);
+    assert.ok(
+      sync.includes(`image_moved '${container}' '${CKPT_IMAGE}'`),
+      sync,
+    );
   });
 
   it("a pod: a provision that fails after the restore takes back what the restore made", async () => {
@@ -845,7 +864,7 @@ describe("putting one back", () => {
     });
     const input = podInputFor(f);
     const subject = checkpointSubject(input);
-    await expect(
+    await assert.rejects(
       provisionPod(input, f.deps, {
         checkpoint: {
           meta: meta({ id: CKPT_ID, project: subject.project }),
@@ -854,16 +873,18 @@ describe("putting one back", () => {
           image: CKPT_IMAGE,
         },
       }),
-    ).rejects.toThrow(/compose failed/);
+      { message: /compose failed/ },
+    );
     const scripts = f.sshScripts.map((x) => x.script);
-    expect(scripts.findIndex((x) => x.includes(DISCARD_MARK))).toBeGreaterThan(
-      scripts.findIndex((x) => x.includes(RESTORE_MARK)),
+    assert.ok(
+      scripts.findIndex((x) => x.includes(DISCARD_MARK)) >
+        scripts.findIndex((x) => x.includes(RESTORE_MARK)),
     );
   });
 
   it("refuses a host that already holds the container's data, and changes nothing", async () => {
     const out = "@@HQ-EXISTS@@ volume alice-hello_repo-data\n";
-    await expect(
+    await assert.rejects(
       restoreCheckpoint(
         thisMachine(),
         { ssh: fakeRunner(() => out), log: () => {} },
@@ -875,8 +896,10 @@ describe("putting one back", () => {
           image: "i",
         },
       ),
-    ).rejects.toThrow(
-      /already has the volume alice-hello_repo-data, and a restore never writes over/,
+      {
+        message:
+          /already has the volume alice-hello_repo-data, and a restore never writes over/,
+      },
     );
   });
 });
@@ -934,7 +957,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
     };
     const local = { ...target, user: os.userInfo().username };
 
-    afterAll(() => {
+    after(() => {
       quiet("rm", "-f", src.container, dst.container);
       for (const p of [src.project, dst.project])
         quiet("volume", "rm", `${p}_repo-data`, `${p}_postgres-data`);
@@ -969,19 +992,21 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         local,
         { subject: src, id, head: `{"id":"${id}"` },
       );
-      expect(taken.image).toBe(
+      assert.equal(
+        taken.image,
         docker("inspect", "-f", "{{.Config.Image}}", src.container).trim(),
       );
-      expect(taken.holds.deleted).toBe(1);
+      assert.equal(taken.holds.deleted, 1);
       // The engine's own credential files are in neither tar of the archive.
       const names = archiveNames(taken.archive);
-      expect(names.join("\n")).toContain("README");
+      assert.ok(names.join("\n").includes("README"));
       for (const planted of ["broker.env", [".env", "local"].join(".")])
-        expect(names.join("\n")).not.toContain(planted);
+        assert.ok(!names.join("\n").includes(planted));
       // Started again after the copy.
-      expect(
+      assert.equal(
         docker("inspect", "-f", "{{.State.Running}}", src.container).trim(),
-      ).toBe("true");
+        "true",
+      );
       const r = {
         meta: meta({ id, image: taken.image }),
         archive: taken.archive,
@@ -1006,7 +1031,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         "-c",
         "cat /home/dev/repo/README /var/lib/postgresql/16/main/table /root/note; stat -c %u /var/lib/postgresql/16/main/table; id -u bob; test -e /etc/issue && echo issue || echo no-issue; test -e /.hq-checkpoint && echo leftover || echo clean; test -e /run/factory/broker.env && echo broker || echo no-broker; test -e /home/dev/repo/.env.local && echo env || echo no-env",
       );
-      expect(read.trim().split("\n")).toEqual([
+      assert.deepEqual(read.trim().split("\n"), [
         "clone",
         "row1",
         "note",
@@ -1017,34 +1042,36 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         "no-broker",
         "no-env",
       ]);
-      expect(
+      assert.ok(
         docker(
           "volume",
           "inspect",
           "-f",
           "{{json .Labels}}",
           `${dst.project}_repo-data`,
-        ),
-      ).toContain(`"com.docker.compose.project":"${dst.project}"`);
+        ).includes(`"com.docker.compose.project":"${dst.project}"`),
+      );
       // A retry of the same checkpoint on the same names finds its own restore and leaves it.
-      expect(
+      assert.deepEqual(
         await restoreCheckpoint(
           thisMachine(),
           { ssh: localRunner, log: () => {} },
           local,
           r,
         ),
-      ).toEqual({ made: false });
+        { made: false },
+      );
       // Another checkpoint onto the same names is refused, and leaves them as they are.
-      await expect(
+      await assert.rejects(
         restoreCheckpoint(
           thisMachine(),
           { ssh: localRunner, log: () => {} },
           local,
           { ...r, meta: { ...r.meta, id: `${id}b` }, image: `${r.image}b` },
         ),
-      ).rejects.toThrow(/already has the volume/);
-      expect(docker("image", "inspect", "-f", "{{.Id}}", r.image)).toBeTruthy();
+        { message: /already has the volume/ },
+      );
+      assert.ok(docker("image", "inspect", "-f", "{{.Id}}", r.image));
       // The container runs the restored image: a later provision keeps it, a checkpoint of it is refused.
       docker(
         "run",
@@ -1064,40 +1091,46 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         local,
         [dst.container, src.container],
       );
-      expect([...running]).toEqual([[dst.container, r.image]]);
-      await expect(
+      assert.deepEqual([...running], [[dst.container, r.image]]);
+      await assert.rejects(
         takeCheckpoint(
           thisMachine(),
           { ssh: localRunner, log: () => {} },
           local,
           { subject: dst, id: `${id}c`, head: "{" },
         ),
-      ).rejects.toThrow(/runs localhost\/hq-checkpoint\/.*nothing was stopped/);
-      expect(
+        { message: /runs localhost\/hq-checkpoint\/.*nothing was stopped/ },
+      );
+      assert.equal(
         docker("inspect", "-f", "{{.State.Running}}", dst.container).trim(),
-      ).toBe("true");
+        "true",
+      );
       // A retry with the container on that image still finds its restore.
-      expect(
+      assert.deepEqual(
         await restoreCheckpoint(
           thisMachine(),
           { ssh: localRunner, log: () => {} },
           local,
           r,
         ),
-      ).toEqual({ made: false });
+        { made: false },
+      );
       // Taking back stops at a container that exists; once it is gone it removes what the restore made.
-      expect(
+      assert.equal(
         await discardRestore({ ssh: localRunner, log: () => {} }, local, r),
-      ).toBe(false);
-      expect(docker("image", "inspect", "-f", "{{.Id}}", r.image)).toBeTruthy();
+        false,
+      );
+      assert.ok(docker("image", "inspect", "-f", "{{.Id}}", r.image));
       quiet("rm", "-f", dst.container);
-      expect(
+      assert.equal(
         await discardRestore({ ssh: localRunner, log: () => {} }, local, r),
-      ).toBe(true);
-      expect(quiet("image", "inspect", r.image).status).not.toBe(0);
-      expect(
+        true,
+      );
+      assert.notEqual(quiet("image", "inspect", r.image).status, 0);
+      assert.notEqual(
         quiet("volume", "inspect", `${dst.project}_repo-data`).status,
-      ).not.toBe(0);
-    }, 360_000);
+        0,
+      );
+    });
   },
 );

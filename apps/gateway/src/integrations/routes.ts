@@ -54,15 +54,16 @@
 // the pod broker does not list it and no pod holds it. It is put in one `Authorization` header and dropped; it is not in an
 // answer, a log line or an error. The ONLY address it goes to is the declared `api`, never a URL a request or an answer
 // carries.
+import { isObject } from "@clankerlabs/common/core/values";
 import { authStore } from "../auth/client.ts";
 import { isPerson, type Principal, requirePerson } from "../auth/principal.ts";
 import { podSettings } from "../auth/settings.ts";
 import { askBoardAs } from "../board/call.ts";
 import { integrationConnection } from "../connect/records.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { boundedBody } from "../shared/body.ts";
 import { canonicalPath, errorAnswer, fail, json } from "../shared/http.ts";
-import { isObject, type JsonObject, parseJson } from "../shared/json.ts";
+import { type JsonObject, parseJson } from "../shared/json.ts";
 import { isHosted, managersOf } from "../tools/settings.ts";
 import { groupsOf, removeGroup, saveGroup } from "./access.ts";
 import {

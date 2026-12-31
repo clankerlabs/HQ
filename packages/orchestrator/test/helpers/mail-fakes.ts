@@ -8,19 +8,19 @@ import {
   aliasKey,
   registryKey,
   type ClientRecord,
-} from "../../src/mail/contract.js";
-import { sha256Hex } from "../../src/mail/crypto.js";
+} from "../../src/mail/contract.ts";
+import { sha256Hex } from "../../src/mail/crypto.ts";
 import {
   ClientObjectCore,
   createMailService,
-} from "../../src/mail/service/service.js";
+} from "../../src/mail/service/service.ts";
 import type {
   DurableStorageLike,
   InboundMessageLike,
   MailDeps,
   MailEnv,
   OutboundMessage,
-} from "../../src/mail/service/types.js";
+} from "../../src/mail/service/types.ts";
 
 class FakeKv {
   readonly data = new Map<string, string>();
@@ -72,10 +72,13 @@ class FakeNamespace {
     string,
     { core: ClientObjectCore; storage: FakeStorage }
   >();
-  constructor(
-    private envOf: () => MailEnv,
-    private deps: MailDeps,
-  ) {}
+  private envOf: () => MailEnv;
+  private deps: MailDeps;
+
+  constructor(envOf: () => MailEnv, deps: MailDeps) {
+    this.envOf = envOf;
+    this.deps = deps;
+  }
   idFromName(name: string) {
     return name;
   }

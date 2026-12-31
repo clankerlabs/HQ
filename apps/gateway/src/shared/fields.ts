@@ -6,7 +6,8 @@
 // choice or choices. `value` is what the asker suggests, never something held. What a schema says that this cannot draw makes the whole list null: a
 // form with a field missing would be filled in wrong.
 
-import { isObject, type JsonObject } from "./json.ts";
+import { isObject } from "@clankerlabs/common/core/values";
+import { type JsonObject } from "./json.ts";
 
 const MAX_FORM_FIELDS = 40;
 const MAX_OPTIONS = 200;

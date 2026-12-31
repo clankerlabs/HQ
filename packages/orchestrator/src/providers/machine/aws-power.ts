@@ -1,8 +1,8 @@
-import { ActionNeededError } from "../../action-needed.js";
-import type { HostSpec } from "../../schema/host.js";
-import { cloudNames } from "../../host/layout.js";
-import { signV4 } from "../secrets/aws-sigv4.js";
-import type { ServerPower } from "./power.js";
+import { ActionNeededError } from "../../shared/action-needed.ts";
+import type { HostSpec } from "../../schema/host.ts";
+import { cloudNames } from "../../host/layout.ts";
+import { signV4 } from "../secrets/aws-sigv4.ts";
+import type { ServerPower } from "./power.ts";
 
 /**
  * The AWS server's power: read it, start it. Stopping is the server's own act (`sync.sleep.stopServer`,

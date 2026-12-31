@@ -3,7 +3,7 @@
  *
  * Experimental means built and tested under mocks only. The list of keys that carry it is the
  * README's table ("What has run on real infrastructure"); a label comes off with the live run that
- * proves the key. `orchestrator validate` prints a note for each one a spec uses (`src/experimental.ts`),
+ * proves the key. `orchestrator validate` prints a note for each one a spec uses (`src/validate/experimental.ts`),
  * and `docs/known-limits.md` says what the label means.
  */
 export const EXPERIMENTAL_BASIS =

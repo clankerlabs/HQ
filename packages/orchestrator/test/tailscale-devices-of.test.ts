@@ -1,4 +1,6 @@
-import { devicesOf } from "../src/providers/access/tailscale.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { devicesOf } from "../src/providers/access/tailscale.ts";
 
 describe("devicesOf", () => {
   it("reads `connectedToControl` as `online` where the API sends only that", () => {
@@ -10,7 +12,10 @@ describe("devicesOf", () => {
         ],
       }),
     );
-    expect(d.map((x) => x.online)).toEqual([true, false]);
+    assert.deepEqual(
+      d.map((x) => x.online),
+      [true, false],
+    );
   });
 
   it("keeps an `online` the API does send, and leaves a device with neither unset", () => {
@@ -22,7 +27,7 @@ describe("devicesOf", () => {
         ],
       }),
     );
-    expect(d[0]!.online).toBe(false);
-    expect(d[1]!.online).toBeUndefined();
+    assert.equal(d[0]!.online, false);
+    assert.equal(d[1]!.online, undefined);
   });
 });

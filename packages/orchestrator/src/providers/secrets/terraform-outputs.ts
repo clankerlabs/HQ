@@ -1,8 +1,8 @@
-import type { HostSpec } from "../../schema/host.js";
-import { secretName } from "../../schema/refs.js";
-import { ActionNeededError } from "../../action-needed.js";
-import { readTerraformOutputs, type TerraformFolder } from "../terraform.js";
-import { maskInCi, type SecretsProvider } from "./types.js";
+import type { HostSpec } from "../../schema/host.ts";
+import { secretName } from "../../schema/refs.ts";
+import { ActionNeededError } from "../../shared/action-needed.ts";
+import { readTerraformOutputs, type TerraformFolder } from "../terraform.ts";
+import { maskInCi, type SecretsProvider } from "./types.ts";
 
 /**
  * `secrets.terraform`: the names that outputs of the host's Terraform folders answer for, in front of the host's

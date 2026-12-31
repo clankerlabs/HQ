@@ -1,10 +1,11 @@
+import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { build } from "esbuild";
-import { cliHome } from "./cli.js";
+import { sha256 } from "../shared/values.ts";
+import { cliHome } from "./cli.ts";
 
 /**
  * The program runs from a folder the ENGINE owns: on the runner, never in an adopter's repository. It is
@@ -32,7 +33,7 @@ const EXTERNALS = ["@pulumi/*", "@pulumiverse/*", "@upstash/pulumi", "node:*"];
 
 /** Absolute path of the framework's own entry, the alias target. */
 export function frameworkEntry(): string {
-  return path.resolve(__dirname, "..", "index.ts");
+  return path.resolve(import.meta.dirname, "..", "index.ts");
 }
 
 /** One file from a module and everything it imports but the provider packages, which stay the engine's. */
@@ -46,6 +47,11 @@ export async function bundleModule(from: string, to: string): Promise<void> {
     outfile: to,
     external: EXTERNALS,
     alias: { [FRAMEWORK_PACKAGE]: frameworkEntry() },
+    // The bundle is CommonJS, which has these two names for where it is.
+    define: {
+      "import.meta.dirname": "__dirname",
+      "import.meta.filename": "__filename",
+    },
     logLevel: "silent",
   });
 }
@@ -130,7 +136,9 @@ export function workdirFor(
 
 /** Where a package of the engine's own is installed. */
 function packageFolder(name: string): string {
-  return path.dirname(require.resolve(`${name}/package.json`));
+  return path.dirname(
+    createRequire(import.meta.filename).resolve(`${name}/package.json`),
+  );
 }
 
 /** The packages the program may import, by name, linked to the engine's: one copy of each, whoever imports it. */
@@ -194,11 +202,7 @@ function installPackages(added: Record<string, string>): string {
     overrides: { "@pulumi/pulumi": "$@pulumi/pulumi" },
   });
   const home = cliHome();
-  const into = path.join(
-    home,
-    "packages",
-    createHash("sha256").update(manifest).digest("hex").slice(0, 16),
-  );
+  const into = path.join(home, "packages", sha256(manifest).slice(0, 16));
   if (fs.existsSync(into)) return into;
   fs.mkdirSync(path.dirname(into), { recursive: true, mode: 0o700 });
   // Installed beside its place and moved there whole: two runs at once never see half of it.
@@ -296,5 +300,5 @@ ${
 
 /** Absolute path of one of this package's own modules, for a program's `module`. */
 export function engineModule(relative: string): string {
-  return path.resolve(__dirname, relative);
+  return path.resolve(import.meta.dirname, relative);
 }

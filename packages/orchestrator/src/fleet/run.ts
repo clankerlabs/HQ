@@ -1,17 +1,18 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fillWorkerSlots } from "../schema/safe.js";
-import { HQ_ENV, missingNote, resultCell } from "./exec.js";
-import { FLEET_DIR } from "./fleet-file.js";
-import { hqRelative } from "./hq.js";
+import { sha256 } from "../shared/values.ts";
+import { fillWorkerSlots } from "../schema/safe.ts";
+import { HQ_ENV, missingNote, resultCell } from "./exec.ts";
+import { FLEET_DIR } from "./fleet-file.ts";
+import { hqRelative } from "./hq.ts";
 import {
   renderTable,
   selectTargets,
   type FleetTarget,
   type HqFleet,
-} from "./list.js";
-import { runAll, type RunOne } from "./runner.js";
+} from "./list.ts";
+import { runAll, type RunOne } from "./runner.ts";
 
 /**
  * `orchestrator fleet run --task <file>`: the fan-out, decided by files. For
@@ -43,14 +44,19 @@ export interface PromptPart {
 }
 
 export class FleetRunError extends Error {
+  readonly exit: 1 | 2;
+  readonly usage: boolean;
+
   constructor(
     message: string,
     /** 2: the command was wrong; 1: it was right and a file it needs is not there. */
-    readonly exit: 1 | 2,
+    exit: 1 | 2,
     /** The message is followed by the verb's usage line (a wrong flag); without it, the message is the one line printed. */
-    readonly usage = false,
+    usage = false,
   ) {
     super(message);
+    this.exit = exit;
+    this.usage = usage;
   }
 }
 
@@ -145,7 +151,6 @@ export function composePrompt(parts: readonly PromptPart[]): string {
   return `${parts.map((p) => `# ${p.heading}\n\n${p.text.trim()}`).join("\n\n")}\n`;
 }
 
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 interface RunPlanRepo {

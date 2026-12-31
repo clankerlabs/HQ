@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import { createCipheriv, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * `.github/scripts/read-orchestrator-secret.mjs` EXECUTED. It is the one
@@ -21,7 +23,7 @@ import { pathToFileURL } from "node:url";
  */
 
 const SCRIPT = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "..",
   ".github",
   "scripts",
@@ -63,8 +65,8 @@ function sealedStore(values: Record<string, string>, key: Buffer): Buffer {
 
 let dir: string;
 
-beforeAll(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "read-secret-"));
+before(() => {
+  dir = tempDir("read-secret-");
   const key = randomBytes(32);
   const fbKey = randomBytes(32);
   // As the engine stores them (infra/secrets.ts wrapValue): a value holding a
@@ -118,7 +120,7 @@ globalThis.fetch = async (url, init) => {
   fs.writeFileSync(path.join(dir, "fake-cloudflare.mjs"), preload);
 });
 
-afterAll(() => {
+after(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -149,39 +151,43 @@ describe("read-orchestrator-secret.mjs", () => {
     const r = spawnSync(process.execPath, ["--check", SCRIPT], {
       encoding: "utf8",
     });
-    expect(r.status).toBe(0);
+    assert.equal(r.status, 0);
     const imports = fs
       .readFileSync(SCRIPT, "utf8")
       .split("\n")
       .filter((l) => l.startsWith("import "));
-    expect(imports.every((l) => /from "node:/.test(l))).toBe(true);
+    assert.equal(
+      imports.every((l) => /from "node:/.test(l)),
+      true,
+    );
   });
 
   it("reads a stored value into a 0600 file and masks it before use", () => {
     const out = path.join(dir, "out-one");
     const r = run([APP, STAGE, "githubPat", "--out", out]);
-    expect(r.code).toBe(0);
-    expect(fs.readFileSync(path.join(out, "githubPat"), "utf8")).toBe(PAT);
-    expect(fs.statSync(path.join(out, "githubPat")).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(out).mode & 0o777).toBe(0o700);
+    assert.equal(r.code, 0);
+    assert.equal(fs.readFileSync(path.join(out, "githubPat"), "utf8"), PAT);
+    assert.equal(fs.statSync(path.join(out, "githubPat")).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(out).mode & 0o777, 0o700);
     const lines = r.out.split("\n");
     const mask = lines.indexOf(`::add-mask::${PAT}`);
     const read = lines.findIndex((l) => l.startsWith("read githubPat"));
-    expect(mask).toBeGreaterThanOrEqual(0);
-    expect(read).toBeGreaterThan(mask);
+    assert.ok(mask >= 0);
+    assert.ok(read > mask);
     // Names and byte counts only, never the value.
-    expect(unmasked(r.out)).not.toContain(PAT);
-    expect(unmasked(r.out)).toContain(`read githubPat (${PAT.length} bytes)`);
+    assert.ok(!unmasked(r.out).includes(PAT));
+    assert.ok(unmasked(r.out).includes(`read githubPat (${PAT.length} bytes)`));
   });
 
   it("reads the app-wide fallback values too, and the stage's own win", () => {
     const out = path.join(dir, "out-fallback");
     const r = run(["app-fb", "prod", "shared,both", "--out", out]);
-    expect(r.code).toBe(0);
-    expect(fs.readFileSync(path.join(out, "shared"), "utf8")).toBe(
+    assert.equal(r.code, 0);
+    assert.equal(
+      fs.readFileSync(path.join(out, "shared"), "utf8"),
       "from-fallback",
     );
-    expect(fs.readFileSync(path.join(out, "both"), "utf8")).toBe("from-stage");
+    assert.equal(fs.readFileSync(path.join(out, "both"), "utf8"), "from-stage");
   });
 
   it("masks a multi-line value line by line and writes it intact", () => {
@@ -193,26 +199,28 @@ describe("read-orchestrator-secret.mjs", () => {
       "--out",
       out,
     ]);
-    expect(r.code).toBe(0);
-    expect(
+    assert.equal(r.code, 0);
+    assert.equal(
       fs.readFileSync(path.join(out, "gatewayAppPrivateKey"), "utf8"),
-    ).toBe(PEM);
+      PEM,
+    );
     const masked = r.out
       .split("\n")
       .filter((l) => l.startsWith("::add-mask::"))
       .map((l) => l.slice("::add-mask::".length));
-    for (const line of PEM.split("\n")) expect(masked).toContain(line);
-    expect(masked).toContain("12345");
+    for (const line of PEM.split("\n")) assert.ok(masked.includes(line));
+    assert.ok(masked.includes("12345"));
     // No fragment of the key is printed anywhere but a mask command.
     for (const line of PEM.split("\n"))
-      expect(unmasked(r.out)).not.toContain(line);
+      assert.ok(!unmasked(r.out).includes(line));
   });
 
   it("finds a name that needed escaping (REDIS_URL is stored as SREDISQ5fURL)", () => {
     const out = path.join(dir, "out-three");
     const r = run([APP, STAGE, "REDIS_URL", "--out", out]);
-    expect(r.code).toBe(0);
-    expect(fs.readFileSync(path.join(out, "REDIS_URL"), "utf8")).toBe(
+    assert.equal(r.code, 0);
+    assert.equal(
+      fs.readFileSync(path.join(out, "REDIS_URL"), "utf8"),
       "redis://example",
     );
   });
@@ -220,20 +228,24 @@ describe("read-orchestrator-secret.mjs", () => {
   it("unwraps `b64:` values the way the engine does, including one that only looks wrapped", () => {
     const out = path.join(dir, "out-wrapped");
     const r = run([APP, STAGE, "LOOKS_WRAPPED", "--out", out]);
-    expect(r.code).toBe(0);
-    expect(fs.readFileSync(path.join(out, "LOOKS_WRAPPED"), "utf8")).toBe(
+    assert.equal(r.code, 0);
+    assert.equal(
+      fs.readFileSync(path.join(out, "LOOKS_WRAPPED"), "utf8"),
       LOOKS_WRAPPED,
     );
     // The wire form never reaches the log either.
-    expect(r.out).not.toContain(Buffer.from(LOOKS_WRAPPED).toString("base64"));
+    assert.ok(
+      !r.out.includes(Buffer.from(LOOKS_WRAPPED).toString("base64")),
+      r.out,
+    );
   });
 
   it("fails on a name that is not stored", () => {
     const out = path.join(dir, "out-four");
     const r = run([APP, STAGE, "releaseAppId", "--out", out]);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("releaseAppId is not stored for");
-    expect(fs.existsSync(path.join(out, "releaseAppId"))).toBe(false);
+    assert.equal(r.code, 1);
+    assert.ok(r.err.includes("releaseAppId is not stored for"), r.err);
+    assert.equal(fs.existsSync(path.join(out, "releaseAppId")), false);
   });
 
   it("--optional skips a missing name and still writes the others", () => {
@@ -246,17 +258,17 @@ describe("read-orchestrator-secret.mjs", () => {
       out,
       "--optional",
     ]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("releaseAppId is not stored");
-    expect(r.out).toContain("(optional)");
-    expect(fs.existsSync(path.join(out, "releaseAppId"))).toBe(false);
-    expect(fs.readFileSync(path.join(out, "githubPat"), "utf8")).toBe(PAT);
+    assert.equal(r.code, 0);
+    assert.ok(r.out.includes("releaseAppId is not stored"), r.out);
+    assert.ok(r.out.includes("(optional)"), r.out);
+    assert.equal(fs.existsSync(path.join(out, "releaseAppId")), false);
+    assert.equal(fs.readFileSync(path.join(out, "githubPat"), "utf8"), PAT);
   });
 
   it("--list prints the stored NAMES, decoded, and no value", () => {
     const r = run([APP, STAGE, "--list"]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain(`${APP}/${STAGE} stores 5 value(s):`);
+    assert.equal(r.code, 0);
+    assert.ok(r.out.includes(`${APP}/${STAGE} stores 5 value(s):`), r.out);
     for (const name of [
       "LOOKS_WRAPPED",
       "REDIS_URL",
@@ -264,10 +276,10 @@ describe("read-orchestrator-secret.mjs", () => {
       "gatewayAppPrivateKey",
       "githubPat",
     ])
-      expect(r.out).toContain(`  ${name}`);
-    expect(r.out).not.toContain("add-mask");
+      assert.ok(r.out.includes(`  ${name}`), r.out);
+    assert.ok(!r.out.includes("add-mask"), r.out);
     for (const secret of [PAT, "12345", "redis://example", "BEGIN RSA"])
-      expect(r.out).not.toContain(secret);
+      assert.ok(!r.out.includes(secret), r.out);
   });
 
   it("refuses without the state token, and on a refused bucket read", () => {
@@ -275,20 +287,20 @@ describe("read-orchestrator-secret.mjs", () => {
       [APP, STAGE, "githubPat", "--out", path.join(dir, "x")],
       "",
     );
-    expect(missing.code).toBe(1);
-    expect(missing.err).toContain("REPLICATOR_STATE_TOKEN");
+    assert.equal(missing.code, 1);
+    assert.ok(missing.err.includes("REPLICATOR_STATE_TOKEN"), missing.err);
     const wrong = run(
       [APP, STAGE, "githubPat", "--out", path.join(dir, "y")],
       "not-the-token",
     );
-    expect(wrong.code).toBe(1);
-    expect(wrong.err).toContain("HTTP 403");
-    expect(wrong.out + wrong.err).not.toContain(PAT);
+    assert.equal(wrong.code, 1);
+    assert.ok(wrong.err.includes("HTTP 403"), wrong.err);
+    assert.ok(!(wrong.out + wrong.err).includes(PAT));
   });
 
   it("refuses a name it cannot spell safely", () => {
     const r = run([APP, STAGE, "bad name;rm", "--out", path.join(dir, "z")]);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("letters, digits and _ only");
+    assert.equal(r.code, 1);
+    assert.ok(r.err.includes("letters, digits and _ only"), r.err);
   });
 });

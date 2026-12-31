@@ -1,14 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
-    "allowImportingTsExtensions": true,
-    "erasableSyntaxOnly": true,
-    "verbatimModuleSyntax": true,
-    "noEmit": true,
     "types": ["node", "vite/client"],
     "paths": {
       "@/*": ["./src/*"],
@@ -16,5 +12,5 @@
       "*": ["./node_modules/@types/*", "./node_modules/*"]
     }
   },
-  "include": ["src", "e2e", "brands/pick.ts", "vite.config.ts"]
+  "include": ["src", "pages", "test", "e2e", "brands/pick.ts", "vite.config.ts"]
 }

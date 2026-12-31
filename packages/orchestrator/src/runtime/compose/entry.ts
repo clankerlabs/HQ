@@ -1,5 +1,5 @@
-import { declareMachineImages, type ImagesStageInput } from "./images.js";
-import { declarePod, type PodStageInput } from "./program.js";
+import { declareMachineImages, type ImagesStageInput } from "./images.ts";
+import { declarePod, type PodStageInput } from "./program.ts";
 
 /**
  * What the rendered entry's `run()` calls for the compose runtime's own stages (`stage.ts`): one pod

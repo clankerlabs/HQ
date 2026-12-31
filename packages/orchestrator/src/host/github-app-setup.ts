@@ -34,12 +34,12 @@
  * before the engine does can take the key. It is therefore only ever taken
  * sealed. No value here is printed, logged or put in an error.
  */
-import { ActionNeededError } from "../action-needed.js";
-import { sharedMasker } from "../providers/secrets/mask.js";
-import type { SecretsProvider } from "../providers/secrets/types.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import { appJwt } from "../container/org-token.js";
-import type { HostSpec } from "../schema/host.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { sharedMasker } from "../providers/secrets/mask.ts";
+import type { SecretsProvider } from "../providers/secrets/types.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import { appJwt } from "../container/org-token.ts";
+import type { HostSpec } from "../schema/host.ts";
 import {
   appSecretNames,
   assertManifestCode,
@@ -58,7 +58,7 @@ import {
   type AppConversion,
   type AppManifest,
   type StoredApp,
-} from "../setup/github-app.js";
+} from "../setup/github-app.ts";
 import {
   appIntentName,
   appSetupEffects,
@@ -68,8 +68,10 @@ import {
   type AppIntent,
   type AppObservation,
   type AppSetupState,
-} from "./app-setup-lifecycle.js";
-import { openState, secretsProvider, type HostEngineDeps } from "./engine.js";
+} from "./app-setup-lifecycle.ts";
+import { openState } from "./state.ts";
+import { secretsProvider } from "./secrets.ts";
+import type { HostEngineDeps } from "./deps.ts";
 import {
   describePermissions,
   GITHUB_APP_PURPOSES,
@@ -77,8 +79,8 @@ import {
   purposePermissions,
   type AppPurpose,
   type PermissionAccess,
-} from "./github-app-purposes.js";
-import { assertHttpsPage, openInbox, readSealed } from "./inbox.js";
+} from "./github-app-purposes.ts";
+import { assertHttpsPage, openInbox, readSealed } from "./inbox.ts";
 
 /**
  * What an inbox is opened FOR when it carries a release App's one-time code: this purpose on this
@@ -94,9 +96,9 @@ export {
   describePermissions,
   githubAppNames,
   purposePermissions,
-  resolveAppPurpose,
+  findAppPurpose,
   type AppPurpose,
-} from "./github-app-purposes.js";
+} from "./github-app-purposes.ts";
 
 type Deps = HostEngineDeps;
 
@@ -718,7 +720,7 @@ function expectedAccount(
  * and verify. A verify that fails (usually: not installed yet) leaves the App
  * stored; `setup app link` says the next step and verifies again.
  *
- * The writes follow the app-setup machine (`app-setup-lifecycle.ts`): the record
+ * The writes follow the app-setup lifecycle (`app-setup-lifecycle.ts`): the record
  * `exchanging`, the exchange, the record of the App, the key, then the id.
  * A failed exchange keeps the inbox key, so a transient failure can be retried
  * with the same sealed text; a spent code says so. The same sealed text after

@@ -4,7 +4,7 @@
 # files across the root, apps/client/ and apps/site/), .git, apps/site/, docs/ and tests/
 # never enter a context. The coordinator CLI and `hq`, the command that routes to it, are the
 # only parts of the context that are the pod's own (packages/coordinator and packages/hq: bin,
-# src, package.json; the server's source and node_modules are the gateway image's, built from
+# src, package.json; and the lifecycle kit of packages/common; the server's source and node_modules are the gateway image's, built from
 # apps/gateway/ on its own).
 #
 # Semantics (moby/patternmatcher): a path is excluded when it or a parent
@@ -29,6 +29,8 @@
 !packages/coordinator/bin
 !packages/coordinator/src
 !packages/coordinator/package.json
+!packages/common/src/core/lifecycle.ts
+!packages/common/package.json
 !packages/hq/bin
 !packages/hq/src
 !packages/hq/package.json

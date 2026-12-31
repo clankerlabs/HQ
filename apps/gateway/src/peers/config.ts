@@ -5,8 +5,9 @@
 // The launcher (src/shared/gate.ts, which refuses a malformed setting before the server starts) and the Worker
 // (which reads it on every request) both use it, so a setting is judged the same way in both places. Nothing here
 // holds a secret: the private key is a separate binding (src/peers/token.ts).
-import type { Settings } from "../env.ts";
-import { at, isObject, list, string } from "../shared/json.ts";
+import { isObject } from "@clankerlabs/common/core/values";
+import type { Settings } from "../shared/env.ts";
+import { at, list, string } from "../shared/json.ts";
 
 /** A gateway this one talks to, pinned by its public keys (two while one is being replaced). */
 export interface Peer {

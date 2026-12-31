@@ -13,7 +13,7 @@
 // the event log's `task.created`, not a move of this table). A claim moves it on only with the
 // next epoch, and a claim's own writes (renew, release, complete, fail) only while its epoch
 // holds it: those two checks are about the claim, not the state, and stay in the reducer.
-// The table test is test/task-lifecycle.test.mjs.
+// The table test is test/task-lifecycle.test.ts.
 import {
   defineLifecycle,
   type Transition,

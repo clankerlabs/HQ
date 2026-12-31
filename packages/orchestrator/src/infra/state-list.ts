@@ -1,5 +1,5 @@
-import type { StateObjects } from "../providers/state/objects.js";
-import { OUTPUTS_KIND } from "./outputs-store.js";
+import type { StateObjects } from "../providers/state/objects.ts";
+import { OUTPUTS_KIND } from "./outputs-store.ts";
 
 /**
  * Listing what an app holds in the state bucket, with when each object was last

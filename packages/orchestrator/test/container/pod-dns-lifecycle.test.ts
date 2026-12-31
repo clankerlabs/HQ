@@ -1,9 +1,11 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   podDnsEffects,
   podDnsLifecycle,
   podDnsStateOf,
-} from "../../src/container/pod-dns-lifecycle.js";
+} from "../../src/container/pod-dns-lifecycle.ts";
 
 describe("the pod DNS lifecycle: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -38,16 +40,16 @@ describe("the pod DNS lifecycle: every (state, event) pair is decided", () => {
         removal_ok: no,
       },
     });
-    expect(pairs).toBe(15);
+    assert.equal(pairs, 15);
   });
 
   it("owes DNS exactly what the record's pending set says", () => {
-    expect(podDnsStateOf({ pendingPrune: 0 })).toBe("published");
-    expect(podDnsStateOf({ pendingPrune: 1 })).toBe("pruning");
-    expect(podDnsEffects("published", "plan", { departed: 1 })).toEqual([
+    assert.equal(podDnsStateOf({ pendingPrune: 0 }), "published");
+    assert.equal(podDnsStateOf({ pendingPrune: 1 }), "pruning");
+    assert.deepEqual(podDnsEffects("published", "plan", { departed: 1 }), [
       "write-pending-prune",
     ]);
-    expect(podDnsEffects("pruning", "publish_ok")).toEqual([
+    assert.deepEqual(podDnsEffects("pruning", "publish_ok"), [
       "clear-pending-prune",
     ]);
   });

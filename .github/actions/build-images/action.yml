@@ -28,7 +28,7 @@ description: >-
 # PLATFORMS. Each platform builds natively on a runner of its own architecture (`ubuntu-24.04` and
 # `ubuntu-24.04-arm`): the base image is a large build, and under emulation it would take hours.
 #
-# THE VERSION is the engine's own (`ENGINE_VERSION` in packages/orchestrator/src/engine-range.ts, which a
+# THE VERSION is the engine's own (`ENGINE_VERSION` in packages/orchestrator/src/replica/engine-range.ts, which a
 # release commit sets to its tag), unless the caller names one.
 
 inputs:
@@ -121,7 +121,7 @@ runs:
         printf '%s' "$NAMESPACE" | grep -Eq '^ghcr\.io(/[a-z0-9][a-z0-9._-]*)+$' \
           || { echo "::error::namespace must be on ghcr.io, in lower case (for example ghcr.io/acme); the workflow's own token can push nowhere else"; exit 1; }
         if [ -z "$VERSION" ]; then
-          VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)";.*/\1/p' "$ENGINE/packages/orchestrator/src/engine-range.ts" | head -n 1)"
+          VERSION="$(sed -n 's/^export const ENGINE_VERSION = "\([^"]*\)";.*/\1/p' "$ENGINE/packages/orchestrator/src/replica/engine-range.ts" | head -n 1)"
         fi
         printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
           || { echo "::error::the version '$VERSION' is not a release version (1.45.0, no leading v)"; exit 1; }

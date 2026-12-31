@@ -1,5 +1,5 @@
-import type { HostSpec } from "../schema/host.js";
-import { podGatewayOrigin } from "../container/front-network.js";
+import type { HostSpec } from "../schema/host.ts";
+import { podGatewayOrigin } from "../container/front-network.ts";
 
 /**
  * THE RUNTIME SEAM: how a host runs its pods (`runtime` in the host spec). No

@@ -1,11 +1,11 @@
-import type { CliRunner, RunResult } from "../../src/infra/cli.js";
-import type { InfraIo } from "../../src/infra/driver.js";
-import { decodeSecretName, encodeSecretName } from "../../src/infra/names.js";
+import type { CliRunner, RunResult } from "../../src/infra/cli.ts";
+import type { InfraIo } from "../../src/infra/driver.ts";
+import { decodeSecretName, encodeSecretName } from "../../src/infra/names.ts";
 import {
   FALLBACK_STAGE,
   type SecretStore,
-} from "../../src/infra/secret-store.js";
-import { unwrapValue, wrapValue } from "../../src/infra/secrets.js";
+} from "../../src/infra/secret-store.ts";
+import { unwrapValue, wrapValue } from "../../src/infra/secrets.ts";
 
 /** The infrastructure program's side of the fakes: what it is asked, and what it answers. */
 export interface FakeCall {

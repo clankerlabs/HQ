@@ -1,55 +1,55 @@
-import { app } from "./app.js";
-import { hostnames } from "./hostnames.js";
-import { Bucket } from "./components/bucket.js";
-import { DnsRecord } from "./components/dns-record.js";
-import { GeneratedSecret } from "./components/generated-secret.js";
-import { Hyperdrive } from "./components/hyperdrive.js";
-import { SecretsStore } from "./components/secrets-store.js";
-import { Server } from "./components/server.js";
-import { Postgres } from "./components/postgres.js";
-import { StaticSite } from "./components/static-site.js";
-import { Worker } from "./components/worker.js";
-import { EmailRouting } from "./components/email-routing.js";
-import { MailService } from "./components/mail-service.js";
+import { app } from "./app/app.ts";
+import { hostnames } from "./app/hostnames.ts";
+import { Bucket } from "./components/bucket.ts";
+import { DnsRecord } from "./components/dns-record.ts";
+import { GeneratedSecret } from "./components/generated-secret.ts";
+import { Hyperdrive } from "./components/hyperdrive.ts";
+import { SecretsStore } from "./components/secrets-store.ts";
+import { Server } from "./components/server.ts";
+import { Postgres } from "./components/postgres.ts";
+import { StaticSite } from "./components/static-site.ts";
+import { Worker } from "./components/worker.ts";
+import { EmailRouting } from "./components/email-routing.ts";
+import { MailService } from "./components/mail-service.ts";
 import {
   MailClient,
   mailServiceEdges,
   mailServiceFrom,
-} from "./components/mail-client.js";
+} from "./components/mail-client.ts";
 
 export type {
   HostDnsTarget,
   HostProvider,
   HostProviderContext,
   Later,
-} from "./host-provider.js";
-export type { PostgresArgs } from "./components/postgres.js";
-export type { HyperdriveArgs } from "./components/hyperdrive.js";
-export type { SecretsStoreArgs } from "./components/secrets-store.js";
-export type { ServerArgs } from "./components/server.js";
+} from "./host/host-provider.ts";
+export type { PostgresArgs } from "./components/postgres.ts";
+export type { HyperdriveArgs } from "./components/hyperdrive.ts";
+export type { SecretsStoreArgs } from "./components/secrets-store.ts";
+export type { ServerArgs } from "./components/server.ts";
 export type {
   DurableObjectMigration,
   WorkerArgs,
-} from "./components/worker.js";
-export { REPO_ROOT_ENV, resolveRepoPath } from "./components/worker.js";
+} from "./components/worker.ts";
+export { REPO_ROOT_ENV, resolveRepoPath } from "./components/worker.ts";
 export type {
   EmailRoutingArgs,
   EmailRoutingRuleArgs,
-} from "./components/email-routing.js";
+} from "./components/email-routing.ts";
 export type {
   MailOutbound,
   MailServiceArgs,
   MailServiceOutputs,
-} from "./components/mail-service.js";
+} from "./components/mail-service.ts";
 export {
   FRAMEWORK_ROOT_ENV,
   MAIL_SERVICE_OUTPUTS,
-} from "./components/mail-service.js";
+} from "./components/mail-service.ts";
 export type {
   MailClientArgs,
   MailServiceReadOptions,
   MailServiceRef,
-} from "./components/mail-client.js";
+} from "./components/mail-client.ts";
 export type {
   ClientLimits,
   ClientRecord,
@@ -58,13 +58,13 @@ export type {
   ListDefinition,
   MailErrorCode,
   WebhookPayload,
-} from "./mail/contract.js";
-export { SECRET_GENERATORS } from "./app.js";
+} from "./mail/contract.ts";
+export { SECRET_GENERATORS } from "./app/app.ts";
 export type {
   ReplicaDeclaration,
   ReplicaMode,
   ReplicaValueKey,
-} from "./replicator-config.js";
+} from "./replicator/targets.ts";
 export type {
   StaticEnvironment,
   StaticPublish,
@@ -83,7 +83,7 @@ export type {
   StageKind,
   StageOptions,
   TerraformStage,
-} from "./app.js";
+} from "./app/app.ts";
 export {
   CROSS_OUTPUTS_ENV,
   classifyStage,
@@ -95,11 +95,11 @@ export {
   previewStageName,
   previewTtlMs,
   stageProtects,
-} from "./app.js";
-export type { HostnameRules } from "./hostnames.js";
-export { MANAGED_BY, DURABLE_SCRIPT_SUFFIX } from "./tags.js";
-export type { ComponentRule, PolicyData } from "./policy.js";
-export { POLICY_ENV, PolicyError, activePolicy } from "./policy.js";
+} from "./app/app.ts";
+export type { HostnameRules } from "./app/hostnames.ts";
+export { MANAGED_BY, DURABLE_SCRIPT_SUFFIX } from "./app/tags.ts";
+export type { ComponentRule, PolicyData } from "./app/policy.ts";
+export { POLICY_ENV, PolicyError, activePolicy } from "./app/policy.ts";
 
 /**
  * The framework, as one namespace: `orchestrator.app(...)` for the config and a

@@ -1,4 +1,6 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   POD_GUARD_ATTEMPTS,
   PodRecordReadRefused,
@@ -6,7 +8,7 @@ import {
   podRecordReadNext,
   podRecordReadStart,
   type PodRecordRead,
-} from "../../src/container/pod-record-read-lifecycle.js";
+} from "../../src/container/pod-record-read-lifecycle.ts";
 
 const at = (
   state: PodRecordRead["state"],
@@ -61,50 +63,50 @@ describe("the pod record read loop: every (state, event) pair is decided", () =>
       done: { read: no, leftover_finished: no, applied: no, moved: no },
       exhausted: { read: no, leftover_finished: no, applied: no, moved: no },
     });
-    expect(pairs).toBe(20);
+    assert.equal(pairs, 20);
   });
 });
 
 describe("the loop that carries the state and its two counters", () => {
   it("a clean read goes to applying and then done on the first read", () => {
     let l = podRecordReadStart();
-    expect(l).toEqual({ state: "reading", attempt: 1, leftoverDone: false });
+    assert.deepEqual(l, { state: "reading", attempt: 1, leftoverDone: false });
     l = podRecordReadNext(l, "read");
-    expect(l.state).toBe("applying");
+    assert.equal(l.state, "applying");
     l = podRecordReadNext(l, "applied");
-    expect(l).toEqual({ state: "done", attempt: 1, leftoverDone: false });
+    assert.deepEqual(l, { state: "done", attempt: 1, leftoverDone: false });
   });
 
   it("a leftover start is finished once and does not use up a read", () => {
     let l = podRecordReadNext(podRecordReadStart(), "read", {
       leftoverPending: true,
     });
-    expect(l.state).toBe("finishing-leftover");
+    assert.equal(l.state, "finishing-leftover");
     l = podRecordReadNext(l, "leftover_finished");
-    expect(l).toEqual({ state: "reading", attempt: 1, leftoverDone: true });
+    assert.deepEqual(l, { state: "reading", attempt: 1, leftoverDone: true });
     // A start still in the record is not finished a second time.
     l = podRecordReadNext(l, "read", { leftoverPending: true });
-    expect(l.state).toBe("applying");
-    expect(l.attempt).toBe(1);
+    assert.equal(l.state, "applying");
+    assert.equal(l.attempt, 1);
   });
 
   it("a record that moved is read again, and counted", () => {
     let l = podRecordReadNext(podRecordReadStart(), "read");
     l = podRecordReadNext(l, "moved");
-    expect(l).toEqual({ state: "reading", attempt: 2, leftoverDone: false });
+    assert.deepEqual(l, { state: "reading", attempt: 2, leftoverDone: false });
   });
 
   it("gives up after the last allowed read", () => {
     let l = podRecordReadStart();
     for (let i = 1; i < POD_GUARD_ATTEMPTS; i++) {
       l = podRecordReadNext(podRecordReadNext(l, "read"), "moved");
-      expect(l.state).toBe("reading");
-      expect(l.attempt).toBe(i + 1);
+      assert.equal(l.state, "reading");
+      assert.equal(l.attempt, i + 1);
     }
     l = podRecordReadNext(l, "read");
     l = podRecordReadNext(l, "moved");
-    expect(l.state).toBe("exhausted");
-    expect(l.attempt).toBe(POD_GUARD_ATTEMPTS);
+    assert.equal(l.state, "exhausted");
+    assert.equal(l.attempt, POD_GUARD_ATTEMPTS);
   });
 
   it("the moved reads keep the leftover mark, so a start is never finished twice", () => {
@@ -113,18 +115,19 @@ describe("the loop that carries the state and its two counters", () => {
     });
     l = podRecordReadNext(l, "leftover_finished");
     l = podRecordReadNext(podRecordReadNext(l, "read"), "moved");
-    expect(l).toEqual({ state: "reading", attempt: 2, leftoverDone: true });
+    assert.deepEqual(l, { state: "reading", attempt: 2, leftoverDone: true });
   });
 
   it("refuses a pair the table does not allow and names the state", () => {
-    expect(() => podRecordReadNext(podRecordReadStart(), "applied")).toThrow(
+    assert.throws(
+      () => podRecordReadNext(podRecordReadStart(), "applied"),
       PodRecordReadRefused,
     );
-    expect(() => podRecordReadNext(at("done"), "read")).toThrow(
-      /read is not allowed while done/,
-    );
-    expect(() => podRecordReadNext(at("exhausted"), "moved")).toThrow(
-      /moved is not allowed while exhausted/,
-    );
+    assert.throws(() => podRecordReadNext(at("done"), "read"), {
+      message: /read is not allowed while done/,
+    });
+    assert.throws(() => podRecordReadNext(at("exhausted"), "moved"), {
+      message: /moved is not allowed while exhausted/,
+    });
   });
 });

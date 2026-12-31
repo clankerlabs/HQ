@@ -22,9 +22,9 @@ import {
   accessGateAccountCreateBefore,
   accessGateSessionCreateBefore,
   type AccessGateDeps,
-} from "./access-gate.js";
-import { refuseSignUpFromSignInOnlyProviders } from "./sign-in-only.js";
-import { AUTH_BASE_PATH } from "./base-path.js";
+} from "./access-gate.ts";
+import { refuseSignUpFromSignInOnlyProviders } from "./sign-in-only.ts";
+import { AUTH_BASE_PATH } from "./base-path.ts";
 
 export { AUTH_BASE_PATH };
 

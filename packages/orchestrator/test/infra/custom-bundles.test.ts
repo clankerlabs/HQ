@@ -1,13 +1,15 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { freshSpec, REPO_ROOT } from "../helpers/specs.js";
-import { dnsProvider } from "../../src/providers/dns/index.js";
-import { stateFor } from "../../src/infra/state.js";
-import { HostSpecSchema } from "../../src/schema/host.js";
-import { orchestratorAutomation } from "../../src/infra/automation.js";
-import { fakeInfra } from "../helpers/fake-infra.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { freshSpec, REPO_ROOT } from "../helpers/specs.ts";
+import { dnsProvider } from "../../src/providers/dns/index.ts";
+import { stateFor } from "../../src/infra/state.ts";
+import { HostSpecSchema } from "../../src/schema/host.ts";
+import { orchestratorAutomation } from "../../src/infra/automation.ts";
+import { fakeInfra } from "../helpers/fake-infra.ts";
 
 /**
  * A provider module of the owner's own: the engine bundles the real file beside the program, over the engine's
@@ -15,8 +17,8 @@ import { fakeInfra } from "../helpers/fake-infra.js";
  * program: `custom-provider.test.ts`.)
  */
 describe("bundling a real module beside the program", () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "custom-auto-"));
-  const PROGRAM = path.join(__dirname, "fixtures", "program.ts");
+  const tmp = tempDir("custom-auto-");
+  const PROGRAM = path.join(import.meta.dirname, "fixtures", "program.ts");
   const moduleFile = path.join(
     REPO_ROOT,
     "examples",
@@ -48,24 +50,26 @@ describe("bundling a real module beside the program", () => {
     const dir = path.join(tmp, "orchestrator", "acme-hosts", "one");
     const bundle = fs.readFileSync(path.join(dir, "custom-dns.cjs"), "utf8");
     // The provider package stays the program's; the engine's types are erased.
-    expect(bundle).toMatch(/require\("@pulumi\/aws"\)/);
-    expect(bundle).not.toContain("@clankerlabs/orchestrator");
-    expect(fs.existsSync(path.join(dir, "custom-machine.cjs"))).toBe(false);
-    expect(
+    assert.match(bundle, /require\("@pulumi\/aws"\)/);
+    assert.ok(!bundle.includes("@clankerlabs/orchestrator"), bundle);
+    assert.equal(fs.existsSync(path.join(dir, "custom-machine.cjs")), false);
+    assert.deepEqual(
       JSON.parse(fs.readFileSync(path.join(dir, "input.json"), "utf8")),
-    ).toEqual({
-      spec: { id: "one" },
-      customModules: { dns: path.join(dir, "custom-dns.cjs") },
-    });
+      {
+        spec: { id: "one" },
+        customModules: { dns: path.join(dir, "custom-dns.cjs") },
+      },
+    );
   });
 
   it("a package the engine carries must be at the engine's version; a missing module is named", async () => {
-    await expect(
+    await assert.rejects(
       open("two", { dns: moduleFile }, { hcloud: "1.0.0" }),
-    ).rejects.toThrow(/the engine carries hcloud at 1\.\d+\.\d+/);
-    await expect(
-      open("three", { dns: "/nowhere/provider.ts" }),
-    ).rejects.toThrow(/does not exist/);
+      { message: /the engine carries hcloud at 1\.\d+\.\d+/ },
+    );
+    await assert.rejects(open("three", { dns: "/nowhere/provider.ts" }), {
+      message: /does not exist/,
+    });
   });
 
   it("the shipped example is a spec the engine accepts", () => {
@@ -77,7 +81,7 @@ describe("bundling a real module beside the program", () => {
         ),
       ),
     );
-    expect(example.providers).toEqual({ aws: "7.20.0" });
-    expect(dnsProvider(example).podRecords(example)).toBe("program");
+    assert.deepEqual(example.providers, { aws: "7.20.0" });
+    assert.equal(dnsProvider(example).podRecords(example), "program");
   });
 });

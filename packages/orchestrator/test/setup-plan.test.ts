@@ -1,21 +1,24 @@
+import assert from "node:assert/strict";
+import { describe, it, mock } from "node:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
-import { initHost } from "../src/init-host.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
+import { initHost } from "../src/init/init-host.ts";
 import {
   hostSecretNames,
-  loadHostSpec,
   optionalHostSecretNames,
-} from "../src/host/engine.js";
-import { credentialFor } from "../src/setup/credential-catalog.js";
-import { renderSetupPlan, setupPlan } from "../src/setup/plan.js";
-import { fakeDeps } from "./helpers/fake-engine.js";
+} from "../src/host/secrets.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
+import { credentialFor } from "../src/setup/credential-catalog.ts";
+import { renderSetupPlan, setupPlan } from "../src/setup/plan.ts";
+import { fakeDeps } from "./helpers/fake-engine.ts";
 import {
   brokenInfra,
   fakeInfra,
   fakeSecretStore,
-} from "./helpers/fake-infra.js";
+} from "./helpers/fake-infra.ts";
 
 /**
  * `orchestrator setup plan`: the credentials a host still needs, read from the
@@ -42,7 +45,7 @@ function write(
   id: string,
   extra: Record<string, unknown> = {},
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-plan-"));
+  const dir = tempDir("setup-plan-");
   const r = initHost({
     dir,
     profile,
@@ -53,7 +56,7 @@ function write(
     ...PROFILES[profile],
     ...extra,
   } as never);
-  expect(r.errors).toEqual([]);
+  assert.deepEqual(r.errors, []);
   return { dir, spec: loadHostSpec(id, dir) };
 }
 
@@ -83,29 +86,29 @@ describe("every profile's credentials have a row", () => {
         ...hostSecretNames(spec),
         ...optionalHostSecretNames(spec),
       ];
-      expect(names.length).toBeGreaterThan(0);
+      assert.ok(names.length > 0);
       const bare = names.filter(
         (n) => credentialFor(spec, n).what === GENERIC_WHAT,
       );
-      expect(bare).toEqual([]);
+      assert.deepEqual(bare, []);
     });
   }
 
   it("a name no field accounts for gets the generic line, never a throw", () => {
     const { spec } = write("ssh", "h1");
     const c = credentialFor(spec, "someOtherName");
-    expect(c.method).toBe("console");
-    expect(c.how).toContain("secrets set someOtherName --host h1");
+    assert.equal(c.method, "console");
+    assert.ok(c.how.includes("secrets set someOtherName --host h1"), c.how);
   });
 
   it("a server the engine creates mints its own key; one you run needs yours", () => {
     const own = write("ssh", "h1").spec;
     const aws = write("aws", "h2").spec;
-    expect(credentialFor(own, "hostSshPrivateKey").method).toBe("ssh-keypair");
-    expect(credentialFor(own, "hostSshPublicKey").how).toContain(
-      "authorized_keys",
+    assert.equal(credentialFor(own, "hostSshPrivateKey").method, "ssh-keypair");
+    assert.ok(
+      credentialFor(own, "hostSshPublicKey").how.includes("authorized_keys"),
     );
-    expect(credentialFor(aws, "hostSshPrivateKey").method).toBe("engine");
+    assert.equal(credentialFor(aws, "hostSshPrivateKey").method, "engine");
   });
 
   it("classifies by the field that names a secret, not by a fixed name", () => {
@@ -118,10 +121,10 @@ describe("every profile's credentials have a row", () => {
         .replace("secret:ghcrPullToken", "secret:registryToken"),
     );
     const spec = loadHostSpec("h1", dir);
-    expect(credentialFor(spec, "registryToken").scope).toContain(
-      "read:packages",
+    assert.ok(
+      credentialFor(spec, "registryToken").scope?.includes("read:packages"),
     );
-    expect(credentialFor(spec, "ghcrPullToken").what).toBe(GENERIC_WHAT);
+    assert.equal(credentialFor(spec, "ghcrPullToken").what, GENERIC_WHAT);
   });
 });
 
@@ -132,14 +135,14 @@ describe("setupPlan", () => {
     const deps = fakeDeps();
     deps.infra = fakeSecretStore(store).io;
     const report = await setupPlan(spec, deps);
-    expect(report.ok).toBe(false);
+    assert.equal(report.ok, false);
     const missing = report.rows
       .filter((r) => r.required && r.state === "missing")
       .map((r) => r.name)
       .sort();
-    expect(missing).toEqual([...hostSecretNames(spec)].sort());
+    assert.deepEqual(missing, [...hostSecretNames(spec)].sort());
     const methods = new Set(report.rows.map((r) => r.method));
-    expect(methods).toEqual(new Set(["console", "github-app", "engine"]));
+    assert.deepEqual(methods, new Set(["console", "github-app", "engine"]));
   });
 
   it("ok is true once every required name is stored; an optional one never blocks", async () => {
@@ -149,8 +152,9 @@ describe("setupPlan", () => {
     const deps = fakeDeps();
     deps.infra = fakeSecretStore(store).io;
     const report = await setupPlan(spec, deps);
-    expect(report.ok).toBe(true);
-    expect(report.rows.every((r) => r.state !== "missing" || !r.required)).toBe(
+    assert.equal(report.ok, true);
+    assert.equal(
+      report.rows.every((r) => r.state !== "missing" || !r.required),
       true,
     );
   });
@@ -160,9 +164,10 @@ describe("setupPlan", () => {
     const deps = fakeDeps();
     deps.infra = brokenInfra("no state token");
     const report = await setupPlan(spec, deps);
-    expect(report.storeError).toBeTruthy();
-    expect(report.ok).toBe(false);
-    expect(new Set(report.rows.map((r) => r.state))).toEqual(
+    assert.ok(report.storeError);
+    assert.equal(report.ok, false);
+    assert.deepEqual(
+      new Set(report.rows.map((r) => r.state)),
       new Set(["unknown"]),
     );
   });
@@ -170,24 +175,24 @@ describe("setupPlan", () => {
 
 describe("a host that reads no stored credential", () => {
   function docker() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-plan-"));
+    const dir = tempDir("setup-plan-");
     const r = initHost({ dir, profile: "docker", id: "local" } as never);
-    expect(r.errors).toEqual([]);
+    assert.deepEqual(r.errors, []);
     return loadHostSpec("local", dir);
   }
 
   it("never opens the store: nothing is listed, installed or run, so no network is needed", async () => {
     const spec = docker();
-    expect(hostSecretNames(spec)).toEqual([]);
+    assert.deepEqual(hostSecretNames(spec), []);
     const deps = fakeDeps();
     const { io, calls } = fakeInfra();
-    const opened = jest.fn(io.secrets.read);
+    const opened = mock.fn(io.secrets.read);
     deps.infra = { ...io, secrets: { ...io.secrets, read: opened } };
     const report = await setupPlan(spec, deps);
-    expect(calls).toEqual([]);
-    expect(opened).not.toHaveBeenCalled();
-    expect(report).toEqual({ host: "local", rows: [], ok: true });
-    expect(renderSetupPlan(report)).toContain("nothing to do");
+    assert.deepEqual(calls, []);
+    assert.equal(opened.mock.callCount(), 0);
+    assert.deepEqual(report, { host: "local", rows: [], ok: true });
+    assert.ok(renderSetupPlan(report).includes("nothing to do"));
   });
 
   it("is still ok when the store could not be read, because nothing was asked of it", async () => {
@@ -195,8 +200,8 @@ describe("a host that reads no stored credential", () => {
     const deps = fakeDeps();
     deps.infra = brokenInfra("network is unreachable");
     const report = await setupPlan(spec, deps);
-    expect(report.storeError).toBeUndefined();
-    expect(report.ok).toBe(true);
+    assert.equal(report.storeError, undefined);
+    assert.equal(report.ok, true);
   });
 });
 
@@ -207,20 +212,23 @@ describe("the verb", () => {
     const h = harness(dir, store);
     const code = await run(["setup", "plan", "--host", "h1"], h.io);
     const text = h.out.join("\n");
-    expect(code).toBe(1);
-    expect(text).toContain("Credentials for host h1");
-    expect(text).toContain("One approval in your browser");
-    expect(text).toContain("hq setup github-app --host h1");
-    expect(text).toContain("cloudflareApiKey");
-    expect(text).toContain("permissions:");
-    expect(text).toContain("already stored: hetznerToken");
-    expect(text).toContain("secrets import --host h1 --env-file");
-    expect(text).toContain(
-      "No terminal? Run the host workflow with the action `secrets-inbox-open` for host h1",
+    assert.equal(code, 1);
+    assert.ok(text.includes("Credentials for host h1"), text);
+    assert.ok(text.includes("One approval in your browser"), text);
+    assert.ok(text.includes("hq setup github-app --host h1"), text);
+    assert.ok(text.includes("cloudflareApiKey"), text);
+    assert.ok(text.includes("permissions:"), text);
+    assert.ok(text.includes("already stored: hetznerToken"), text);
+    assert.ok(text.includes("secrets import --host h1 --env-file"), text);
+    assert.ok(
+      text.includes(
+        "No terminal? Run the host workflow with the action `secrets-inbox-open` for host h1",
+      ),
+      text,
     );
-    expect(text.match(/No terminal\?/g)).toHaveLength(1);
-    expect(text).not.toContain(LEAK);
-    expect(h.err.join("")).not.toContain(LEAK);
+    assert.equal(text.match(/No terminal\?/g)?.length, 1);
+    assert.ok(!text.includes(LEAK), text);
+    assert.ok(!h.err.join("").includes(LEAK));
   });
 
   it("exits 0 and says nothing is left when the store holds every required name", async () => {
@@ -233,8 +241,8 @@ describe("the verb", () => {
       store[n] = LEAK;
     const h = harness(dir, store);
     const code = await run(["setup", "plan", "--host", "h1"], h.io);
-    expect(code).toBe(0);
-    expect(h.out.join("\n")).toContain("nothing to do");
+    assert.equal(code, 0);
+    assert.ok(h.out.join("\n").includes("nothing to do"));
   });
 
   it("--json is the report and carries no value", async () => {
@@ -242,20 +250,20 @@ describe("the verb", () => {
     const h = harness(dir, { hostSshPrivateKey: LEAK });
     const code = await run(["setup", "plan", "--host", "h1", "--json"], h.io);
     const body = h.out.join("\n");
-    expect(code).toBe(1);
-    expect(JSON.parse(body).host).toBe("h1");
-    expect(body).not.toContain(LEAK);
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(body).host, "h1");
+    assert.ok(!body.includes(LEAK), body);
   });
 
   it("needs --host, and an unknown setup verb names the two that exist", async () => {
     const h = harness(os.tmpdir(), {});
-    expect(await run(["setup", "plan"], h.io)).toBe(2);
-    expect(h.err.join("\n")).toContain("setup plan needs --host");
+    assert.equal(await run(["setup", "plan"], h.io), 2);
+    assert.ok(h.err.join("\n").includes("setup plan needs --host"));
     const g = harness(os.tmpdir(), {});
-    expect(await run(["setup", "stripe-projects", "--id", "x"], g.io)).toBe(2);
+    assert.equal(await run(["setup", "stripe-projects", "--id", "x"], g.io), 2);
     const msg = g.err.join("\n");
-    expect(msg).toContain("setup github-app");
-    expect(msg).toContain("setup plan");
-    expect(msg).not.toMatch(/stripe/i);
+    assert.ok(msg.includes("setup github-app"), msg);
+    assert.ok(msg.includes("setup plan"), msg);
+    assert.doesNotMatch(msg, /stripe/i);
   });
 });

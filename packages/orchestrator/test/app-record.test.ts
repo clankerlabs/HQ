@@ -1,7 +1,10 @@
-import { publishAppRecord, removeAppRecord } from "../src/host/app-record.js";
-import { dnsOwnerTag } from "../src/host/layout.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { exampleHostSpec, TEST_SECRETS } from "./helpers/specs.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { publishAppRecord, removeAppRecord } from "../src/host/app-record.ts";
+import { dnsOwnerTag } from "../src/host/layout.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { exampleHostSpec, TEST_SECRETS } from "./helpers/specs.ts";
 
 /**
  * The web app's public name on a host that serves the app: one tagged record, moved only by a host that serves
@@ -91,48 +94,53 @@ describe("the web app's name on a host that serves the app", () => {
   it("is written, tagged as this host's, when the zone holds none; a second converge writes nothing", async () => {
     const z = zone([]);
     await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
-    expect(z.rows).toEqual([
-      expect.objectContaining({
-        name: NAME,
-        ...TARGET,
-        comment: dnsOwnerTag(HOSTED),
-      }),
-    ]);
+    assert.equal(z.rows.length, 1);
+    assertParts(z.rows[0]!, {
+      name: NAME,
+      ...TARGET,
+      comment: dnsOwnerTag(HOSTED),
+    });
     await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
-    expect(z.writes).toEqual(["POST"]);
+    assert.deepEqual(z.writes, ["POST"]);
   });
 
   it("moves from a static site no program tagged, and says what it pointed at", async () => {
     const z = zone([site()]);
     await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
-    expect(z.rows).toHaveLength(1);
-    expect(z.rows[0]).toMatchObject({ id: "r1", content: TARGET.content });
-    expect(z.log.join("\n")).toContain(
-      `${NAME} pointed at acme-app.pages.dev (CNAME) until now`,
+    assert.equal(z.rows.length, 1);
+    assertParts(z.rows[0], {
+      id: "r1",
+      content: TARGET.content,
+    });
+    assert.ok(
+      z.log
+        .join("\n")
+        .includes(`${NAME} pointed at acme-app.pages.dev (CNAME) until now`),
     );
   });
 
-  it.each([
+  for (const [what, row] of [
     ["tagged by another program", site({ comment: "managed-by=someone" })],
     ["an address record", site({ type: "A", content: "203.0.113.7" })],
-  ])("leaves a record %s alone, with a warning", async (_what, row) => {
-    const z = zone([{ ...row }]);
-    await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
-    expect(z.writes).toEqual([]);
-    expect(z.rows).toEqual([row]);
-    expect(z.log.join("\n")).toMatch(/::warning::app: .*left as it is/);
-  });
+  ] as [string, Row][])
+    it(`leaves a record ${what} alone, with a warning`, async () => {
+      const z = zone([{ ...row }]);
+      await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
+      assert.deepEqual(z.writes, []);
+      assert.deepEqual(z.rows, [row]);
+      assert.match(z.log.join("\n"), /::warning::app: .*left as it is/);
+    });
 
   it("is given up when the app is served elsewhere again, and only when it points at this host", async () => {
     const z = zone([]);
     await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
     await publishAppRecord({ ...z.deps(EXTERNAL), target: TARGET });
-    expect(z.rows).toEqual([]);
+    assert.deepEqual(z.rows, []);
 
     const other = zone([site()]);
     await publishAppRecord({ ...other.deps(EXTERNAL), target: TARGET });
-    expect(other.writes).toEqual([]);
-    expect(other.log).toEqual([]);
+    assert.deepEqual(other.writes, []);
+    assert.deepEqual(other.log, []);
   });
 
   it("does not fail the converge of a host that serves no app when its zone cannot be read", async () => {
@@ -144,17 +152,17 @@ describe("the web app's name on a host that serves the app", () => {
       },
       target: TARGET,
     });
-    expect(z.log.join("\n")).toMatch(/::warning::app: .*no route/);
+    assert.match(z.log.join("\n"), /::warning::app: .*no route/);
   });
 
   it("goes with the host, and a record that is not this host's stays", async () => {
     const z = zone([]);
     await publishAppRecord({ ...z.deps(HOSTED), target: TARGET });
     await removeAppRecord(z.deps(HOSTED));
-    expect(z.rows).toEqual([]);
+    assert.deepEqual(z.rows, []);
     const other = zone([site()]);
     await removeAppRecord(other.deps(HOSTED));
-    expect(other.rows).toEqual([site()]);
+    assert.deepEqual(other.rows, [site()]);
   });
 
   it("is the owner's to write where the engine writes no names", async () => {
@@ -169,7 +177,7 @@ describe("the web app's name on a host that serves the app", () => {
       dns: { ...dns, provider: "manual" },
     } as unknown as HostSpec;
     await publishAppRecord({ ...z.deps(manual), target: TARGET });
-    expect(z.writes).toEqual([]);
-    expect(z.log.join("\n")).toContain(`${NAME} must resolve to this host`);
+    assert.deepEqual(z.writes, []);
+    assert.ok(z.log.join("\n").includes(`${NAME} must resolve to this host`));
   });
 });

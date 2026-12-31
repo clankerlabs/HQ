@@ -1,12 +1,12 @@
-import type { DnsTarget } from "./types.js";
+import type { DnsTarget } from "./types.ts";
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { dnsOwnerTag, gatewayTunnelRole } from "../../host/layout.js";
-import type { ProviderContext } from "../context.js";
+import { dnsOwnerTag, gatewayTunnelRole } from "../../host/layout.ts";
+import type { ProviderContext } from "../context.ts";
 import {
   tunnelCnameTarget,
   type FetchLike,
-} from "../ingress/cloudflare-tunnel.js";
+} from "../ingress/cloudflare-tunnel.ts";
 
 /**
  * `dns.provider: cloudflare`. Two very different kinds of record, and the

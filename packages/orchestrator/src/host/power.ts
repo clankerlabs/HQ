@@ -1,14 +1,11 @@
-import { machineProvider } from "../providers/machine/index.js";
-import type { PowerCall, ServerPower } from "../providers/machine/power.js";
-import { ActionNeededError } from "../action-needed.js";
-import type { HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import type { ContainerDeps } from "../container/deps.js";
-import {
-  openHostStack,
-  resolveSshTarget,
-  targetFromOutputs,
-} from "./engine.js";
+import { machineProvider } from "../providers/machine/index.ts";
+import type { PowerCall, ServerPower } from "../providers/machine/power.ts";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import type { ContainerDeps } from "../container/deps.ts";
+import { openHostStack, targetFromOutputs } from "./stack.ts";
+import { resolveSshTarget } from "./ssh-target.ts";
 
 /**
  * A server that stopped itself once every pod on it slept (`sync.sleep.stopServer`): is it off, and

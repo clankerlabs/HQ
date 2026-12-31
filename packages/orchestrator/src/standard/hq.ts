@@ -1,21 +1,23 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isObject } from "@clankerlabs/common/core/values";
 import { parse as parseYaml } from "yaml";
-import { replicaRoot } from "../replica.js";
+import { isDir } from "./files.ts";
+import { replicaRoot } from "../replica/replica.ts";
 import {
   FLEET_FILE,
   FLEET_DIR,
   fleetFileIn,
   hasFleetFile,
-} from "../fleet/fleet-file.js";
-import { gitRead } from "../fleet/hq.js";
-import { relativeInside, resolveLayout } from "../fleet/layout.js";
+} from "../fleet/fleet-file.ts";
+import { gitRead } from "../fleet/hq.ts";
+import { relativeInside, resolveLayout } from "../fleet/layout.ts";
 import {
   AGENT_FILES_MODES,
   WorkspaceSchema,
   type FleetWorkspace,
   type AgentFilesMode,
-} from "../schema/fleet.js";
+} from "../schema/fleet.ts";
 import {
   HQ_RULE_ID,
   HqSet,
@@ -23,9 +25,9 @@ import {
   ENGINE_SECRETS,
   RULE_IDS,
   type RuleId,
-} from "../schema/standard.js";
-import type { StandardFinding } from "./check.js";
-import { STANDARDS_DIR, type LoadedStandard } from "./load.js";
+} from "../schema/standard.ts";
+import type { StandardFinding } from "./check.ts";
+import { STANDARDS_DIR, type LoadedStandard } from "./load.ts";
 
 /** What a pointer of `hq.json` writes for the fleet file: the name itself lives in `fleet-file.ts` only. */
 const FLEET_FILE_POINTER = "{fleetFile}";
@@ -131,14 +133,6 @@ function real(p: string): string | undefined {
   }
 }
 
-function isDir(p: string): boolean {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 /** Every file under `dir`, as paths from it, sorted. */
 function filesUnder(dir: string, prefix = ""): string[] {
   const out: string[] = [];
@@ -195,9 +189,7 @@ export function skillFrontmatter(
   if (!m) return undefined;
   try {
     const doc = parseYaml(m[1]!) as unknown;
-    return doc && typeof doc === "object" && !Array.isArray(doc)
-      ? (doc as Record<string, unknown>)
-      : undefined;
+    return isObject(doc) ? doc : undefined;
   } catch {
     return undefined;
   }

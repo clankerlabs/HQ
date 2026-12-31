@@ -20,6 +20,10 @@ access:
   provider: tailscale
   tailscale:
     tag: tag:dev
+image:
+  namespace: ghcr.io/clankerlabs
+  signedBy: acme/hq@main
+
 secrets:
   provider: orchestrator
 state:

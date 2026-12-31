@@ -1,7 +1,7 @@
-import type { AppDefinition } from "../index.js";
-import { isPreviewStage, previewTtlMs } from "../index.js";
-import type { StateObjects } from "../providers/state/objects.js";
-import { listStages } from "./state-list.js";
+import type { AppDefinition } from "../index.ts";
+import { isPreviewStage, previewTtlMs } from "../index.ts";
+import type { StateObjects } from "../providers/state/objects.ts";
+import { listStages } from "./state-list.ts";
 
 /**
  * Preview expiry (docs/environments.md, "Preview expiry"). A preview stage is

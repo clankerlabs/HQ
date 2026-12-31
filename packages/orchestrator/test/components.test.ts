@@ -1,7 +1,11 @@
-import { orchestrator, MANAGED_BY } from "../src/index.js";
-import { installMocks, runProgram } from "./helpers/pulumi-mock.js";
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { runProgram } from "./helpers/pulumi-monitor.ts";
+import { orchestrator, MANAGED_BY } from "../src/index.ts";
+import { installMocks } from "./helpers/pulumi-mock.ts";
 
-beforeAll(async () => {
+before(async () => {
   await installMocks();
 });
 
@@ -16,14 +20,14 @@ describe("StaticSite", () => {
       return { url: s.url };
     });
     const p = run.byName("public-project");
-    expect(p.type).toBe("cloudflare:index/pagesProject:PagesProject");
-    expect(p.protect).toBe(true);
-    expect(p.ignoreChanges).toEqual([
+    assert.equal(p.type, "cloudflare:index/pagesProject:PagesProject");
+    assert.equal(p.protect, true);
+    assert.deepEqual(p.ignoreChanges, [
       "buildConfig",
       "deploymentConfigs",
       "source",
     ]);
-    expect(p.inputs).toMatchObject({
+    assertParts(p.inputs, {
       name: "demo-public",
       productionBranch: "main",
     });
@@ -40,17 +44,17 @@ describe("StaticSite", () => {
       });
       return {};
     });
-    expect(run.byName("app-domain-app-example-com").inputs).toMatchObject({
+    assertParts(run.byName("app-domain-app-example-com").inputs, {
       name: "app.example.com",
     });
     const rec = run.byName("app-dns-app-example-com-record");
-    expect(rec.inputs).toMatchObject({
+    assertParts(rec.inputs, {
       type: "CNAME",
       name: "app.example.com",
       proxied: true,
     });
-    expect(String(rec.inputs.comment)).toContain(MANAGED_BY);
-    expect(String(rec.inputs.comment)).toContain("stage=production");
+    assert.ok(String(rec.inputs.comment).includes(MANAGED_BY));
+    assert.ok(String(rec.inputs.comment).includes("stage=production"));
   });
 
   it("writes no DNS unless asked", async () => {
@@ -63,7 +67,10 @@ describe("StaticSite", () => {
       });
       return {};
     });
-    expect(run.resources.some((r) => r.type.endsWith("DnsRecord"))).toBe(false);
+    assert.equal(
+      run.resources.some((r) => r.type.endsWith("DnsRecord")),
+      false,
+    );
   });
 });
 
@@ -78,11 +85,11 @@ describe("Bucket", () => {
       });
       return {};
     });
-    expect(run.byName("data-bucket").protect).toBe(true);
-    expect(run.byName("data-bucket").inputs).toMatchObject({
+    assert.equal(run.byName("data-bucket").protect, true);
+    assertParts(run.byName("data-bucket").inputs, {
       location: "WNAM",
     });
-    expect(run.byName("tmp-bucket").protect).toBe(false);
+    assert.equal(run.byName("tmp-bucket").protect, false);
   });
 });
 
@@ -107,11 +114,11 @@ describe("DnsRecord", () => {
       });
       return {};
     });
-    expect(run.byName("a-record").inputs).toMatchObject({
+    assertParts(run.byName("a-record").inputs, {
       proxied: true,
       ttl: 1,
     });
-    expect(run.byName("t-record").inputs).toMatchObject({
+    assertParts(run.byName("t-record").inputs, {
       proxied: false,
       ttl: 300,
     });
@@ -124,10 +131,10 @@ describe("GeneratedSecret", () => {
       const s = new orchestrator.GeneratedSecret("signing", { length: 64 });
       return { present: s.value.apply((v) => typeof v === "string") };
     });
-    expect(run.byName("signing-value").inputs).toMatchObject({
+    assertParts(run.byName("signing-value").inputs, {
       length: 64,
       special: false,
     });
-    expect(outputs).toHaveProperty("present");
+    assert.ok("present" in outputs);
   });
 });

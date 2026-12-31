@@ -4,7 +4,7 @@
 // schedules may ask whom, and when to look next, is kept by the Auth object: src/tools/asks.ts.
 import { authStore } from "../auth/client.ts";
 import { integrationConnection } from "../connect/records.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { organizationOf } from "../integrations/call.ts";
 import { type Schedule, schedulesOf } from "../integrations/schedules.ts";
 

@@ -1,4 +1,4 @@
-import { loadComposeFiles, localFile } from "../devcontainer/compose.js";
+import { loadComposeFiles, localFile } from "../devcontainer/compose.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
@@ -8,13 +8,13 @@ import {
   resolveHostRef,
   type HostRefResolvers,
   type ResolvedHost,
-} from "../hostref.js";
-import { ActionNeededError } from "../action-needed.js";
-import { formatIssues } from "../issues.js";
-import { hqAt } from "./hq.js";
-import { entryWithTeamTools } from "./team-tools.js";
-import { fleetOneHost, fleetView, isMultiHost } from "./placement.js";
-import { applyAllow, type FleetAllow } from "../schema/allow.js";
+} from "./host-ref.ts";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { formatIssues } from "../validate/issues.ts";
+import { hqAt } from "./hq.ts";
+import { entryWithTeamTools } from "./team-tools.ts";
+import { fleetOneHost, fleetView, isMultiHost } from "./placement.ts";
+import { applyAllow, type FleetAllow } from "../schema/allow.ts";
 import {
   assignSshPorts,
   coordinationRepo,
@@ -27,18 +27,18 @@ import {
   type Fleet,
   type FleetPod,
   type FleetRepo,
-} from "../schema/fleet.js";
+} from "../schema/fleet.ts";
 import {
   expandFleet,
   type DiscoveryRuleReport,
   type EntrySource,
   type RetainedMember,
-} from "./discover.js";
+} from "./discover.ts";
 import {
   parseDevcontainer as defaultParseDevcontainer,
   type DevcontainerParseResult,
   type ParseDevcontainer,
-} from "./parse-devcontainer.js";
+} from "./parse-devcontainer.ts";
 
 /**
  * Reads a fleet file end to end: load + validate (`schema/fleet.ts`),
@@ -46,7 +46,7 @@ import {
  * file, or the inline spec), then for every ENABLED repo fetch its
  * dev-container file at `ref` through the GitHub contents API.
  *
- * Two GitHub calls per repo at most, both through `hostref.ts`'s fetch seam
+ * Two GitHub calls per repo at most, both through `host-ref.ts`'s fetch seam
  * and the same `FACTORY_GITHUB_TOKEN` the `repo:` host form uses (the value
  * `orchestrator-deploy.yml`'s `github_app_from` resolves):
  *
@@ -154,7 +154,7 @@ export interface FleetReadOptions {
   baseDir: string;
   /** For messages: the fleet file's path. */
   label: string;
-  /** The same seams `hostref.ts` takes; `fetchText` also serves the two GitHub calls above. */
+  /** The same seams `host-ref.ts` takes; `fetchText` also serves the two GitHub calls above. */
   resolvers?: HostRefResolvers;
   /** Per-run response cache, keyed by URL. Pass one in to share it across reads. */
   cache?: Map<string, Promise<string>>;

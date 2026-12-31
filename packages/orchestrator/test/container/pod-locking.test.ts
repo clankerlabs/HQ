@@ -1,15 +1,15 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import {
-  PodGoneError,
-  provisionPod,
-  selectPod,
-  syncPod,
-  teardownPod,
-} from "../../src/container/lifecycle.js";
-import { STDIN_DRAINING_DOCKER } from "../helpers/docker-stub.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { PodGoneError } from "../../src/container/pod-state.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { selectPod } from "../../src/container/pod-select.ts";
+import { syncPod } from "../../src/container/pod-sync.ts";
+import { teardownPod } from "../../src/container/pod-teardown.ts";
+import { STDIN_DRAINING_DOCKER } from "../helpers/docker-stub.ts";
 import {
   containerFake,
   defaultPodEntries,
@@ -18,7 +18,7 @@ import {
   heredocFile,
   podInputFor,
   podRecordFixture,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * A pod's record is read where it is applied. The flock is
@@ -67,20 +67,22 @@ describe("provision plans from the record the host holds under the flock", () =>
     const r = await provisionPod(podInputFor(f), f.deps);
 
     const scripts = provisionScripts(f);
-    expect(scripts).toHaveLength(2);
+    assert.equal(scripts.length, 2);
     // The first script carried the digest it was planned against; the second, the new one's.
-    expect(scripts[0]).toContain(`'${fakeDigest(first)}'`);
-    expect(scripts[1]).toContain(`'${fakeDigest(moved)}'`);
+    assert.ok(scripts[0]?.includes(`'${fakeDigest(first)}'`));
+    assert.ok(scripts[1]?.includes(`'${fakeDigest(moved)}'`));
     const record = JSON.parse(
       heredocFile(
         scripts[1]!,
         "/opt/factory/containers/dev-alice/container.json.tmp",
       ),
     ) as { repos: { slug: string; sshPort?: number }[] };
-    expect(
+    assert.deepEqual(
       record.repos.filter((x) => x.slug === "acme/hello").map((x) => x.sshPort),
-    ).toEqual([2210]);
-    expect(r.pod.members.find((m) => m.slug === "acme/hello")?.sshPort).toBe(
+      [2210],
+    );
+    assert.equal(
+      r.pod.members.find((m) => m.slug === "acme/hello")?.sshPort,
       2210,
     );
   });
@@ -91,19 +93,19 @@ describe("provision plans from the record the host holds under the flock", () =>
       sshHook: (script) =>
         script.includes("pod-selected=") ? "pod-guard=changed\n" : undefined,
     });
-    await expect(provisionPod(podInputFor(f), f.deps)).rejects.toThrow(
-      /kept changing while it was provisioned/,
-    );
-    expect(provisionScripts(f).length).toBeLessThanOrEqual(4);
+    await assert.rejects(provisionPod(podInputFor(f), f.deps), {
+      message: /kept changing while it was provisioned/,
+    });
+    assert.ok(provisionScripts(f).length <= 4);
   });
 
   it("the guard, executed: a record that is not the one expected stops the script before anything is staged", async () => {
     const f = await containerFake();
     await provisionPod(podInputFor(f), f.deps);
     const script = findScript(f, "pod-selected=");
-    expect(script).toContain("'absent'");
+    assert.ok(script.includes("'absent'"), script);
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-guard-"));
+    const dir = tempDir("pod-guard-");
     try {
       const root = path.join(dir, "opt");
       const live = path.join(root, "factory", "containers", "dev-alice");
@@ -128,10 +130,10 @@ describe("provision plans from the record the host holds under the flock", () =>
           env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
         },
       );
-      expect(r.status).toBe(0);
-      expect(r.stdout).toContain("pod-guard=changed");
-      expect(r.stdout).not.toContain("pod-selected=");
-      expect(fs.readdirSync(live).sort()).toEqual(before);
+      assert.equal(r.status, 0);
+      assert.ok(r.stdout.includes("pod-guard=changed"), r.stdout);
+      assert.ok(!r.stdout.includes("pod-selected="), r.stdout);
+      assert.deepEqual(fs.readdirSync(live).sort(), before);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -141,10 +143,11 @@ describe("provision plans from the record the host holds under the flock", () =>
 describe("the cron never rebuilds a pod a teardown or purge removed", () => {
   it("unattended provision of a pod whose record is gone is PodGoneError, and no script writes anything", async () => {
     const f = await containerFake({ goneProjects: ["dev-alice"] });
-    await expect(
+    await assert.rejects(
       provisionPod(podInputFor(f), f.deps, { unattended: true }),
-    ).rejects.toThrow(PodGoneError);
-    expect(provisionScripts(f)).toEqual([]);
+      PodGoneError,
+    );
+    assert.deepEqual(provisionScripts(f), []);
   });
 
   it("the pod is torn down AFTER the read and BEFORE the flock: the guard answers changed, the re-read finds nothing, the cron stops", async () => {
@@ -159,10 +162,11 @@ describe("the cron never rebuilds a pod a teardown or purge removed", () => {
         return "pod-guard=changed\n";
       },
     });
-    await expect(
+    await assert.rejects(
       provisionPod(podInputFor(f), f.deps, { unattended: true }),
-    ).rejects.toThrow(PodGoneError);
-    expect(provisionScripts(f)).toHaveLength(1);
+      PodGoneError,
+    );
+    assert.equal(provisionScripts(f).length, 1);
   });
 
   it("a developer's own provision after a teardown that ran meanwhile creates the pod (the verb was asked for)", async () => {
@@ -178,9 +182,9 @@ describe("the cron never rebuilds a pod a teardown or purge removed", () => {
       },
     });
     const r = await provisionPod(podInputFor(f), f.deps);
-    expect(provisionScripts(f)).toHaveLength(2);
-    expect(provisionScripts(f)[1]).toContain("'absent'");
-    expect(r.pod.members.length).toBeGreaterThan(0);
+    assert.equal(provisionScripts(f).length, 2);
+    assert.ok(provisionScripts(f)[1]?.includes("'absent'"));
+    assert.ok(r.pod.members.length > 0);
   });
 });
 
@@ -191,7 +195,7 @@ describe("a teardown keeps the record, marked, until everything it names is gone
     const teardown = findScript(f, "down --remove-orphans");
     const finish = f.sshScripts.at(-1)!.script;
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-down-"));
+    const dir = tempDir("pod-down-");
     try {
       const root = path.join(dir, "opt", "factory");
       const live = path.join(root, "containers", "dev-alice");
@@ -216,30 +220,31 @@ describe("a teardown keeps the record, marked, until everything it names is gone
         });
 
       // A finish script on an UNMARKED record (a pod provisioned again meanwhile) leaves it.
-      expect(run(finish).status).toBe(0);
-      expect(fs.existsSync(path.join(live, "container.json"))).toBe(true);
+      assert.equal(run(finish).status, 0);
+      assert.equal(fs.existsSync(path.join(live, "container.json")), true);
 
       const down = run(teardown);
-      expect(down.status).toBe(0);
+      assert.equal(down.status, 0);
       // The record the host held is printed, unmarked: the engine removes names from IT.
-      expect(down.stdout).toContain("pod-record-begin");
-      expect(down.stdout).toContain('"project":"dev-alice"');
-      expect(down.stdout).not.toContain("tearing-down");
+      assert.ok(down.stdout.includes("pod-record-begin"), down.stdout);
+      assert.ok(down.stdout.includes('"project":"dev-alice"'), down.stdout);
+      assert.ok(!down.stdout.includes("tearing-down"), down.stdout);
       // Everything but the record is gone; the record says what is happening.
-      expect(fs.readdirSync(live).sort()).toEqual(["container.json"]);
-      expect(
+      assert.deepEqual(fs.readdirSync(live).sort(), ["container.json"]);
+      assertParts(
         JSON.parse(fs.readFileSync(path.join(live, "container.json"), "utf8")),
-      ).toMatchObject({ v: 2, phase: "tearing-down", project: "dev-alice" });
+        { v: 2, phase: "tearing-down", project: "dev-alice" },
+      );
 
       // A teardown again (the next verb) resumes: same answer, same state.
-      expect(run(teardown).status).toBe(0);
-      expect(fs.readdirSync(live)).toEqual(["container.json"]);
+      assert.equal(run(teardown).status, 0);
+      assert.deepEqual(fs.readdirSync(live), ["container.json"]);
 
       // The names and the device are gone: the record goes, and the directory with it.
       const done = run(finish);
-      expect(done.status).toBe(0);
-      expect(done.stdout).toContain("pod-removed=1");
-      expect(fs.existsSync(live)).toBe(false);
+      assert.equal(done.status, 0);
+      assert.ok(done.stdout.includes("pod-removed=1"), done.stdout);
+      assert.equal(fs.existsSync(live), false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -255,8 +260,8 @@ describe("select and sync plan from the host's record like provision does", () =
       selectOutput: "selected acme/hello",
     });
     const r = await selectPod(podInputFor(f, { entry: "acme/hello" }), f.deps);
-    expect(r.member.plan.sshPort).toBe(2210);
-    expect(r.verify.frontDoor).toBe(2210);
+    assert.equal(r.member.plan.sshPort, 2210);
+    assert.equal(r.verify.frontDoor, 2210);
   });
 
   it("sync with a started on-demand member: its container is synced and the pod keeps its names", async () => {
@@ -268,37 +273,36 @@ describe("select and sync plan from the host's record like provision does", () =
     });
     const f = await containerFake({ hostRecord: record });
     const r = await syncPod(podInputFor(f, { entries }), f.deps);
-    expect(r.pod.members.map((m) => m.slug).sort()).toEqual([
+    assert.deepEqual(r.pod.members.map((m) => m.slug).sort(), [
       "acme/hello",
       "acme/other",
     ]);
     const script = findScript(f, "factory-sync");
-    expect(script).toContain("'dev-alice-hello-1'");
+    assert.ok(script.includes("'dev-alice-hello-1'"), script);
   });
 
   it("sync guards the record it planned from, under the pod's flock", async () => {
     const f = await containerFake({ hostRecord: await podRecordFixture() });
     await syncPod(podInputFor(f), f.deps);
     const script = findScript(f, "factory-sync");
-    expect(script).toContain("pod-guard=changed");
-    expect(script.indexOf("flock")).toBeLessThan(
-      script.indexOf("pod-guard=changed"),
-    );
+    assert.ok(script.includes("pod-guard=changed"), script);
+    assert.ok(script.indexOf("flock") < script.indexOf("pod-guard=changed"));
   });
 });
 
 describe("the verbs the pod's state does not allow are refused before anything changes", () => {
   it("select and sync on a pod with no record say so and run no script that changes the host", async () => {
     const f = await containerFake();
-    await expect(
+    await assert.rejects(
       selectPod(podInputFor(f, { entry: "acme/hello" }), f.deps),
-    ).rejects.toThrow("holds no pod record — run provision first");
-    await expect(syncPod(podInputFor(f), f.deps)).rejects.toThrow(
-      "holds no pod record — run provision first",
+      { message: /holds no pod record — run provision first/ },
     );
+    await assert.rejects(syncPod(podInputFor(f), f.deps), {
+      message: /holds no pod record — run provision first/,
+    });
     for (const s of f.sshScripts) {
-      expect(s.script).not.toContain("factory-pod-select");
-      expect(s.script).not.toContain("factory-sync");
+      assert.ok(!s.script.includes("factory-pod-select"), s.script);
+      assert.ok(!s.script.includes("factory-sync"), s.script);
     }
   });
 
@@ -307,13 +311,13 @@ describe("the verbs the pod's state does not allow are refused before anything c
       (r as { phase?: string }).phase = "tearing-down";
     });
     const f = await containerFake({ hostRecord: record });
-    await expect(provisionPod(podInputFor(f), f.deps)).rejects.toThrow(
-      /half torn down/,
-    );
-    await expect(syncPod(podInputFor(f), f.deps)).rejects.toThrow(
-      /half torn down/,
-    );
-    expect(provisionScripts(f)).toEqual([]);
+    await assert.rejects(provisionPod(podInputFor(f), f.deps), {
+      message: /half torn down/,
+    });
+    await assert.rejects(syncPod(podInputFor(f), f.deps), {
+      message: /half torn down/,
+    });
+    assert.deepEqual(provisionScripts(f), []);
   });
 
   it("teardown reads the record UNDER the flock: the teardown script prints it, and no earlier read stands in for it", async () => {
@@ -323,8 +327,8 @@ describe("the verbs the pod's state does not allow are refused before anything c
     const reads = f.sshScripts
       .map((s) => s.script)
       .filter((s) => s.includes("pod-record-begin"));
-    expect(reads).toHaveLength(1);
-    expect(reads[0]).toContain("flock");
-    expect(reads[0]).toContain("down --remove-orphans");
+    assert.equal(reads.length, 1);
+    assert.ok(reads[0]?.includes("flock"));
+    assert.ok(reads[0]?.includes("down --remove-orphans"));
   });
 });

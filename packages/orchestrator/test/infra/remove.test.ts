@@ -1,23 +1,24 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as path from "node:path";
-import type { InfraIo } from "../../src/infra/driver.js";
-import { exported, fakeInfra, memorySecrets } from "../helpers/fake-infra.js";
-import { RemovalRefusedError, removeStage } from "../../src/infra/remove.js";
-import { memoryOutputsStore } from "../helpers/memory-stores.js";
-import { openRepoInfra } from "../../src/infra/repo.js";
-import { fakeFetch, type Route } from "../helpers/fake-fetch.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import type { InfraIo } from "../../src/infra/driver.ts";
+import { exported, fakeInfra, memorySecrets } from "../helpers/fake-infra.ts";
+import { RemovalRefusedError, removeStage } from "../../src/infra/remove.ts";
+import { memoryOutputsStore } from "../helpers/memory-stores.ts";
+import { openRepoInfra } from "../../src/infra/repo.ts";
+import { fakeFetch, type Route } from "../helpers/fake-fetch.ts";
 
 /**
  * `orchestrator infra remove` empties a stage's buckets before it deletes the stage, so a stage that
  * holds objects is removed with nobody at the keyboard. The program and Cloudflare are faked.
  */
-const PREVIEW = path.join(__dirname, "fixtures", "preview.config.ts");
+const PREVIEW = path.join(import.meta.dirname, "fixtures", "preview.config.ts");
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const TOKEN = "state-token-value-123";
 const env = {
   REPLICATOR_STATE_TOKEN: TOKEN,
-  ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+  ORCHESTRATOR_WORKDIR: tempDir("wd-"),
 };
 
 const BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket";
@@ -135,30 +136,33 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
         log: (l) => lines.push(l),
       },
     );
-    expect(line).toBe(
+    assert.equal(
+      line,
       "fixture-app/pr-12 removed: 1 resource(s) deleted, none left",
     );
     // the bucket was read from the stage's own state, before anything was deleted
-    expect(b.verbs().indexOf("stack export")).toBeGreaterThan(-1);
-    expect(b.verbs().indexOf("stack export")).toBeLessThan(
-      b.verbs().indexOf("destroy"),
-    );
+    assert.ok(b.verbs().indexOf("stack export") > -1);
+    assert.ok(b.verbs().indexOf("stack export") < b.verbs().indexOf("destroy"));
     const s3 = cf.calls.filter((c) => c.url.includes("r2.cloudflarestorage"));
-    expect(s3.length).toBeGreaterThan(0);
-    expect(
+    assert.ok(s3.length > 0);
+    assert.equal(
       s3.every((c) => c.url.startsWith(`https://${ACCOUNT}.r2.cloud`)),
-    ).toBe(true);
-    expect(
+      true,
+    );
+    assert.equal(
       s3.some((c) => c.method === "POST" && c.body?.includes("<Key>a")),
-    ).toBe(true);
-    expect(s3.find((c) => c.method === "DELETE")!.url).toContain(
-      "/shop-pr-12/big?uploadId=u1",
+      true,
+    );
+    assert.ok(
+      s3
+        .find((c) => c.method === "DELETE")!
+        .url.includes("/shop-pr-12/big?uploadId=u1"),
     );
     // the S3 pair is derived from the state token: its id is the access key
-    expect(s3[0]!.headers.authorization).toContain("Credential=token-id/");
-    expect(lines.join("\n")).toContain("emptying the bucket shop-pr-12");
+    assert.ok(s3[0]!.headers.authorization?.includes("Credential=token-id/"));
+    assert.ok(lines.join("\n").includes("emptying the bucket shop-pr-12"));
     // the token is never in a line the verb printed
-    expect(lines.join("\n")).not.toContain(TOKEN);
+    assert.ok(!lines.join("\n").includes(TOKEN));
   });
 
   it("a stage with no bucket is removed with no request to Cloudflare", async () => {
@@ -177,8 +181,8 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
         fetch: cf.fetch,
       },
     );
-    expect(cf.calls).toEqual([]);
-    expect(b.verbs()).toContain("destroy");
+    assert.deepEqual(cf.calls, []);
+    assert.ok(b.verbs().includes("destroy"));
   });
 
   it("a token that gives no S3 credential is said so, and the removal goes on", async () => {
@@ -202,8 +206,8 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
         log: (l) => lines.push(l),
       },
     );
-    expect(lines.join("\n")).toMatch(/warning: .*shop-pr-12.* not emptied/);
-    expect(b.verbs()).toContain("destroy");
+    assert.match(lines.join("\n"), /warning: .*shop-pr-12.* not emptied/);
+    assert.ok(b.verbs().includes("destroy"));
   });
 
   it("a bucket the credential reached but could not be emptied stops the removal before anything is deleted", async () => {
@@ -218,10 +222,11 @@ describe("removeStage empties a bucket before the stage is deleted", () => {
           ? { status: 403, body: "<Error>AccessDenied</Error>" }
           : undefined,
     ]);
-    await expect(
+    await assert.rejects(
       removeStage(await open("pr-12", b.io), {}, { env, fetch: cf.fetch }),
-    ).rejects.toThrow(/R2 list failed \(403\)/);
-    expect(b.verbs()).not.toContain("destroy");
+      { message: /R2 list failed \(403\)/ },
+    );
+    assert.ok(!b.verbs().includes("destroy"));
   });
 });
 
@@ -261,12 +266,13 @@ describe("removed means gone", () => {
       { confirm },
       { env, fetch: cf.fetch, log: (l) => lines.push(l) },
     );
-    expect(b.cloud()).toEqual([]);
-    expect(deployments).toEqual(["live"]);
-    expect(line).toBe(
+    assert.deepEqual(b.cloud(), []);
+    assert.deepEqual(deployments, ["live"]);
+    assert.equal(
+      line,
       "fixture-app/production removed: 2 resource(s) deleted, none left",
     );
-    expect(b.verbs()).toEqual([
+    assert.deepEqual(b.verbs(), [
       "stack export",
       "refresh",
       "stack export",
@@ -276,8 +282,33 @@ describe("removed means gone", () => {
       "destroy",
       "stack export",
     ]);
-    expect(lines.join("\n")).toMatch(/stored secrets .* are kept/);
-    expect(lines.join("\n")).toMatch(/still declares production/);
+    assert.match(lines.join("\n"), /stored secrets .* are kept/);
+    assert.match(lines.join("\n"), /still declares production/);
+  });
+
+  it("the mail records of a domain stay, because deleting them turns mail off for the whole zone", async () => {
+    const type = "cloudflare:index/emailRoutingDns:EmailRoutingDns";
+    const mail = {
+      urn: `urn:pulumi:production::fixture-app::${type}::mail-inbound-dns`,
+      type,
+      outputs: { name: "in.example.com" },
+    };
+    // With the marks the component sets, and with none: a state from elsewhere is held to the same.
+    for (const marks of [{ protect: true, retainOnDelete: true }, {}]) {
+      const b = program([bucket("shop"), { ...mail, ...marks }]);
+      const lines: string[] = [];
+      const line = await removeStage(
+        await open("production", b.io),
+        { confirm },
+        { env, fetch: cloudflare().fetch, log: (l) => lines.push(l) },
+      );
+      assert.deepEqual(b.cloud(), [mail.urn]);
+      assert.ok(line.includes("1 resource(s) deleted, none left"), line);
+      assert.match(
+        lines.join("\n"),
+        /kept the mail records of in\.example\.com/,
+      );
+    }
   });
 
   it("a resource someone already deleted by hand does not stop the removal", async () => {
@@ -290,10 +321,13 @@ describe("removed means gone", () => {
       { confirm },
       { env, fetch: cf.fetch, log: (l) => lines.push(l) },
     );
-    expect(line).toContain("1 resource(s) deleted, none left");
-    expect(lines).toContain("1 resource(s) were already gone");
+    assert.ok(line.includes("1 resource(s) deleted, none left"), line);
+    assert.ok(lines.includes("1 resource(s) were already gone"));
     // a bucket that is gone is not emptied
-    expect(cf.calls.some((c) => c.url.includes("r2.cloudflare"))).toBe(false);
+    assert.equal(
+      cf.calls.some((c) => c.url.includes("r2.cloudflare")),
+      false,
+    );
   });
 
   it("without the exact confirmation it lists what would go and changes nothing", async () => {
@@ -305,31 +339,33 @@ describe("removed means gone", () => {
         { confirm: typed },
         { env, fetch: cf.fetch },
       );
-      await expect(failed).rejects.toThrow(RemovalRefusedError);
-      await expect(failed).rejects.toThrow(
-        /holds 2 resource\(s\)[^]*R2Bucket shop[^]*PagesProject site[^]*--confirm "remove production"/,
-      );
-      expect(cf.calls).toEqual([]);
-      expect(b.verbs()).not.toContain("refresh");
-      expect(b.verbs()).not.toContain("stack import");
-      expect(b.verbs()).not.toContain("destroy");
+      await assert.rejects(failed, RemovalRefusedError);
+      await assert.rejects(failed, {
+        message:
+          /holds 2 resource\(s\)[^]*R2Bucket shop[^]*PagesProject site[^]*--confirm "remove production"/,
+      });
+      assert.deepEqual(cf.calls, []);
+      assert.ok(!b.verbs().includes("refresh"));
+      assert.ok(!b.verbs().includes("stack import"));
+      assert.ok(!b.verbs().includes("destroy"));
     }
   });
 
   it("a kind the organisation protects stops the removal, confirmed or not", async () => {
     const b = program(production());
-    await expect(
+    await assert.rejects(
       removeStage(await open("production", b.io), {
         confirm,
         policy: { protectedKinds: ["bucket"] },
       }),
-    ).rejects.toThrow(/protected-kind[^]*shop/);
-    expect(b.verbs()).not.toContain("destroy");
+      { message: /protected-kind[^]*shop/ },
+    );
+    assert.ok(!b.verbs().includes("destroy"));
   });
 
   it("a resource the state still holds afterwards is a failure that names it", async () => {
     const b = program([bucket("shop-pr-12")], { stuck: true });
-    await expect(
+    await assert.rejects(
       removeStage(
         await open("pr-12", b.io),
         {},
@@ -338,7 +374,8 @@ describe("removed means gone", () => {
           fetch: cloudflare().fetch,
         },
       ),
-    ).rejects.toThrow(/not gone: 1 resource\(s\) are left[^]*shop-pr-12/);
+      { message: /not gone: 1 resource\(s\) are left[^]*shop-pr-12/ },
+    );
   });
 
   it("deletes the stage's own stored secrets only when asked, never the shared ones", async () => {
@@ -354,7 +391,7 @@ describe("removed means gone", () => {
         { confirm, withSecrets },
         { env, fetch: cloudflare(site(["live"])).fetch },
       );
-      expect(b.values.stages).toEqual({
+      assert.deepEqual(b.values.stages, {
         _fallback: { SharedKey: "a" },
         production: withSecrets ? {} : { OwnKey: "b" },
       });

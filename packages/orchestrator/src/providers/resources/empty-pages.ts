@@ -1,4 +1,4 @@
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
 
 /**
  * Delete a Pages project's deployments, all but the live one (Cloudflare keeps that until the

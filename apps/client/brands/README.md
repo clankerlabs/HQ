@@ -45,7 +45,7 @@ The shape is set once: `--label-case` and `--label-tracking` (how a label, a but
 `--font-label`, and the radii. A font a pack names but does not ship falls back to the device's; a font it ships
 goes in `public/` and is declared with `@font-face` (the app's content security policy allows no font host).
 
-These may be left out (`src/brand-defaults.css` holds what the app wears then: square, with `// ` before a
+These may be left out (`src/app/brand-defaults.css` holds what the app wears then: square, with `// ` before a
 section's name):
 
 | Token                                    | What it sets                                                               |

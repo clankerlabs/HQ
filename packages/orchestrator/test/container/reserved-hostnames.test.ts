@@ -1,18 +1,20 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   planContainer,
   planPod,
   ReservedHostnameError,
-} from "../../src/plan.js";
-import { fleetCrossCheck } from "../../src/validate.js";
+} from "../../src/plan/plan.ts";
+import { fleetCrossCheck } from "../../src/validate/validate.ts";
 import {
   publishContainerDns,
   removeContainerDns,
-} from "../../src/container/dns.js";
-import type { HostSpec } from "../../src/schema/host.js";
-import type { FleetRead } from "../../src/fleet/read.js";
-import { fakeFetch } from "../helpers/fake-fetch.js";
-import { memberFile, podRead } from "../helpers/pod-read.js";
-import { CONTAINER_SECRETS, loadInput } from "./helpers.js";
+} from "../../src/container/dns.ts";
+import type { HostSpec } from "../../src/schema/host.ts";
+import type { FleetRead } from "../../src/fleet/read.ts";
+import { fakeFetch } from "../helpers/fake-fetch.ts";
+import { memberFile, podRead } from "../helpers/pod-read.ts";
+import { CONTAINER_SECRETS, loadInput } from "./helpers.ts";
 
 /**
  * The host's own hostnames (the gateway's) are RESERVED. A manifest that
@@ -42,23 +44,27 @@ describe("reserved hostnames (R1)", () => {
   it("planContainer refuses a container whose rendered hostname is the gateway's — any verb, any case", async () => {
     const input = await loadInput("engineer", "alice");
     const spec = withGateway(input.spec, "DEV-ALICE.acme.example");
-    expect(() =>
-      planContainer(input.manifest, spec, "alice", input.zone),
-    ).toThrow(ReservedHostnameError);
-    expect(() =>
-      planContainer(input.manifest, spec, "alice", input.zone),
-    ).toThrow(
-      "hostname `dev-alice.acme.example` is reserved by host `acme-hel1` (its gateway)",
+    assert.throws(
+      () => planContainer(input.manifest, spec, "alice", input.zone),
+      ReservedHostnameError,
+    );
+    assert.throws(
+      () => planContainer(input.manifest, spec, "alice", input.zone),
+      {
+        message:
+          /hostname `dev-alice\.acme\.example` is reserved by host `acme-hel1` \(its gateway\)/,
+      },
     );
     // A port hostname collides too.
     const port = withGateway(input.spec, "marketplace-dev-alice.acme.example");
-    expect(() =>
-      planContainer(input.manifest, port, "alice", input.zone),
-    ).toThrow(ReservedHostnameError);
+    assert.throws(
+      () => planContainer(input.manifest, port, "alice", input.zone),
+      ReservedHostnameError,
+    );
     // Another user is unaffected.
-    expect(() =>
+    assert.doesNotThrow(() =>
       planContainer(input.manifest, spec, "bob", input.zone),
-    ).not.toThrow();
+    );
   });
 
   it("the DNS publisher and remover refuse a reserved name BEFORE any API call", async () => {
@@ -74,9 +80,9 @@ describe("reserved hostnames (R1)", () => {
       fetch,
       log: () => {},
     };
-    await expect(publishContainerDns(c)).rejects.toThrow(ReservedHostnameError);
-    await expect(removeContainerDns(c)).rejects.toThrow(ReservedHostnameError);
-    expect(calls).toEqual([]);
+    await assert.rejects(publishContainerDns(c), ReservedHostnameError);
+    await assert.rejects(removeContainerDns(c), ReservedHostnameError);
+    assert.deepEqual(calls, []);
   });
 
   it("a POD-LESS fleet WARNS on two entries that render the same name for one user (one domain per developer; provision enforces it) and attributes per-repo errors", async () => {
@@ -99,12 +105,13 @@ describe("reserved hostnames (R1)", () => {
     };
     const warnings: string[] = [];
     const errors = fleetCrossCheck(read, warnings);
-    expect(errors).toEqual([]);
-    expect(
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
       warnings.filter((w) => w.includes("one domain per developer")),
-    ).toEqual([
-      "acme/other: hostnames.default `dev-{user}.{zone}` is also acme/app's — one developer holds ONE of these two on host `acme-hel1` (one domain per developer); provisioning the second refuses until the first is torn down",
-    ]);
+      [
+        "acme/other: hostnames.default `dev-{user}.{zone}` is also acme/app's — one developer holds ONE of these two on host `acme-hel1` (one domain per developer); provisioning the second refuses until the first is torn down",
+      ],
+    );
     // Distinct templates pass; a per-repo crossCheck error is attributed.
     const other = structuredClone(input.manifest);
     other.hostnames.default = "{user}-{repo}.{zone}";
@@ -115,7 +122,7 @@ describe("reserved hostnames (R1)", () => {
       { ...read, repos: [entry("acme/app"), entry("acme/other", other)] },
       warnings,
     );
-    expect(errors2).toEqual([
+    assert.deepEqual(errors2, [
       "acme/other: hostnames.zone: `nowhere.example` is not one of host `acme-hel1`'s dns.zones [acme.example]",
     ]);
   });
@@ -151,17 +158,25 @@ describe("the pod fleet", () => {
         { slug: "acme/docs" },
       ]),
     );
-    expect(r.errors).toEqual([]);
-    expect(r.warnings.filter((w) => w.includes("one domain"))).toEqual([]);
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(
+      r.warnings.filter((w) => w.includes("one domain")),
+      [],
+    );
     // Only what each image earns alone.
-    expect(r.warnings).toEqual([
-      expect.stringContaining(
+    assert.equal(r.warnings.length, 2);
+    assert.ok(
+      r.warnings[0]!.includes(
         "acme/web: image.ref `ghcr.io/acme/web:factory` has no pull token",
       ),
-      expect.stringContaining(
+      r.warnings[0]!,
+    );
+    assert.ok(
+      r.warnings[1]!.includes(
         "acme/api: image.ref `ghcr.io/acme/api:factory` has no pull token",
       ),
-    ]);
+      r.warnings[1]!,
+    );
   });
 
   it("refuses `services.postgres` in two members, `services.redis` in two, and `services.s3` in two; one each passes", () => {
@@ -181,7 +196,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: api({}, all) },
       ]),
     );
-    expect(both.errors).toEqual([
+    assert.deepEqual(both.errors, [
       "`services.postgres` is on in 2 members [acme/web, acme/api] on port 5432 — the pod is one network namespace, so each member's Postgres needs its own port: set `services.postgres.port` in all but one (the default is 5432)",
       "`services.redis` is on in 2 members [acme/web, acme/api] — the pod is one network namespace and the sidecars bind 6379/8079, so ONE member per pod may run it",
       "`services.s3` is on in 2 members [acme/web, acme/api] — the pod is one network namespace and the object store binds 9000, so ONE member per pod may run it",
@@ -195,7 +210,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: api({}, rd) },
       ]),
     );
-    expect(one.errors).toEqual([]);
+    assert.deepEqual(one.errors, []);
   });
 
   it("two members may each run Postgres when each has its own port; a port another service holds is refused", () => {
@@ -214,7 +229,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: api({}, pgAt(5433)) },
       ]),
     );
-    expect(ok.errors).toEqual([]);
+    assert.deepEqual(ok.errors, []);
     // the same non-default port twice
     const twice = check(
       podRead([
@@ -222,7 +237,8 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: api({}, pgAt(5433)) },
       ]),
     );
-    expect(twice.errors).toEqual([expect.stringContaining("on port 5433")]);
+    assert.equal(twice.errors.length, 1);
+    assert.ok(twice.errors[0]!.includes("on port 5433"), twice.errors[0]!);
     // a port the pod's own services bind
     const fixed = check(
       podRead([
@@ -230,9 +246,11 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: api({}, pgAt(6379)) },
       ]),
     );
-    expect(fixed.errors).toEqual([
-      expect.stringContaining("is the container-local Redis"),
-    ]);
+    assert.equal(fixed.errors.length, 1);
+    assert.ok(
+      fixed.errors[0]!.includes("is the container-local Redis"),
+      fixed.errors[0]!,
+    );
   });
 
   it("with siblings on, every member must declare ONE `repo.user` (a shared tree needs one uid); with siblings off two users pass", () => {
@@ -253,10 +271,10 @@ describe("the pod fleet", () => {
       api2.devcontainer.manifest.repo.user = "svc";
       return check(read).errors;
     };
-    expect(twoUsers(true)).toEqual([
+    assert.deepEqual(twoUsers(true), [
       "`pod.siblings` mounts every member's checkout in every member, which needs ONE user across the pod — the members declare `developer` (acme/web) and `svc` (acme/api); align `remoteUser`, or set `pod.siblings: false`",
     ]);
-    expect(twoUsers(false)).toEqual([]);
+    assert.deepEqual(twoUsers(false), []);
   });
 
   it("refuses a public port NAME declared by two members — its hostname routes for every member at once; private or default ports may share a label", () => {
@@ -284,7 +302,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: withDocs(4500) },
       ]),
     );
-    expect(r.errors).toEqual([
+    assert.deepEqual(r.errors, [
       "acme/api: public port name `docs` is also acme/web's — every member's port hostnames route at once (`docs-…` would be two members' name), so a public port name belongs to ONE member of a pod; relabel one",
     ]);
     // A private port by the same label is nobody's hostname.
@@ -300,14 +318,15 @@ describe("the pod fleet", () => {
       },
       { ports: { web: { public: true, auth: "none", default: true } } },
     );
-    expect(
+    assert.deepEqual(
       check(
         podRead([
           { slug: "acme/web", text: withDocs(4400) },
           { slug: "acme/api", text: priv },
         ]),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("refuses a port NUMBER declared by two members — public, path-routed or private alike; disjoint ports pass", () => {
@@ -335,7 +354,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: priv(4000, "api") },
       ]),
     );
-    expect(r.errors).toEqual([
+    assert.deepEqual(r.errors, [
       "acme/api: port 9229 (`debug`) is also declared by acme/web — the members of a pod share one network namespace, so every declared port number must be unique across the fleet (public, path-routed and private alike)",
     ]);
     const same = check(
@@ -344,19 +363,22 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: memberFile(3000, "api") },
       ]),
     );
-    expect(same.errors).toEqual([
-      expect.stringContaining(
+    assert.equal(same.errors.length, 1);
+    assert.ok(
+      same.errors[0]!.includes(
         "acme/api: port 3000 (`api`) is also declared by acme/web",
       ),
-    ]);
-    expect(
+      same.errors[0]!,
+    );
+    assert.deepEqual(
       check(
         podRead([
           { slug: "acme/web", text: web() },
           { slug: "acme/api", text: api() },
         ]),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("refuses a declared port equal to a member's ssh port, and an ssh port on 22 / 5432 / 6379 / 8079 / 9000", () => {
@@ -366,7 +388,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: memberFile(2201, "api") },
       ]),
     );
-    expect(r.errors).toEqual([
+    assert.deepEqual(r.errors, [
       "acme/api: port 2201 is acme/web's ssh port in the pod — declare another port or pin `pod.sshPort` elsewhere",
     ]);
     for (const [port, what] of [
@@ -379,19 +401,21 @@ describe("the pod fleet", () => {
       const bad = check(
         podRead([{ slug: "acme/web", text: web(), sshPort: port }]),
       );
-      expect(bad.errors).toEqual([
+      assert.deepEqual(bad.errors, [
         `acme/web: \`pod.sshPort: ${port}\` is ${what} — pick another port (the positional default is 2200 + the entry's position)`,
       ]);
     }
-    expect(
+    assert.deepEqual(
       check(podRead([{ slug: "acme/web", text: web(), sshPort: 2300 }])).errors,
-    ).toEqual([]);
+      [],
+    );
     // 9001 is NOT reserved: it was MinIO's console listener, and
     // the gateway that replaced the store binds one port. A reservation with
     // nothing behind it is a refusal a developer cannot act on.
-    expect(
+    assert.deepEqual(
       check(podRead([{ slug: "acme/web", text: web(), sshPort: 9001 }])).errors,
-    ).toEqual([]);
+      [],
+    );
     // An APP port on a fixed port is refused too — except the port that
     // publishes the member's own object store.
     const onStore = (extra: Record<string, unknown>) =>
@@ -413,12 +437,13 @@ describe("the pod fleet", () => {
           ...extra,
         },
       );
-    expect(
+    assert.deepEqual(
       check(podRead([{ slug: "acme/web", text: onStore({}) }])).errors,
-    ).toEqual([
-      "acme/web: port 9000 (`s3`) is the container-local object store — the members of a pod share one network namespace; declare another port",
-    ]);
-    expect(
+      [
+        "acme/web: port 9000 (`s3`) is the container-local object store — the members of a pod share one network namespace; declare another port",
+      ],
+    );
+    assert.deepEqual(
       check(
         podRead([
           {
@@ -431,7 +456,8 @@ describe("the pod fleet", () => {
           },
         ]),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
     // Two members on one ssh port (a hand-built read; the schema refuses it too).
     const dup = check(
       podRead([
@@ -439,7 +465,7 @@ describe("the pod fleet", () => {
         { slug: "acme/api", text: api(), sshPort: 2300 },
       ]),
     );
-    expect(dup.errors).toEqual([
+    assert.deepEqual(dup.errors, [
       "acme/api: ssh port 2300 is also acme/web's — every member of a pod has its own sshd port",
     ]);
   });
@@ -448,45 +474,55 @@ describe("the pod fleet", () => {
     const named = (name: string, port: number, label: string) =>
       memberFile(port, label, {}, { repo: { name } });
     const reserved = check(podRead([{ slug: "acme/net", text: web() }]));
-    expect(reserved.errors).toEqual([
+    assert.deepEqual(reserved.errors, [
       "acme/net: service `net` is reserved in a pod (`net`, `redis`, `redis-rest`, `s3`, `s3-init`, `routes`, `egress` are the pod's own services) — set `customizations.orchestrator.repo.name` to another name",
     ]);
-    expect(
-      check(podRead([{ slug: "acme/redis-rest", text: web() }])).errors[0],
-    ).toContain("service `redis-rest` is reserved in a pod");
-    expect(
-      check(podRead([{ slug: "acme/s3-init", text: web() }])).errors[0],
-    ).toContain("service `s3-init` is reserved in a pod");
+    assert.ok(
+      check(
+        podRead([{ slug: "acme/redis-rest", text: web() }]),
+      ).errors[0]?.includes("service `redis-rest` is reserved in a pod"),
+    );
+    assert.ok(
+      check(
+        podRead([{ slug: "acme/s3-init", text: web() }]),
+      ).errors[0]?.includes("service `s3-init` is reserved in a pod"),
+    );
     // `routes` is the pod's pre-rendered routes DIRECTORY (`<dir>/routes/`
     // beside `<dir>/<svc>/`): a member by that name would share it.
-    expect(
-      check(podRead([{ slug: "acme/routes", text: web() }])).errors[0],
-    ).toContain("service `routes` is reserved in a pod");
+    assert.ok(
+      check(
+        podRead([{ slug: "acme/routes", text: web() }]),
+      ).errors[0]?.includes("service `routes` is reserved in a pod"),
+    );
     // The shared root's own files: a WORKSPACE named like one
     // (a repository called `AGENTS.md` or `.claude` is a legal name at the
     // forge; the clone dir is the name lower-cased) would be mounted over
     // it — refused by name. A member's `repo.name` is a slug and cannot
     // spell these at all.
-    expect(
+    assert.ok(
       check(
         podRead([
           { slug: "acme/web", text: web() },
           { slug: "acme/AGENTS.md" },
         ]),
-      ).errors[0],
-    ).toContain("workspace `agents.md` is a file of the pod's shared root");
-    expect(
+      ).errors[0]?.includes(
+        "workspace `agents.md` is a file of the pod's shared root",
+      ),
+    );
+    assert.ok(
       check(
         podRead([{ slug: "acme/web", text: web() }, { slug: "acme/.claude" }]),
-      ).errors[0],
-    ).toContain("workspace `.claude` is a file of the pod's shared root");
-    expect(
+      ).errors[0]?.includes(
+        "workspace `.claude` is a file of the pod's shared root",
+      ),
+    );
+    assert.ok(
       check(
         podRead([{ slug: "acme/routes" }, { slug: "acme/web", text: web() }]),
-      ).errors[0],
-    ).toContain("workspace `routes` is reserved in a pod");
+      ).errors[0]?.includes("workspace `routes` is reserved in a pod"),
+    );
     const digits = check(podRead([{ slug: "acme/2024", text: web() }]));
-    expect(digits.errors).toEqual([
+    assert.deepEqual(digits.errors, [
       "acme/2024: service `2024` is all digits — compose would read it as a number; set `customizations.orchestrator.repo.name`",
     ]);
     const dup = check(
@@ -495,7 +531,7 @@ describe("the pod fleet", () => {
         { slug: "other/web", text: api() },
       ]),
     );
-    expect(dup.errors).toEqual([
+    assert.deepEqual(dup.errors, [
       "other/web: service `web` is also acme/web's — every member and workspace of a pod has its own name (`customizations.orchestrator.repo.name` on a member)",
     ]);
     const ws = check(
@@ -504,7 +540,7 @@ describe("the pod fleet", () => {
         { slug: "docs/Web" }, // a workspace: its name is the url's last segment, lower-cased
       ]),
     );
-    expect(ws.errors).toEqual([
+    assert.deepEqual(ws.errors, [
       "docs/Web: workspace `web` is also acme/web's — every member and workspace of a pod has its own name (`customizations.orchestrator.repo.name` on a member)",
     ]);
     // A service named like another member's PUBLIC port.
@@ -533,16 +569,17 @@ describe("the pod fleet", () => {
         { slug: "acme/marketplace", text: api() },
       ]),
     );
-    expect(clash.errors).toEqual([
+    assert.deepEqual(clash.errors, [
       "acme/marketplace: the name `marketplace` is also a public port's name (acme/web's) — a member's service name and a public port's name share one label space in the pod's routes; rename one (`customizations.orchestrator.repo.name`, or the port's label)",
     ]);
     // Positive controls: a renamed member, a private port of the same name.
-    expect(
+    assert.deepEqual(
       check(
         podRead([{ slug: "acme/net", text: named("network", 3000, "web") }]),
       ).errors,
-    ).toEqual([]);
-    expect(
+      [],
+    );
+    assert.deepEqual(
       check(
         podRead([
           {
@@ -568,7 +605,8 @@ describe("the pod fleet", () => {
           { slug: "acme/api", text: api() },
         ]),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("refuses a member whose file DECLARES hostnames different from the pod's; an absent block (the reader's default) and an equal one pass", () => {
@@ -588,7 +626,7 @@ describe("the pod fleet", () => {
         },
       ]),
     );
-    expect(declared.errors).toEqual([
+    assert.deepEqual(declared.errors, [
       "acme/web: its dev-container file declares `hostnames.default: {user}-{repo}.{zone}` (the pod's: `dev-{user}.{zone}`), `hostnames.port: {port}-{user}-{repo}.{zone}` (the pod's: `{port}-dev-{user}.{zone}`) — in a pod the fleet's `pod.hostnames` name every member (the selected repo answers at the apex); remove the block from `customizations.orchestrator` or match the pod's",
     ]);
     const zone = check(
@@ -599,7 +637,7 @@ describe("the pod fleet", () => {
         },
       ]),
     );
-    expect(zone.errors).toEqual([]);
+    assert.deepEqual(zone.errors, []);
     const otherZone = check(
       podRead([
         {
@@ -608,20 +646,26 @@ describe("the pod fleet", () => {
         },
       ]),
     );
-    expect(otherZone.errors).toEqual([
-      expect.stringContaining(
+    assert.equal(otherZone.errors.length, 2);
+    assert.ok(
+      otherZone.errors[0]!.includes(
         "acme/web: hostnames.zone: `nowhere.example` is not one of host",
       ),
-      expect.stringContaining(
+      otherZone.errors[0]!,
+    );
+    assert.ok(
+      otherZone.errors[1]!.includes(
         "acme/web: its dev-container file declares `hostnames.zone: nowhere.example` (the pod's: `acme.example`)",
       ),
-    ]);
+      otherZone.errors[1]!,
+    );
     // Absent: the reader fills `{user}-{repo}` and the pod's templates win — no error.
-    expect(check(podRead([{ slug: "acme/web", text: web() }])).errors).toEqual(
+    assert.deepEqual(
+      check(podRead([{ slug: "acme/web", text: web() }])).errors,
       [],
     );
     // Declared and equal to the pod's: fine (the dogfood files do this).
-    expect(
+    assert.deepEqual(
       check(
         podRead([
           {
@@ -638,9 +682,10 @@ describe("the pod fleet", () => {
           },
         ]),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
     // Declared and equal to CUSTOM pod templates: fine too.
-    expect(
+    assert.deepEqual(
       check(
         podRead(
           [
@@ -659,7 +704,8 @@ describe("the pod fleet", () => {
           },
         ),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("`pod.default` naming a workspace is refused (the schema refuses it first; the pure check does too)", () => {
@@ -668,16 +714,17 @@ describe("the pod fleet", () => {
         pod: { default: "acme/docs" },
       }),
     );
-    expect(r.errors).toEqual([
+    assert.deepEqual(r.errors, [
       "`pod.default` names `acme/docs`, a workspace entry — a workspace has no container to show; name a container entry",
     ]);
-    expect(
+    assert.deepEqual(
       check(
         podRead([{ slug: "acme/web", text: web() }, { slug: "acme/docs" }], {
           pod: { default: "acme/web" },
         }),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("WARNS on `features.innerDocker` (no inner Docker in a pod) and on the summed hostRequirements over the host; per-member requirements still refuse alone", () => {
@@ -696,20 +743,25 @@ describe("the pod fleet", () => {
         },
       ]),
     );
-    expect(r.errors).toEqual([]);
-    expect(r.warnings).toEqual([
-      expect.stringContaining("acme/web: image.ref"),
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.warnings.length, 4);
+    assert.ok(r.warnings[0]!.includes("acme/web: image.ref"), r.warnings[0]!);
+    assert.equal(
+      r.warnings[1]!,
       "acme/web: `features.innerDocker` is unavailable in a pod (one shared network namespace, no nested runtime) — the member runs without inner Docker",
-      expect.stringContaining("acme/api: image.ref"),
+    );
+    assert.ok(r.warnings[2]!.includes("acme/api: image.ref"), r.warnings[2]!);
+    assert.equal(
+      r.warnings[3]!,
       "the pod's members [acme/web, acme/api] together ask for 3 vCPU (host: 2), 5gb memory (host: 4gb) — more than host `acme-hel1`'s `cpx22`; every member runs at once, so a developer's pod may not fit: pick a bigger server type or lower a member's `hostRequirements`",
-    ]);
+    );
     // Each member alone is still checked: one that exceeds the host by itself is an ERROR.
     const alone = check(
       podRead([
         { slug: "acme/web", text: web({ hostRequirements: { cpus: 64 } }) },
       ]),
     );
-    expect(alone.errors).toEqual([
+    assert.deepEqual(alone.errors, [
       "acme/web: `hostRequirements.cpus: 64` exceeds host `acme-hel1`'s `cpx22` (2 vCPU) — pick a host that fits, or lower the requirement",
     ]);
     // Fits: no warning at all beyond the images'.
@@ -725,7 +777,10 @@ describe("the pod fleet", () => {
         },
       ]),
     );
-    expect(fits.warnings.filter((w) => !w.includes("pull token"))).toEqual([]);
+    assert.deepEqual(
+      fits.warnings.filter((w) => !w.includes("pull token")),
+      [],
+    );
   });
 
   it("an unreadable member is the fleet's error by repo; the other members are still checked", () => {
@@ -741,12 +796,11 @@ describe("the pod fleet", () => {
       warnings: [],
     };
     const r = check(read);
-    expect(r.errors).toEqual([
+    assert.deepEqual(r.errors, [
       "fleet repo `acme/web`: no `.devcontainer/devcontainer.json` at ref `main`",
     ]);
-    expect(r.warnings).toEqual([
-      expect.stringContaining("acme/api: image.ref"),
-    ]);
+    assert.equal(r.warnings.length, 1);
+    assert.ok(r.warnings[0]!.includes("acme/api: image.ref"), r.warnings[0]!);
   });
 
   it("R1 over the union: a non-selected member's port name that is the gateway's is refused by planPod", () => {
@@ -777,12 +831,13 @@ describe("the pod fleet", () => {
       { pod: { default: "acme/web" } },
     );
     const spec = withGateway(read.host.spec, "gateway-dev-alice.acme.example");
-    expect(() => planPod(read, "alice", spec)).toThrow(ReservedHostnameError);
-    expect(() => planPod(read, "alice", spec)).toThrow(
-      "hostname `gateway-dev-alice.acme.example` is reserved by host `acme-hel1` (its gateway)",
-    );
-    expect(() => planPod(read, "bob", spec)).not.toThrow();
-    expect(planPod(read, "alice", read.host.spec).hostnames).toEqual([
+    assert.throws(() => planPod(read, "alice", spec), ReservedHostnameError);
+    assert.throws(() => planPod(read, "alice", spec), {
+      message:
+        /hostname `gateway-dev-alice\.acme\.example` is reserved by host `acme-hel1` \(its gateway\)/,
+    });
+    assert.doesNotThrow(() => planPod(read, "bob", spec));
+    assert.deepEqual(planPod(read, "alice", read.host.spec).hostnames, [
       "dev-alice.acme.example",
       "gateway-dev-alice.acme.example",
     ]);
@@ -831,61 +886,67 @@ describe("no public pod hostname without the sign-in gate", () => {
         { slug: "acme/api", text: gatedMember(4000, "api") },
       ]),
     );
-    expect(r.errors).toEqual([
-      expect.stringMatching(
-        /^acme\/web: host `acme-hel1` has no `gateway:` block, so ports \[web, admin\] would be public with no sign-in/,
-      ),
-      expect.stringMatching(
-        /^acme\/api: host `acme-hel1` has no `gateway:` block, so port \[api\] would be public/,
-      ),
-    ]);
-    expect(r.errors[0]).toContain("Add a `gateway:` block");
-    expect(r.errors[0]).toContain("`auth: none`");
+    assert.equal(r.errors.length, 2);
+    assert.match(
+      r.errors[0]!,
+      /^acme\/web: host `acme-hel1` has no `gateway:` block, so ports \[web, admin\] would be public with no sign-in/,
+    );
+    assert.match(
+      r.errors[1]!,
+      /^acme\/api: host `acme-hel1` has no `gateway:` block, so port \[api\] would be public/,
+    );
+    assert.ok(r.errors[0]?.includes("Add a `gateway:` block"));
+    assert.ok(r.errors[0]?.includes("`auth: none`"));
   });
 
   it("positive controls: `auth: none` publishes deliberately; a host WITH a gateway gates the default; `ingress: none` has no public hostname to open", () => {
     // memberFile's own port is `auth: none`.
-    expect(
+    assert.deepEqual(
       check(podRead([{ slug: "acme/web", text: memberFile(3000, "web") }]))
         .errors,
-    ).toEqual([]);
+      [],
+    );
     const host = withGateway(
       podRead([{ slug: "acme/web", text: gatedMember(3000, "web") }]).host.spec,
       "api.acme.example",
     );
-    expect(
+    assert.deepEqual(
       check(
         podRead([{ slug: "acme/web", text: gatedMember(3000, "web") }], {
           host,
         }),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
     const tailnetOnly = {
       ...host,
       gateway: undefined,
       ingress: { provider: "none" },
     } as HostSpec;
-    expect(
+    assert.deepEqual(
       check(
         podRead([{ slug: "acme/web", text: gatedMember(3000, "web") }], {
           host: tailnetOnly,
         }),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("provisionPod refuses the same pod before anything on the host changes", async () => {
-    const { containerFake, podInputFor } = await import("./helpers.js");
-    const { provisionPod } = await import("../../src/container/lifecycle.js");
+    const { containerFake, podInputFor } = await import("./helpers.ts");
+    const { provisionPod } = await import(
+      "../../src/container/pod-provision.ts"
+    );
     const f = await containerFake();
     const input = podInputFor(f);
     // The read admitted it (`auth: none`); strip it after the fact, as a
     // caller that never validated could hand the verb.
     for (const m of input.members)
       for (const p of m.manifest.ports) delete p.auth;
-    await expect(provisionPod(input, f.deps)).rejects.toThrow(
-      /has no `gateway:` block, so ports? \[acme\/(hello|other):/,
-    );
-    expect(f.sshScripts).toEqual([]);
+    await assert.rejects(provisionPod(input, f.deps), {
+      message: /has no `gateway:` block, so ports? \[acme\/(hello|other):/,
+    });
+    assert.deepEqual(f.sshScripts, []);
   });
 });

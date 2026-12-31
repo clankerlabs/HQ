@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   EnvValue,
   GitRef,
@@ -8,7 +10,7 @@ import {
   RelativePath,
   UrlPath,
   traefikToken,
-} from "../src/schema/safe.js";
+} from "../src/schema/safe.ts";
 
 /**
  * The `safe` schema module: what text a repository's file may hand to something the
@@ -36,9 +38,9 @@ const table = (
   refused: string[],
 ) => {
   for (const v of ok)
-    expect({ v, ok: schema.safeParse(v).success }).toEqual({ v, ok: true });
+    assert.deepEqual({ v, ok: schema.safeParse(v).success }, { v, ok: true });
   for (const v of refused)
-    expect({ v, ok: schema.safeParse(v).success }).toEqual({ v, ok: false });
+    assert.deepEqual({ v, ok: schema.safeParse(v).success }, { v, ok: false });
 };
 
 describe("schema/safe.ts", () => {
@@ -95,21 +97,21 @@ describe("schema/safe.ts", () => {
     );
     // a refusal says why
     const r = PathRegexp.safeParse("a`b");
-    expect(JSON.stringify(r)).toContain("backtick");
+    assert.ok(JSON.stringify(r).includes("backtick"));
   });
 
   it("the Traefik quoting function refuses what could end the quote", () => {
-    expect(traefikToken("/_expo")).toBe("`/_expo`");
-    expect(traefikToken("\\.(bundle|map)$")).toBe("`\\.(bundle|map)$`");
-    expect(() => traefikToken("a`b")).toThrow(/backtick/);
-    expect(() => traefikToken("a\nb")).toThrow(/control/);
+    assert.equal(traefikToken("/_expo"), "`/_expo`");
+    assert.equal(traefikToken("\\.(bundle|map)$"), "`\\.(bundle|map)$`");
+    assert.throws(() => traefikToken("a`b"), { message: /backtick/ });
+    assert.throws(() => traefikToken("a\nb"), { message: /control/ });
   });
 
   it("ImageRef", () => {
     table(
       ImageRef,
       [
-        "ghcr.io/clankerlabs/factory-base:4",
+        "ghcr.io/clankerlabs/factory-base:5",
         "ghcr.io/acme/web:factory",
         "registry.example:5000/a/b:tag",
         "ubuntu",

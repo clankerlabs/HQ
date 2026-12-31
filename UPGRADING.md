@@ -27,6 +27,51 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 5.0.0: one language, and no old names
+
+The commands, their options and your fleet file stay as they are. Check these before you take the release:
+
+- **Every host file names its images.** Set `image.namespace` to the registry your **Images** workflow pushes to and
+  `image.signedBy` to the repository and branch that signs them ([Hosts](docs/hosts.md#imagenamespace)). `hq validate` names the
+  key when it is missing. The default that borrowed this repository's namespace has ended.
+- **The base image is `factory-base:5`.** Run your **Images** workflow on the new release first. Then write `:5` for `:4` in each dev-container
+  file and Dockerfile that names it, and widen the `engine` range of each repository to `>=5.0.0 <6.0.0`.
+- **Provision each pod once on 4.x before you move**, if you have not since 3.0. Records of a pod written by older releases are no longer read.
+- **Deploy each stage once on 4.x before you move** (`hq infra deploy --stage <name>`), if its last deploy was before 7 December 2026.
+  The state of an older one names its resources in a way that is no longer read, and a deploy would plan to make them again.
+- **Node.js 22.18 or newer** runs `hq`. The command, the board client and the engine are TypeScript, and Node runs it as it is.
+- **`hq` is the only command.** The script `pnpm orchestrator` is gone: write `pnpm hq`.
+- **A workflow of yours that calls the toolkit's or the replicator's files by path** writes `.ts` in place of `.mjs`
+  (`cli.ts`, `check.ts`, `export.ts`). The actions of this repository already do.
+- **`orchestrator.static.json` with a key the toolkit does not know is refused**, and the message names the key.
+- **The board's tool `board_task_complete` takes `body`**; its old `result` is gone. `hq agent run --harness` refuses a name it does
+  not know in place of starting Claude Code.
+- **Move the web app and the gateway together.** They must be of the same release.
+- **Files moved.** Every package and app has the same folders and names now, so nearly every source file of the web app, the engine, the board
+  client and `hq` is in a new place. If you changed their files in your copy, move those changes. In your own workflows and scripts, write
+  the new paths:
+
+  | It was                                        | It is now                                           |
+  | --------------------------------------------- | --------------------------------------------------- |
+  | the engine's `replicator/`                    | `packages/orchestrator/src/replicator/`             |
+  | the engine's `deploy/`                        | `packages/orchestrator/src/deploy/`                 |
+  | the engine's `src/engine-range.ts`            | `packages/orchestrator/src/replica/engine-range.ts` |
+  | `scripts/<name>.mjs` at the root              | `scripts/<name>.ts`                                 |
+  | the board client's `diff-safety`, `repo-spec` | `board/diff-safety`, `repositories/repo-spec`       |
+
+- **Three scripts of the root have a new name**: `typecheck` is `check:types`, `schema:check` is `check:schema`, `orchestrator` is `hq`.
+- **Tests run with Node's own test tool.** Jest is gone. If your copy has tests of its own for the engine, import `describe` and `it` from
+  `node:test` and check with `node:assert/strict`; `pnpm test` runs them.
+- **Build the images and provision the pods again after the update.** The scripts inside a pod no longer read what an image older than
+  4.0 left behind, and a pod's containers have to come from the same release.
+- **A repository on the standard** gets `scripts/check-lockfile-registry.ts` from `hq standard sync --write`. Delete the old
+  one, which ends in `.mjs`.
+- **The web app's build is complete by itself.** `pnpm run build` in `apps/client` writes `dist/_worker.js` and `dist/_headers`. Take the step that
+  copied them out of a workflow of yours.
+- **The web app's old addresses are gone**: `/settings`, `/inbox`, `/work`, `/agents`, `/pod`, `/overview`, `/activity`, `/review` and a space's `inbox`
+  and `tasks` no longer lead to a page. [The addresses it has](docs/app.md#addresses).
+- **A schedule's id is `s12` or `12`.** Another spelling is refused.
+
 ## 4.2.2: the gateway's source in TypeScript
 
 Nothing in your files has to change, and the gateway's data stays as it is: a gateway of 4.2.1 opens it too. Move the gateway to
@@ -351,8 +396,6 @@ or the board client, with the same arguments and exit code ([the command line](d
 - `coordinator <verb>` is `hq <verb>`, and the verbs of a pod's repositories are under `hq pod`:
   `coordinator sync` is `hq pod sync` (also `status`, `json`, `add`, `rm`, `publish`, `peers`, `events`, `leave`).
 - `hq status` and `hq doctor` report on both parts at once.
-- `orchestrator` and `coordinator` stay as commands for one more release, so a workflow or script that calls them
-  keeps working; move it to `hq` before the release after.
 - An HQ in a repository beside a checkout of `hq` adds the script
   `"hq": "node ../<checkout>/packages/hq/bin/hq.mjs"` next to its `orchestrator` script.
 
@@ -406,9 +449,7 @@ to do when you take it, once:
    `image`, write your own namespace there. `pnpm hq init devcontainer --image-namespace <namespace>` writes the
    `image` of a new file.
 
-For one release the old way keeps working: a host spec that sets no `image.namespace` still pulls from the
-namespace in `replica.json` (`imageNamespace`), and `pnpm hq doctor` warns while a host relies on it. After
-that release the default is gone and every host names its own namespace. Images already pulled are not removed,
+Every host names its own namespace. Images already pulled are not removed,
 and a host keeps running the tag it runs until you move its spec.
 
 ## What a release changes

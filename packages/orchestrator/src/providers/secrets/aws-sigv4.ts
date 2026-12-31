@@ -1,4 +1,5 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { sha256 } from "../../shared/values.ts";
 
 /**
  * AWS Signature Version 4, the part a JSON API call needs. The engine has no
@@ -13,8 +14,7 @@ export interface SigV4Credentials {
   sessionToken?: string | undefined;
 }
 
-const hex = (data: string | Uint8Array) =>
-  createHash("sha256").update(data).digest("hex");
+const hex = (data: string | Uint8Array) => sha256(data);
 const hmac = (key: string | Buffer, data: string) =>
   createHmac("sha256", key).update(data).digest();
 

@@ -1,20 +1,22 @@
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
-import { checkoutDir, hqAt } from "../src/fleet/hq.js";
+import { git, tempDir, filesUnder } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
+import { checkoutDir, hqAt } from "../src/fleet/hq.ts";
 import {
   defaultLayout,
   resolveLayout,
   WORKSPACE_ROOT_ENV,
-} from "../src/fleet/layout.js";
-import type { FleetList } from "../src/fleet/list.js";
-import { podWorkspacePath } from "../src/plan.js";
-import { FleetSchema } from "../src/schema/fleet.js";
-import { FleetListSchema } from "../src/schema/fleet-list.js";
-import { checkHq } from "../src/standard/hq.js";
+} from "../src/fleet/layout.ts";
+import type { FleetList } from "../src/fleet/list.ts";
+import { podWorkspacePath } from "../src/plan/plan.ts";
+import { FleetSchema } from "../src/schema/fleet.ts";
+import { FleetListSchema } from "../src/schema/fleet-list.ts";
+import { checkHq } from "../src/standard/hq.ts";
+import { recordedIo } from "./helpers/io.ts";
 
 /**
  * The layout of the checkouts (`fleet/layout.ts`): side by side (the
@@ -30,13 +32,6 @@ const NODE = process.execPath;
 
 let tmp: string;
 let env: NodeJS.ProcessEnv;
-
-function git(cwd: string, ...args: string[]): string {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env });
-  if (r.status !== 0)
-    throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
-  return r.stdout.trim();
-}
 
 /** A checkout with one commit, a `main` branch, an `origin` when given and these files. */
 function checkout(dir: string, origin?: string, files: string[] = []): void {
@@ -74,18 +69,8 @@ function writeFleet(repo: string, text: string): void {
   fs.writeFileSync(fleetOf(repo), text);
 }
 
-function io(): { io: Io; out: string[]; err: string[] } {
-  const out: string[] = [];
-  const err: string[] = [];
-  return {
-    io: { out: (s) => out.push(s), err: (s) => err.push(s), env },
-    out,
-    err,
-  };
-}
-
 async function cli(...argv: string[]) {
-  const t = io();
+  const t = recordedIo(env);
   const code = await run(argv, t.io);
   return { code, out: t.out.join("\n"), err: t.err.join("\n") };
 }
@@ -110,7 +95,7 @@ const pathOf = (l: FleetList, name: string) =>
 let hq: string;
 
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-ws-")));
+  tmp = fs.realpathSync(tempDir("fleet-ws-"));
   const remotes = path.join(tmp, "remotes");
   env = {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -236,13 +221,13 @@ maybe("a default HQ (no `workspace:` anywhere) is exactly what it was", () => {
 
   it("golden: `fleet list --json` of a default HQ (`.hq/` of a repository), byte for byte (version 1)", async () => {
     const r = await cli("fleet", "list", "--json", "--fleet", fleetOf(hq));
-    expect(r.code).toBe(0);
-    expect(r.out.split(tmp).join("<tmp>")).toBe(GOLDEN_DEFAULT);
+    assert.equal(r.code, 0);
+    assert.equal(r.out.split(tmp).join("<tmp>"), GOLDEN_DEFAULT);
   });
 
   it("golden: the `fleet list` table is byte-identical too", async () => {
     const r = await cli("fleet", "list", "--fleet", fleetOf(hq));
-    expect(r.out).toBe(GOLDEN_TABLE);
+    assert.equal(r.out, GOLDEN_TABLE);
   });
 
   it("the parsed fleet carries no `workspace` key, and the default layout is `../..` of the `.hq/` folder", () => {
@@ -253,9 +238,12 @@ maybe("a default HQ (no `workspace:` anywhere) is exactly what it was", () => {
         { url: "acme/api", ref: "main", access: { github: { org: "acme" } } },
       ],
     });
-    expect("workspace" in f).toBe(false);
+    assert.equal("workspace" in f, false);
     const l = defaultLayout(hqDirOf(hq));
-    expect([l.root, l.rootValue, l.source]).toEqual([tmp, "../..", "default"]);
+    assert.deepEqual(
+      [l.root, l.rootValue, l.source],
+      [tmp, "../..", "default"],
+    );
   });
 });
 
@@ -265,10 +253,10 @@ maybe("layouts", () => {
     checkout(path.join(tmp, "api"));
     writeFleet(hq, fleetText());
     const l = await list(hq);
-    expect([pathOf(l, "api"), pathOf(l, "web")]).toEqual([
-      "../../api",
-      "../../web",
-    ]);
+    assert.deepEqual(
+      [pathOf(l, "api"), pathOf(l, "web")],
+      ["../../api", "../../web"],
+    );
   });
 
   it("nested (`root: ../repos`, inside the repository): `../repos/<name>`, found, run in and listed", async () => {
@@ -276,9 +264,9 @@ maybe("layouts", () => {
     checkout(path.join(hq, "repos", "api"));
     writeFleet(hq, fleetText("workspace:\n  root: ../repos\n"));
     const l = await list(hq);
-    expect(pathOf(l, "api")).toBe("../repos/api");
-    expect(l.repos.find((r) => r.name === "api")!.present).toBe(true);
-    expect(l.repos.find((r) => r.name === "web")!.present).toBe(false);
+    assert.equal(pathOf(l, "api"), "../repos/api");
+    assert.equal(l.repos.find((r) => r.name === "api")!.present, true);
+    assert.equal(l.repos.find((r) => r.name === "web")!.present, false);
     const ex = await cli(
       "fleet",
       "exec",
@@ -291,8 +279,8 @@ maybe("layouts", () => {
       "-p",
       "process.cwd()",
     );
-    expect(ex.code).toBe(0);
-    expect(ex.out).toContain(path.join(hq, "repos", "api"));
+    assert.equal(ex.code, 0);
+    assert.ok(ex.out.includes(path.join(hq, "repos", "api")), ex.out);
     const dry = await cli(
       "fleet",
       "run",
@@ -304,7 +292,7 @@ maybe("layouts", () => {
       "--json",
     );
     // No `agents:` block: the verb says what to add, and still resolves nothing outside the layout.
-    expect(dry.code).not.toBe(0);
+    assert.notEqual(dry.code, 0);
   });
 
   it("nested: `fleet clone` makes the missing checkout inside the repository, where git ignores it", async () => {
@@ -320,8 +308,8 @@ maybe("layouts", () => {
       "--repos",
       "web",
     );
-    expect(r.code).toBe(0);
-    expect(fs.existsSync(path.join(hq, "repos", "web", ".git"))).toBe(true);
+    assert.equal(r.code, 0);
+    assert.equal(fs.existsSync(path.join(hq, "repos", "web", ".git")), true);
   });
 
   it("nested: `fleet clone` refuses a folder git does not ignore, and one that holds tracked files", async () => {
@@ -336,10 +324,13 @@ maybe("layouts", () => {
       "--repos",
       "web",
     );
-    expect(open.code).toBe(1);
-    expect(open.out).toContain("git does not ignore it");
-    expect(open.out).toContain("add `repos/` to the HQ's .gitignore");
-    expect(fs.existsSync(path.join(hq, "repos"))).toBe(false);
+    assert.equal(open.code, 1);
+    assert.ok(open.out.includes("git does not ignore it"), open.out);
+    assert.ok(
+      open.out.includes("add `repos/` to the HQ's .gitignore"),
+      open.out,
+    );
+    assert.equal(fs.existsSync(path.join(hq, "repos")), false);
 
     fs.writeFileSync(path.join(hq, ".gitignore"), "repos/*\n");
     fs.mkdirSync(path.join(hq, "repos", "web"), { recursive: true });
@@ -355,8 +346,11 @@ maybe("layouts", () => {
       "--repos",
       "web",
     );
-    expect(tracked.code).toBe(1);
-    expect(tracked.out).toContain("holds files the HQ's git tracks");
+    assert.equal(tracked.code, 1);
+    assert.ok(
+      tracked.out.includes("holds files the HQ's git tracks"),
+      tracked.out,
+    );
   });
 
   it("standard check names a nested root git does not ignore, with the line to add", () => {
@@ -365,14 +359,14 @@ maybe("layouts", () => {
     const find = () =>
       checkHq({ dir: hqDirOf(hq) }).filter((f) => f.rule === "root-gitignore");
     const found = find();
-    expect(found).toHaveLength(1);
-    expect(found[0]!.fix).toBe("add `repos/` to .gitignore");
+    assert.equal(found.length, 1);
+    assert.equal(found[0]!.fix, "add `repos/` to .gitignore");
     fs.writeFileSync(path.join(hq, ".gitignore"), "/repos\n");
-    expect(find()).toEqual([]);
+    assert.deepEqual(find(), []);
     // Side by side has nothing inside the repository to ignore.
     writeFleet(hq, fleetText());
     fs.writeFileSync(path.join(hq, ".gitignore"), "");
-    expect(find()).toEqual([]);
+    assert.deepEqual(find(), []);
   });
 
   it("a root inside the `.hq/` folder itself: listed, refused and checked by the folder to ignore, never `.hq/`", async () => {
@@ -381,8 +375,8 @@ maybe("layouts", () => {
     const fleet = fleetOf(hq);
     writeFleet(hq, fleetText("workspace:\n  root: repos\n"));
     const l = await list(hq);
-    expect(pathOf(l, "web")).toBe("repos/web");
-    expect(l.repos.find((r) => r.name === "hq")!.hq).toBe(true);
+    assert.equal(pathOf(l, "web"), "repos/web");
+    assert.equal(l.repos.find((r) => r.name === "hq")!.hq, true);
     const open = await cli(
       "fleet",
       "clone",
@@ -391,25 +385,36 @@ maybe("layouts", () => {
       "--repos",
       "web",
     );
-    expect(open.code).toBe(1);
-    expect(open.out).toContain(
-      ".hq/repos/web is inside the HQ and git does not ignore",
+    assert.equal(open.code, 1);
+    assert.ok(
+      open.out.includes(
+        ".hq/repos/web is inside the HQ and git does not ignore",
+      ),
+      open.out,
     );
-    expect(open.out).toContain("add `.hq/repos/` to the HQ's .gitignore");
-    expect(fs.existsSync(path.join(hqDirOf(hq), "repos"))).toBe(false);
+    assert.ok(
+      open.out.includes("add `.hq/repos/` to the HQ's .gitignore"),
+      open.out,
+    );
+    assert.equal(fs.existsSync(path.join(hqDirOf(hq), "repos")), false);
     const found = checkHq({ dir: hqDirOf(hq) }).filter(
       (f) => f.rule === "root-gitignore",
     );
-    expect(found.map((f) => f.fix)).toEqual(["add `.hq/repos/` to .gitignore"]);
+    assert.deepEqual(
+      found.map((f) => f.fix),
+      ["add `.hq/repos/` to .gitignore"],
+    );
     fs.writeFileSync(path.join(hq, ".gitignore"), "/.hq/repos/\n");
     const ok = await cli("fleet", "clone", "--fleet", fleet, "--repos", "web");
-    expect(ok.code).toBe(0);
-    expect(fs.existsSync(path.join(hqDirOf(hq), "repos", "web", ".git"))).toBe(
+    assert.equal(ok.code, 0);
+    assert.equal(
+      fs.existsSync(path.join(hqDirOf(hq), "repos", "web", ".git")),
       true,
     );
-    expect(
+    assert.deepEqual(
       checkHq({ dir: hqDirOf(hq) }).filter((f) => f.rule === "root-gitignore"),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("the JSON contract: every layout's `fleet list --json` is a version-1 FleetList, with the readable folders", async () => {
@@ -423,10 +428,10 @@ maybe("layouts", () => {
     for (const [workspace, readable] of cases) {
       writeFleet(hq, fleetText(workspace));
       const l = FleetListSchema.parse(await list(hq));
-      expect(l.version).toBe(1);
-      expect(l.layout.readable).toEqual(readable);
-      expect(l.hq.root).toBe(hqDirOf(hq));
-      for (const r of l.repos) expect(path.isAbsolute(r.dir)).toBe(true);
+      assert.equal(l.version, 1);
+      assert.deepEqual(l.layout.readable, readable);
+      assert.equal(l.hq.root, hqDirOf(hq));
+      for (const r of l.repos) assert.equal(path.isAbsolute(r.dir), true);
     }
   });
 
@@ -443,8 +448,10 @@ maybe("layouts", () => {
       "--write",
       file,
     );
-    expect(w.code).toBe(0);
-    expect(fs.readFileSync(file, "utf8")).toBe(`{
+    assert.equal(w.code, 0);
+    assert.equal(
+      fs.readFileSync(file, "utf8"),
+      `{
   "folders": [
     {
       "name": "hq",
@@ -456,7 +463,8 @@ maybe("layouts", () => {
     }
   ]
 }
-`);
+`,
+    );
     const again = await cli(
       "fleet",
       "workspace",
@@ -465,10 +473,10 @@ maybe("layouts", () => {
       "--write",
       file,
     );
-    expect(again.code).toBe(1);
-    expect(again.err).toContain("is yours");
+    assert.equal(again.code, 1);
+    assert.ok(again.err.includes("is yours"), again.err);
     const none = await cli("fleet", "workspace", "--fleet", fleetOf(hq));
-    expect(none.code).toBe(2);
+    assert.equal(none.code, 2);
   });
 
   it("parent is home (`root: ../../..`): the checkouts are two folders above the repository", async () => {
@@ -478,9 +486,9 @@ maybe("layouts", () => {
     checkout(path.join(home, "api"));
     writeFleet(hq, fleetText("workspace:\n  root: ../../..\n"));
     const l = await list(hq);
-    expect(pathOf(l, "api")).toBe("../../../api");
-    expect(l.repos.find((r) => r.name === "api")!.present).toBe(true);
-    expect(pathOf(l, "web")).toBe("../../../web");
+    assert.equal(pathOf(l, "api"), "../../../api");
+    assert.equal(l.repos.find((r) => r.name === "api")!.present, true);
+    assert.equal(pathOf(l, "web"), "../../../web");
   });
 
   it("a per-name path: that name is its own folder under the root, the others are `<root>/<name>`", async () => {
@@ -491,9 +499,9 @@ maybe("layouts", () => {
       fleetText("workspace:\n  paths:\n    api: services/api-server\n"),
     );
     const l = await list(hq);
-    expect(pathOf(l, "api")).toBe("../../services/api-server");
-    expect(l.repos.find((r) => r.name === "api")!.present).toBe(true);
-    expect(pathOf(l, "web")).toBe("../../web");
+    assert.equal(pathOf(l, "api"), "../../services/api-server");
+    assert.equal(l.repos.find((r) => r.name === "api")!.present, true);
+    assert.equal(pathOf(l, "web"), "../../web");
   });
 
   it("a per-name path names a member of the file, and stays a folder under the root", () => {
@@ -506,13 +514,13 @@ maybe("layouts", () => {
           { url: "acme/api", ref: "main", access: { github: { org: "acme" } } },
         ],
       });
-    expect(bad({ paths: { nope: "x" } }).success).toBe(false);
-    expect(bad({ paths: { api: "/abs" } }).success).toBe(false);
-    expect(bad({ paths: { api: "." } }).success).toBe(false);
-    expect(bad({ root: "/abs" }).success).toBe(false);
-    expect(bad({ root: "~/x" }).success).toBe(false);
-    expect(bad({ extra: 1 }).success).toBe(false);
-    expect(bad({ root: "repos", paths: { api: "a/b" } }).success).toBe(true);
+    assert.equal(bad({ paths: { nope: "x" } }).success, false);
+    assert.equal(bad({ paths: { api: "/abs" } }).success, false);
+    assert.equal(bad({ paths: { api: "." } }).success, false);
+    assert.equal(bad({ root: "/abs" }).success, false);
+    assert.equal(bad({ root: "~/x" }).success, false);
+    assert.equal(bad({ extra: 1 }).success, false);
+    assert.equal(bad({ root: "repos", paths: { api: "a/b" } }).success, true);
   });
 
   it("an `exact` spelling of the URL is still found when the member name's folder is absent", () => {
@@ -522,12 +530,13 @@ maybe("layouts", () => {
     });
     const layout = resolveLayout(hqDirOf(hq), { root: "repos" });
     if (layout.status !== "ok") throw new Error("layout");
-    expect(
+    assert.equal(
       checkoutDir(
         { layout: layout.layout },
         { url: "https://github.com/acme/MixedCase" },
       ),
-    ).toBe(path.join(hqDirOf(hq), "repos", "MixedCase"));
+      path.join(hqDirOf(hq), "repos", "MixedCase"),
+    );
   });
 });
 
@@ -543,15 +552,16 @@ maybe("precedence: flag > env > local file > fleet file > `../..`", () => {
     pathOf(await list(hq, ...more), "api");
 
   it("each place wins over the ones below it, and says so", async () => {
-    expect(await apiPath()).toBe("from-fleet/api");
+    assert.equal(await apiPath(), "from-fleet/api");
 
     fs.writeFileSync(localOf(hq), "workspace:\n  root: from-local\n");
-    expect(await apiPath()).toBe("from-local/api");
+    assert.equal(await apiPath(), "from-local/api");
 
     env[WORKSPACE_ROOT_ENV] = abs("from-env");
-    expect(await apiPath()).toBe("../../from-env/api");
+    assert.equal(await apiPath(), "../../from-env/api");
 
-    expect(await apiPath("--workspace-root", abs("from-flag"))).toBe(
+    assert.equal(
+      await apiPath("--workspace-root", abs("from-flag")),
       "../../from-flag/api",
     );
   });
@@ -566,14 +576,14 @@ maybe("precedence: flag > env > local file > fleet file > `../..`", () => {
       if (r.status !== "ok") throw new Error(r.errors.join());
       return r.layout.source;
     };
-    expect(at({})).toBe("fleet-file");
-    expect(at({ env: { [WORKSPACE_ROOT_ENV]: "x" } })).toBe("env");
-    expect(at({ env: { [WORKSPACE_ROOT_ENV]: "x" }, flag: "y" })).toBe("flag");
-    expect(at({ env: { [WORKSPACE_ROOT_ENV]: "  " } })).toBe("fleet-file");
+    assert.equal(at({}), "fleet-file");
+    assert.equal(at({ env: { [WORKSPACE_ROOT_ENV]: "x" } }), "env");
+    assert.equal(at({ env: { [WORKSPACE_ROOT_ENV]: "x" }, flag: "y" }), "flag");
+    assert.equal(at({ env: { [WORKSPACE_ROOT_ENV]: "  " } }), "fleet-file");
     fs.writeFileSync(localOf(hq), "workspace:\n  root: l\n");
-    expect(at({})).toBe("local-file");
+    assert.equal(at({}), "local-file");
     fs.rmSync(localOf(hq));
-    expect(at({}, null)).toBe("default");
+    assert.equal(at({}, null), "default");
   });
 
   it("`paths` merge by name, the local file's winning, and apply under the winning root", () => {
@@ -584,15 +594,15 @@ maybe("precedence: flag > env > local file > fleet file > `../..`", () => {
       { flag: abs("flag") },
     );
     if (r.status !== "ok") throw new Error("layout");
-    expect(r.layout.paths).toEqual({ api: "mine/api", web: "theirs/web" });
+    assert.deepEqual(r.layout.paths, { api: "mine/api", web: "theirs/web" });
     const h = hqAt(
       hqDirOf(hq),
       [{ url: "acme/api" }, { url: "acme/web" }],
       undefined,
       r.layout,
     );
-    expect(checkoutDir(h, { url: "acme/api" })).toBe(abs("flag/mine/api"));
-    expect(checkoutDir(h, { url: "acme/web" })).toBe(abs("flag/theirs/web"));
+    assert.equal(checkoutDir(h, { url: "acme/api" }), abs("flag/mine/api"));
+    assert.equal(checkoutDir(h, { url: "acme/web" }), abs("flag/theirs/web"));
   });
 
   it("an empty flag is refused", async () => {
@@ -603,8 +613,8 @@ maybe("precedence: flag > env > local file > fleet file > `../..`", () => {
       fleetOf(hq),
       "--workspace-root=",
     );
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("--workspace-root needs a folder");
+    assert.equal(r.code, 1);
+    assert.ok(r.err.includes("--workspace-root needs a folder"), r.err);
   });
 });
 
@@ -614,41 +624,39 @@ maybe("hq.local.yml holds `workspace` and nothing else", () => {
     writeFleet(hq, fleetText());
   });
 
-  it.each([
+  for (const [key, body] of [
     ["repos", "repos: []\n"],
     ["host", "host: ./hosts/other.yml\n"],
     ["agents", "agents:\n  default: w\n"],
-  ])(
-    "refuses `%s`, naming it, and every fleet verb exits 1",
-    async (key, body) => {
+  ] as [string, string][])
+    it(`refuses \`${key}\`, naming it, and every fleet verb exits 1`, async () => {
       fs.writeFileSync(localOf(hq), `workspace:\n  root: x\n${body}`);
       for (const verb of ["list", "clone"]) {
         const r = await cli("fleet", verb, "--fleet", fleetOf(hq));
-        expect([verb, r.code]).toEqual([verb, 1]);
-        expect(r.err).toContain(`\`${key}\` is not allowed here`);
+        assert.deepEqual([verb, r.code], [verb, 1]);
+        assert.ok(r.err.includes(`\`${key}\` is not allowed here`), r.err);
       }
-    },
-  );
+    });
 
   it("refuses an unknown key inside `workspace`, and a file that is not a mapping", async () => {
     fs.writeFileSync(localOf(hq), "workspace:\n  roots: x\n");
     const a = await cli("fleet", "list", "--fleet", fleetOf(hq));
-    expect(a.code).toBe(1);
-    expect(a.err).toContain("hq.local.yml: workspace");
+    assert.equal(a.code, 1);
+    assert.ok(a.err.includes("hq.local.yml: workspace"), a.err);
     fs.writeFileSync(localOf(hq), "- a\n");
     const b = await cli("fleet", "list", "--fleet", fleetOf(hq));
-    expect(b.code).toBe(1);
-    expect(b.err).toContain("hq.local.yml");
+    assert.equal(b.code, 1);
+    assert.ok(b.err.includes("hq.local.yml"), b.err);
   });
 
   it("accepts an empty file and an absolute root", async () => {
     fs.writeFileSync(localOf(hq), "");
-    expect((await cli("fleet", "list", "--fleet", fleetOf(hq))).code).toBe(0);
+    assert.equal((await cli("fleet", "list", "--fleet", fleetOf(hq))).code, 0);
     fs.writeFileSync(
       localOf(hq),
       `workspace:\n  root: ${path.join(tmp, "abs")}\n`,
     );
-    expect(pathOf(await list(hq), "api")).toBe("../../abs/api");
+    assert.equal(pathOf(await list(hq), "api"), "../../abs/api");
   });
 });
 
@@ -663,40 +671,33 @@ describe("a pod never reads the layout", () => {
         { url: "acme/api", ref: "main", access: { github: { org: "acme" } } },
       ],
     });
-    expect(f.workspace?.root).toBe("repos");
-    expect(podWorkspacePath("api")).toBe("/workspace/api");
+    assert.equal(f.workspace?.root, "repos");
+    assert.equal(podWorkspacePath("api"), "/workspace/api");
   });
 
   it("only the HQ's own verbs import the layout: nothing the pod, the gateway or the host plan with does", () => {
-    const src = path.resolve(__dirname, "..", "src");
+    const src = path.resolve(import.meta.dirname, "..", "src");
     const importers: string[] = [];
-    const walk = (dir: string) => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        const p = path.join(dir, e.name);
-        if (e.isDirectory()) walk(p);
-        else if (e.name.endsWith(".ts")) {
-          const specs = [
-            ...fs
-              .readFileSync(p, "utf8")
-              .matchAll(/from "(\.{1,2}\/[^"]*layout)\.js"/g),
-          ].map((m) => path.resolve(path.dirname(p), m[1]! + ".ts"));
-          if (specs.includes(path.join(src, "fleet", "layout.ts")))
-            importers.push(path.relative(src, p).split(path.sep).join("/"));
-        }
-      }
-    };
-    walk(src);
-    expect(importers.sort()).toEqual([
+    for (const p of filesUnder(src, /\.ts$/)) {
+      const specs = [
+        ...fs
+          .readFileSync(p, "utf8")
+          .matchAll(/from "(\.{1,2}\/[^"]*layout\.ts)"/g),
+      ].map((m) => path.resolve(path.dirname(p), m[1]!));
+      if (specs.includes(path.join(src, "fleet", "layout.ts")))
+        importers.push(path.relative(src, p).split(path.sep).join("/"));
+    }
+    assert.deepEqual(importers.sort(), [
+      "commands/fleet.ts",
+      "commands/sandbox.ts",
       "fleet/clone.ts",
       "fleet/collisions.ts",
       "fleet/hq.ts",
       "fleet/list.ts",
-      "fleet/verbs.ts",
       // `hq sandbox setup` and `hq sandbox pointers` are HQ verbs: they read the fleet the HQ holds.
       "runtime/in-place/pointers.ts",
-      "runtime/in-place/verb.ts",
       "standard/hq.ts",
-      "validate.ts",
+      "validate/validate.ts",
     ]);
   });
 });

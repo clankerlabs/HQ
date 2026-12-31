@@ -8,7 +8,6 @@ export {
   applyStoredTheme,
   applyTheme,
   isThemeMode,
-  migrateLegacyThemeKey,
   prefersLight,
   readThemeMode,
   resolveTheme,
@@ -21,8 +20,8 @@ export {
   type ThemeKeyOptions,
   type ThemeMode,
   type ThemeStorage,
-} from "./theme.js";
-export { parseSSEChunk, type SSECallbacks } from "./sse.js";
+} from "./theme.ts";
+export { parseSSEChunk, type SSECallbacks } from "./sse.ts";
 export {
   LifecycleSpecError,
   defineLifecycle,
@@ -35,4 +34,4 @@ export {
   type StateSpec,
   type TransitionResult,
   type Transition,
-} from "./lifecycle.js";
+} from "./lifecycle.ts";

@@ -1,16 +1,18 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   parseStorage,
   removePodStorage,
   renderStorageRemoval,
   storageListScript,
   storageRemoveScript,
-} from "../../src/container/storage.js";
-import type { PodPaths } from "../../src/container/layout.js";
-import { containerFake, podInputFor } from "./helpers.js";
+} from "../../src/container/storage.ts";
+import type { PodPaths } from "../../src/container/layout.ts";
+import { containerFake, podInputFor } from "./helpers.ts";
 
 /** `pod storage remove`: only what a repository that left the fleet left behind, only when typed out. */
 const VOLUMES = [
@@ -23,7 +25,7 @@ const VOLUMES = [
 
 /** The two scripts, run for real against a `docker` that keeps its volumes in a folder. */
 function machine(inUse: string[] = []) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-storage-"));
+  const dir = tempDir("hq-storage-");
   const volumes = path.join(dir, "volumes");
   const bin = path.join(dir, "bin");
   for (const d of [volumes, bin]) fs.mkdirSync(d);
@@ -81,55 +83,60 @@ describe("pod storage remove", () => {
   it("deletes every volume of that repository and no other, a longer name included", async () => {
     const p = await pod();
     const r = await p.remove("acme/old", "remove old");
-    expect(r.removed.sort()).toEqual([
+    assert.deepEqual(r.removed.sort(), [
       "dev-alice_old-postgres-data",
       "dev-alice_old-repo-data",
     ]);
-    expect(p.left()).toEqual([
+    assert.deepEqual(p.left(), [
       "dev-alice_hello-repo-data",
       "dev-alice_old-admin-repo-data",
       "dev-alice_pod-state",
     ]);
-    expect(renderStorageRemoval(r)).toContain(
-      "pod dev-alice: the storage of old is gone (2 volume(s))",
+    assert.ok(
+      renderStorageRemoval(r).includes(
+        "pod dev-alice: the storage of old is gone (2 volume(s))",
+      ),
     );
   });
 
   it("without the exact confirmation it lists them and changes nothing", async () => {
     const p = await pod();
     for (const confirm of [undefined, "remove", "remove old-admin"])
-      await expect(p.remove("old", confirm)).rejects.toThrow(
-        /holds 2 volume\(s\) of old[^]*old-postgres-data[^]*--confirm "remove old"/,
-      );
-    expect(p.left()).toHaveLength(VOLUMES.length);
+      await assert.rejects(p.remove("old", confirm), {
+        message:
+          /holds 2 volume\(s\) of old[^]*old-postgres-data[^]*--confirm "remove old"/,
+      });
+    assert.equal(p.left().length, VOLUMES.length);
   });
 
   it("refuses a repository the fleet still lists", async () => {
     const p = await pod();
-    await expect(p.remove("acme/hello", "remove hello")).rejects.toThrow(
-      /hello is still in the fleet/,
-    );
-    expect(p.left()).toHaveLength(VOLUMES.length);
+    await assert.rejects(p.remove("acme/hello", "remove hello"), {
+      message: /hello is still in the fleet/,
+    });
+    assert.equal(p.left().length, VOLUMES.length);
   });
 
   it("names what is left behind when the repository has nothing", async () => {
     const p = await pod();
-    await expect(p.remove("gone", "remove gone")).rejects.toThrow(
-      /no storage of gone; left by repositories no longer in the fleet: old, old-admin/,
-    );
+    await assert.rejects(p.remove("gone", "remove gone"), {
+      message:
+        /no storage of gone; left by repositories no longer in the fleet: old, old-admin/,
+    });
   });
 
   it("removes none of them while a container, stopped or not, uses one", async () => {
     const p = await pod(["dev-alice_old-repo-data"]);
-    await expect(p.remove("old", "remove old")).rejects.toThrow(
-      /still uses dev-alice_old-repo-data, so nothing was removed/,
-    );
-    expect(p.left()).toHaveLength(VOLUMES.length);
+    await assert.rejects(p.remove("old", "remove old"), {
+      message: /still uses dev-alice_old-repo-data, so nothing was removed/,
+    });
+    assert.equal(p.left().length, VOLUMES.length);
   });
 
   it("a cut-off answer is an error, never an empty pod", () => {
-    expect(() =>
-      parseStorage("storage=dev-alice_old-repo-data\n", "dev-alice"),
-    ).toThrow(/storage-done/);
+    assert.throws(
+      () => parseStorage("storage=dev-alice_old-repo-data\n", "dev-alice"),
+      { message: /storage-done/ },
+    );
   });
 });

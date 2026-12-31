@@ -11,11 +11,11 @@ import {
   sumLine,
   unpacks,
   UNPACKED_MAX_BYTES,
-} from "../host/archive-wire.js";
-import { shellQuote } from "../host/shell.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
-import { TOOLS_CONTAINER } from "../schema/gateway-config.js";
-import { registryLogin, type Registry } from "./checkpoint.js";
+} from "../host/archive-wire.ts";
+import { shellQuote } from "../host/shell.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
+import { TOOLS_CONTAINER } from "../schema/gateway-config.ts";
+import { registryLogin, type Registry } from "./checkpoint.ts";
 
 /**
  * VOLUMES, COPIED BETWEEN HOSTS: the pod's named volumes (`repo-data`, `postgres-data`, `docker-data`,

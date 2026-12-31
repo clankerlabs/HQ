@@ -1,4 +1,4 @@
-import { ENGINE_REPOSITORY_PATTERN } from "../replica.js";
+import { ENGINE_REPOSITORY_PATTERN } from "../replica/replica.ts";
 
 /**
  * The shared package pin: a `package.json` dependency on a folder of the engine

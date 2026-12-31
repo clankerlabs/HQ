@@ -1,11 +1,11 @@
-import type { HostSpec } from "./host.js";
+import type { HostSpec } from "./host.ts";
 import {
   machineProvider,
   type HostCapacity,
   type ServerSize,
-} from "../providers/machine/index.js";
+} from "../providers/machine/index.ts";
 
-export { HETZNER_SERVER_TYPES } from "../providers/machine/hetzner-sizes.js";
+export { HETZNER_SERVER_TYPES } from "../providers/machine/hetzner-sizes.ts";
 
 /**
  * What the host can hold: what the SPEC states (`machine.capacity`, any

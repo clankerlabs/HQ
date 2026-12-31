@@ -10,7 +10,7 @@
 import { accessStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import { githubSettings } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { peerSettings } from "../peers/config.ts";
 import { peerBoardDecision } from "../peers/membership.ts";
 import type { TokenReference } from "./caller.ts";

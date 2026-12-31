@@ -2,10 +2,10 @@ import {
   MissingSecretsError,
   type SecretMeta,
   type SecretsProvider,
-} from "../providers/secrets/types.js";
-import type { InfraDriver } from "./driver.js";
-import { decodeSecretName, encodeSecretName } from "./names.js";
-import { metaStoredName, metasOf, metaText } from "./secret-meta.js";
+} from "../providers/secrets/types.ts";
+import type { InfraDriver } from "./driver.ts";
+import { decodeSecretName, encodeSecretName } from "./names.ts";
+import { metaStoredName, metasOf, metaText } from "./secret-meta.ts";
 
 /**
  * The store prints a stage's secrets as `NAME=value` lines, so a value that
@@ -48,15 +48,26 @@ export function storedSecret(
 export class OrchestratorSecrets implements SecretsProvider {
   readonly kind = "orchestrator" as const;
 
+  private readonly driver: InfraDriver;
+  private readonly where: string;
+  private readonly record: {
+    env?: NodeJS.ProcessEnv;
+    now?: () => Date;
+  };
+
   constructor(
-    private readonly driver: InfraDriver,
-    private readonly where: string,
+    driver: InfraDriver,
+    where: string,
     /** What the record of a write is made from: who runs the engine (the environment) and the clock. */
-    private readonly record: {
+    record: {
       env?: NodeJS.ProcessEnv;
       now?: () => Date;
     } = {},
-  ) {}
+  ) {
+    this.driver = driver;
+    this.where = where;
+    this.record = record;
+  }
 
   private async all(): Promise<Record<string, string>> {
     const stored = await this.driver.listSecrets();

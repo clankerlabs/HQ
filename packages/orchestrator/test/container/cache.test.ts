@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { readDevcontainer } from "../../src/devcontainer/read.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { readDevcontainer } from "../../src/devcontainer/read.ts";
 import {
   ARCH_PROBE,
   CACHE_LABEL,
@@ -13,16 +15,17 @@ import {
   parseCachePrune,
   pruneCacheVolumes,
   renderCachePrune,
-} from "../../src/container/cache.js";
-import { provision, provisionPod } from "../../src/container/lifecycle.js";
-import { buildPodModel } from "../../src/pod/build.js";
-import { composeDocument } from "../../src/runtime/compose/render.js";
-import { planPod } from "../../src/plan.js";
-import { podPaths } from "../../src/container/layout.js";
-import { podEgress } from "../../src/container/egress.js";
-import { fleetCrossCheck } from "../../src/validate.js";
-import type { Route } from "../helpers/fake-fetch.js";
-import { acmeHost, memberFile, podRead } from "../helpers/pod-read.js";
+} from "../../src/container/cache.ts";
+import { provision } from "../../src/container/single-container.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { buildPodModel } from "../../src/pod/build.ts";
+import { composeDocument } from "../../src/runtime/compose/render.ts";
+import { planPod } from "../../src/plan/plan.ts";
+import { podPaths } from "../../src/container/layout.ts";
+import { podEgress } from "../../src/container/egress.ts";
+import { fleetCrossCheck } from "../../src/validate/validate.ts";
+import type { Route } from "../helpers/fake-fetch.ts";
+import { acmeHost, memberFile, podRead } from "../helpers/pod-read.ts";
 import {
   containerFake,
   defaultPodEntries,
@@ -30,7 +33,7 @@ import {
   heredocFile,
   podInputFor,
   type FakeOptions,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * CACHE VOLUMES (schema/cache.ts, container/cache.ts): a member names its package managers,
@@ -108,9 +111,9 @@ describe("the `cache` block", () => {
 
   it("resolves to one entry per manager, in the table's order, each mounted under /var/cache/hq", () => {
     const r = read({ uv: { lockfile: "api/uv.lock" }, pnpm: {} });
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     if (!r.ok) return;
-    expect(r.manifest.cache).toEqual([
+    assert.deepEqual(r.manifest.cache, [
       {
         manager: "pnpm",
         lockfile: "pnpm-lock.yaml",
@@ -119,36 +122,36 @@ describe("the `cache` block", () => {
       { manager: "uv", lockfile: "api/uv.lock", path: "/var/cache/hq/uv" },
     ]);
     // the last key of the manifest, where the schema declares it
-    expect(Object.keys(r.manifest).at(-1)).toBe("cache");
+    assert.equal(Object.keys(r.manifest).at(-1), "cache");
   });
 
   it("an empty block is no cache, and a file without one has no key at all", () => {
     const none = read({});
-    expect(none.ok && "cache" in none.manifest).toBe(false);
+    assert.equal(none.ok && "cache" in none.manifest, false);
     const absent = readDevcontainer(memberFile(3000, "web"), {
       label: "t",
       hostRef: "./hosts/acme-hel1.yml",
     });
-    expect(absent.ok && "cache" in absent.manifest).toBe(false);
+    assert.equal(absent.ok && "cache" in absent.manifest, false);
   });
 
   it("refuses an unknown manager, a lockfile outside the repository, and a name the cache owns set elsewhere", () => {
     const unknown = read({ yarn: {} });
-    expect(unknown.ok).toBe(false);
+    assert.equal(unknown.ok, false);
     const escape = read({ pnpm: { lockfile: "../pnpm-lock.yaml" } });
-    expect(escape.ok).toBe(false);
+    assert.equal(escape.ok, false);
     const clash = read({ uv: {} }, { containerEnv: { UV_CACHE_DIR: "/tmp" } });
-    expect(clash.ok).toBe(false);
+    assert.equal(clash.ok, false);
     if (!clash.ok)
-      expect(clash.errors.join("\n")).toMatch(/UV_CACHE_DIR.*already declared/);
+      assert.match(clash.errors.join("\n"), /UV_CACHE_DIR.*already declared/);
     // uv's fixed setting is the cache's too
     const mode = read(
       { uv: {} },
       { containerEnv: { UV_LINK_MODE: "hardlink" } },
     );
-    expect(mode.ok).toBe(false);
+    assert.equal(mode.ok, false);
     if (!mode.ok)
-      expect(mode.errors.join("\n")).toMatch(/UV_LINK_MODE.*already declared/);
+      assert.match(mode.errors.join("\n"), /UV_LINK_MODE.*already declared/);
   });
 
   it("is a request the fleet entry grants: refused without `allow.cache`, read with it", () => {
@@ -157,15 +160,16 @@ describe("the `cache` block", () => {
     });
     const hello = refused.repos.find((r) => r.slug === "acme/hello")!;
     const read = hello.devcontainer;
-    expect(read.status).toBe("invalid");
+    assert.equal(read.status, "invalid");
     if (read.status !== "invalid") throw new Error("expected a refusal");
-    expect(read.errors.join("\n")).toContain("`allow: { cache: true }`");
+    assert.ok(read.errors.join("\n").includes("`allow: { cache: true }`"));
     const granted = podRead(cacheEntries({ pnpm: {} }, { cache: true }), {
       pod: { default: "acme/other" },
     });
-    expect(
+    assert.equal(
       granted.repos.find((r) => r.slug === "acme/hello")!.devcontainer.status,
-    ).toBe("resolved");
+      "resolved",
+    );
   });
 });
 
@@ -180,8 +184,8 @@ describe("cache volume names", () => {
 
   it("read the repository, manager and architecture, and keep every part of the key apart by its hash", () => {
     const name = cacheVolumeName(key);
-    expect(name).toMatch(/^hq-cache-hello-pnpm-amd64-[0-9a-f]{16}$/);
-    expect(cacheVolumeName({ ...key })).toBe(name);
+    assert.match(name, /^hq-cache-hello-pnpm-amd64-[0-9a-f]{16}$/);
+    assert.equal(cacheVolumeName({ ...key }), name);
     for (const other of [
       { slug: "other/hello" },
       { arch: "arm64" as const },
@@ -189,18 +193,21 @@ describe("cache volume names", () => {
       { lockfile: "app/pnpm-lock.yaml" },
       { lockSha256: "b".repeat(64) },
     ])
-      expect(cacheVolumeName({ ...key, ...other })).not.toBe(name);
+      assert.notEqual(cacheVolumeName({ ...key, ...other }), name);
     // a name Docker takes, whatever the repository is called
-    expect(cacheVolumeName({ ...key, slug: "acme/My.Repo_Name" })).toMatch(
+    assert.match(
+      cacheVolumeName({ ...key, slug: "acme/My.Repo_Name" }),
       /^hq-cache-my-repo-name-pnpm-amd64-/,
     );
   });
 
   it("the architecture is Docker's, in the image platforms' names; anything else is refused", () => {
-    expect(parseArch("x86_64\n")).toBe("amd64");
-    expect(parseArch("aarch64")).toBe("arm64");
-    expect(() => parseArch("riscv64")).toThrow(/riscv64.*amd64 or arm64/);
-    expect(() => parseArch("")).toThrow();
+    assert.equal(parseArch("x86_64\n"), "amd64");
+    assert.equal(parseArch("aarch64"), "arm64");
+    assert.throws(() => parseArch("riscv64"), {
+      message: /riscv64.*amd64 or arm64/,
+    });
+    assert.throws(() => parseArch(""));
   });
 });
 
@@ -245,7 +252,7 @@ describe("the pod model and compose", () => {
         labels: { [CACHE_LABEL]: "1" },
       },
     ]);
-    expect(m.shared).toEqual([
+    assert.deepEqual(m.shared, [
       {
         key: "hello-cache-pnpm",
         name: "hq-cache-hello-pnpm-amd64-0123",
@@ -253,34 +260,41 @@ describe("the pod model and compose", () => {
       },
     ]);
     const hello = m.containers.find((c) => c.name === "hello")!;
-    expect(hello.mounts.at(-1)).toEqual({
+    assert.deepEqual(hello.mounts.at(-1), {
       source: { volume: "hello-cache-pnpm" },
       target: "/var/cache/hq/pnpm",
     });
     const doc = composeDocument(m) as Doc;
-    expect(doc.services.hello!.volumes).toContain(
-      "hello-cache-pnpm:/var/cache/hq/pnpm",
+    assert.ok(
+      doc.services.hello!.volumes?.includes(
+        "hello-cache-pnpm:/var/cache/hq/pnpm",
+      ),
     );
-    expect(doc.volumes["hello-cache-pnpm"]).toEqual({
+    assert.deepEqual(doc.volumes["hello-cache-pnpm"], {
       name: "hq-cache-hello-pnpm-amd64-0123",
       labels: { [CACHE_LABEL]: "1" },
     });
     // the pod's own volumes stay compose's to name
-    expect(doc.volumes["hello-repo-data"]).toEqual({});
+    assert.deepEqual(doc.volumes["hello-repo-data"], {});
     // and the member that keeps no cache mounts none
     const other = doc.services.other!.volumes!;
-    expect(other.some((v) => v.includes("/var/cache/hq"))).toBe(false);
+    assert.equal(
+      other.some((v) => v.includes("/var/cache/hq")),
+      false,
+    );
   });
 
   it("refuses a declared cache it was given no volume for, rather than leave it on the container's layer", () => {
-    expect(() => model()).toThrow(
-      /pnpm cache at \/var\/cache\/hq\/pnpm.*no volume/,
+    assert.throws(() => model(), {
+      message: /pnpm cache at \/var\/cache\/hq\/pnpm.*no volume/,
+    });
+    assert.throws(
+      () =>
+        model([
+          { manager: "pnpm", volume: "v", path: "/var/cache/hq/elsewhere" },
+        ]),
+      { message: /mounted elsewhere/ },
     );
-    expect(() =>
-      model([
-        { manager: "pnpm", volume: "v", path: "/var/cache/hq/elsewhere" },
-      ]),
-    ).toThrow(/mounted elsewhere/);
   });
 });
 
@@ -313,12 +327,12 @@ describe("an isolated member (`pod.isolated`) never keeps a cache", () => {
   it("the fleet check refuses it, granted or not, and the same member without `cache` passes", () => {
     const warnings: string[] = [];
     const errors = fleetCrossCheck(isolatedRead({ pnpm: {} }), warnings);
-    expect(errors).toEqual([
-      expect.stringMatching(
-        /^acme\/lab: `cache` cannot be kept by an isolated member .* would run in every other pod/,
-      ),
-    ]);
-    expect(fleetCrossCheck(isolatedRead(undefined), [])).toEqual([]);
+    assert.equal(errors.length, 1);
+    assert.match(
+      errors[0]!,
+      /^acme\/lab: `cache` cannot be kept by an isolated member .* would run in every other pod/,
+    );
+    assert.deepEqual(fleetCrossCheck(isolatedRead(undefined), []), []);
   });
 
   it("the pod model refuses it too, whatever volume it was handed", () => {
@@ -348,19 +362,21 @@ describe("an isolated member (`pod.isolated`) never keeps a cache", () => {
           : {}),
       };
     });
-    expect(() =>
-      buildPodModel({
-        pod,
-        paths,
-        netEnvNames: ["FACTORY_USER"],
-        members,
-        egress: podEgress(
-          pod.project,
-          members.map((m) => m.manifest),
-          { slot: 7 },
-        ),
-      }),
-    ).toThrow(/member `lab`: `cache` cannot be kept by an isolated member/);
+    assert.throws(
+      () =>
+        buildPodModel({
+          pod,
+          paths,
+          netEnvNames: ["FACTORY_USER"],
+          members,
+          egress: podEgress(
+            pod.project,
+            members.map((m) => m.manifest),
+            { slot: 7 },
+          ),
+        }),
+      { message: /member `lab`: `cache` cannot be kept by an isolated member/ },
+    );
   });
 });
 
@@ -369,10 +385,11 @@ describe("provisionPod with a cache", () => {
     const f = await cacheFake({ "pnpm-lock.yaml": LOCK_A });
     await provisionPod(podInputFor(f, { entries: cacheEntries() }), f.deps);
     // the architecture is asked once, of the host
-    expect(f.sshScripts.filter((s) => s.script === ARCH_PROBE)).toHaveLength(1);
-    expect(
-      f.calls.filter((c) => c.url.includes("/contents/pnpm-lock.yaml")),
-    ).toHaveLength(1);
+    assert.equal(f.sshScripts.filter((s) => s.script === ARCH_PROBE).length, 1);
+    assert.equal(
+      f.calls.filter((c) => c.url.includes("/contents/pnpm-lock.yaml")).length,
+      1,
+    );
     const script = findScript(f, "pod-selected=");
     const doc = yaml.parse(heredocFile(script, COMPOSE)) as Doc;
     const vol = doc.volumes["hello-cache-pnpm"] as {
@@ -380,21 +397,29 @@ describe("provisionPod with a cache", () => {
       external?: boolean;
       labels: Record<string, string>;
     };
-    expect(vol.external).toBeUndefined();
-    expect(vol.name).toMatch(/^hq-cache-hello-pnpm-amd64-[0-9a-f]{16}$/);
+    assert.equal(vol.external, undefined);
+    assert.match(vol.name, /^hq-cache-hello-pnpm-amd64-[0-9a-f]{16}$/);
     // its labels travel with the declaration: compose makes it, when absent, with them
-    expect(vol.labels).toMatchObject({
+    assertParts(vol.labels, {
       [CACHE_LABEL]: "1",
       [`${CACHE_LABEL}.repository`]: "acme/hello",
       [`${CACHE_LABEL}.manager`]: "pnpm",
     });
     // and no script of the engine makes a volume
-    expect(script).not.toContain("docker volume create");
+    assert.ok(!script.includes("docker volume create"), script);
     // the env file every hook sources points both pnpm generations at the mount
-    expect(script).toContain("npm_config_store_dir='/var/cache/hq/pnpm'");
-    expect(script).toContain("pnpm_config_store_dir='/var/cache/hq/pnpm'");
-    expect(f.logs.join("\n")).toContain(
-      `acme/hello keeps pnpm's cache on ${vol.name}`,
+    assert.ok(
+      script.includes("npm_config_store_dir='/var/cache/hq/pnpm'"),
+      script,
+    );
+    assert.ok(
+      script.includes("pnpm_config_store_dir='/var/cache/hq/pnpm'"),
+      script,
+    );
+    assert.ok(
+      f.logs
+        .join("\n")
+        .includes(`acme/hello keeps pnpm's cache on ${vol.name}`),
     );
   });
 
@@ -417,19 +442,22 @@ describe("provisionPod with a cache", () => {
       ).name;
     };
     const alice = await volumeOf("alice", LOCK_A);
-    expect(await volumeOf("bob", LOCK_A)).toBe(alice);
-    expect(await volumeOf("bob", LOCK_B)).not.toBe(alice);
-    expect(await volumeOf("bob", LOCK_A, "aarch64")).not.toBe(alice);
+    assert.equal(await volumeOf("bob", LOCK_A), alice);
+    assert.notEqual(await volumeOf("bob", LOCK_B), alice);
+    assert.notEqual(await volumeOf("bob", LOCK_A, "aarch64"), alice);
   });
 
   it("refuses a commit without the lockfile, naming it, before anything reaches the pod", async () => {
     const f = await cacheFake({});
-    await expect(
+    await assert.rejects(
       provisionPod(podInputFor(f, { entries: cacheEntries() }), f.deps),
-    ).rejects.toThrow(
-      /acme\/hello@111111111111 has no `pnpm-lock.yaml` \(HTTP 404.*cache\.pnpm\.lockfile/,
+      {
+        message:
+          /acme\/hello@111111111111 has no `pnpm-lock.yaml` \(HTTP 404.*cache\.pnpm\.lockfile/,
+      },
     );
-    expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-selected=")),
       false,
     );
   });
@@ -443,15 +471,18 @@ describe("provisionPod with a cache", () => {
       f.deps,
     );
     const uv = findScript(f, "pod-selected=");
-    expect(uv).toContain("UV_CACHE_DIR='/var/cache/hq/uv'");
+    assert.ok(uv.includes("UV_CACHE_DIR='/var/cache/hq/uv'"), uv);
     // the volume is another filesystem than the clone: uv copies instead of warning on every install
-    expect(uv).toContain("UV_LINK_MODE='copy'");
+    assert.ok(uv.includes("UV_LINK_MODE='copy'"), uv);
 
     const plain = await cacheFake({});
     await provisionPod(podInputFor(plain), plain.deps);
-    expect(plain.sshScripts.some((s) => s.script === ARCH_PROBE)).toBe(false);
-    expect(findScript(plain, "pod-selected=")).not.toContain(
-      "docker volume create",
+    assert.equal(
+      plain.sshScripts.some((s) => s.script === ARCH_PROBE),
+      false,
+    );
+    assert.ok(
+      !findScript(plain, "pod-selected=").includes("docker volume create"),
     );
   });
 
@@ -464,16 +495,16 @@ describe("provisionPod with a cache", () => {
         path: "/var/cache/hq/pnpm",
       },
     ];
-    await expect(provision(f.input, f.deps)).rejects.toThrow(
-      /`cache` is a pod feature/,
-    );
-    expect(f.sshScripts).toHaveLength(0);
+    await assert.rejects(provision(f.input, f.deps), {
+      message: /`cache` is a pod feature/,
+    });
+    assert.equal(f.sshScripts.length, 0);
   });
 });
 
 describe("container cache prune", () => {
   it("removes every labelled volume no container uses and keeps the rest (the script, run against a fake docker)", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-cache-prune-"));
+    const dir = tempDir("hq-cache-prune-");
     const log = path.join(dir, "calls");
     // volumes: a (unused), b (a container uses it), c (unused, but rm fails: raced into use)
     fs.writeFileSync(
@@ -492,18 +523,23 @@ esac
       env: { PATH: `${dir}:${process.env.PATH ?? "/usr/bin:/bin"}` },
       encoding: "utf8",
     });
-    expect(r.status).toBe(0);
-    expect(parseCachePrune(r.stdout)).toEqual({
+    assert.equal(r.status, 0);
+    assert.deepEqual(parseCachePrune(r.stdout), {
       removed: ["a"],
       kept: ["b", "c"],
     });
     const calls = fs.readFileSync(log, "utf8");
-    expect(calls).toContain(`volume ls -q --filter label=${CACHE_LABEL}=1`);
-    expect(calls).not.toContain("volume rm b");
+    assert.ok(
+      calls.includes(`volume ls -q --filter label=${CACHE_LABEL}=1`),
+      calls,
+    );
+    assert.ok(!calls.includes("volume rm b"), calls);
   });
 
   it("a cut-off answer is an error, never an empty prune", () => {
-    expect(() => parseCachePrune("cache-removed=a\n")).toThrow(/cache-done/);
+    assert.throws(() => parseCachePrune("cache-removed=a\n"), {
+      message: /cache-done/,
+    });
   });
 
   it("runs the script on the host the spec names and reports what it did", async () => {
@@ -514,12 +550,13 @@ esac
           : undefined,
     });
     const r = await pruneCacheVolumes(f.input.spec, f.deps);
-    expect(r).toEqual({
+    assert.deepEqual(r, {
       host: f.input.spec.id,
       removed: ["hq-cache-old"],
       kept: ["hq-cache-live"],
     });
-    expect(renderCachePrune(r)).toBe(
+    assert.equal(
+      renderCachePrune(r),
       [
         "removed hq-cache-old",
         "kept hq-cache-live (a container uses it)",
@@ -531,7 +568,7 @@ esac
 
 describe("images/entrypoint.sh prepare_caches", () => {
   const ENTRYPOINT = path.resolve(
-    __dirname,
+    import.meta.dirname,
     "..",
     "..",
     "..",
@@ -543,7 +580,7 @@ describe("images/entrypoint.sh prepare_caches", () => {
   const bashIt = haveJq ? it : it.skip;
 
   function run(paths: string[]) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-cache-entry-"));
+    const dir = tempDir("hq-cache-entry-");
     const manifest = path.join(dir, "manifest.json");
     fs.writeFileSync(
       manifest,
@@ -578,16 +615,20 @@ prepare_caches`,
     "makes each mount point the repository user's, and nothing else",
     () => {
       const r = run(["/var/cache/hq/pnpm", "/var/cache/hq/uv"]);
-      expect(r.code).toBe(0);
-      expect(r.out).toContain("caches: 2 package-manager cache volume(s)");
-      expect(
+      assert.equal(r.code, 0);
+      assert.ok(
+        r.out.includes("caches: 2 package-manager cache volume(s)"),
+        r.out,
+      );
+      assert.deepEqual(
         r.out.split("\n").filter((l) => /^(mkdir|chown) /.test(l)),
-      ).toEqual([
-        "mkdir -p /var/cache/hq/pnpm",
-        "chown developer:developer /var/cache/hq/pnpm",
-        "mkdir -p /var/cache/hq/uv",
-        "chown developer:developer /var/cache/hq/uv",
-      ]);
+        [
+          "mkdir -p /var/cache/hq/pnpm",
+          "chown developer:developer /var/cache/hq/pnpm",
+          "mkdir -p /var/cache/hq/uv",
+          "chown developer:developer /var/cache/hq/uv",
+        ],
+      );
     },
   );
 
@@ -601,16 +642,16 @@ prepare_caches`,
         "/var/cache/hq/",
       ]) {
         const r = run([bad]);
-        expect(r.code).not.toBe(0);
-        expect(r.out).toBe("");
-        expect(r.err).toContain(`cache path ${bad}`);
+        assert.notEqual(r.code, 0);
+        assert.equal(r.out, "");
+        assert.ok(r.err.includes(`cache path ${bad}`), r.err);
       }
     },
   );
 
   bashIt("a manifest with no cache does nothing", () => {
     const r = run([]);
-    expect(r.code).toBe(0);
-    expect(r.out).toBe("");
+    assert.equal(r.code, 0);
+    assert.equal(r.out, "");
   });
 });

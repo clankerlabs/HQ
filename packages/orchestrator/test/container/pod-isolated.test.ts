@@ -1,43 +1,47 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as yaml from "yaml";
-import { planPod } from "../../src/plan.js";
+import { planPod } from "../../src/plan/plan.ts";
 import {
   podComposeDocument,
   renderPodCompose,
   type PodComposeInput,
-} from "../helpers/compose.js";
+} from "../helpers/compose.ts";
 import {
   egressIsolatedIp,
   EGRESS_OUT_NETWORK,
   ISOLATED_MEMBERS_MAX,
   podEgress,
-} from "../../src/container/egress.js";
-import { renderNetEnvFile } from "../../src/container/env.js";
-import { podPaths } from "../../src/container/layout.js";
-import { renderMemberRoutes } from "../../src/container/routes.js";
+} from "../../src/container/egress.ts";
+import { renderNetEnvFile } from "../../src/container/env.ts";
+import { podPaths } from "../../src/container/layout.ts";
+import { renderMemberRoutes } from "../../src/container/routes.ts";
 import {
   postureProbeScript,
   parsePostureProbe,
   memberPortProbeScript,
-} from "../../src/container/verify.js";
+} from "../../src/container/pod-probes.ts";
 import {
   traefikJoinScript,
   traefikLeaveScript,
-} from "../../src/container/lifecycle.js";
-import { renderPodOnboarding } from "../../src/container/summary.js";
-import { fleetCrossCheck } from "../../src/validate.js";
-import { FleetSchema } from "../../src/schema/fleet.js";
-import type { FleetRead } from "../../src/fleet/read.js";
-import { acmeHost, memberFile, podRead } from "../helpers/pod-read.js";
-import { provisionPod, teardownPod } from "../../src/container/lifecycle.js";
+} from "../../src/container/host-scripts.ts";
+import { renderPodOnboarding } from "../../src/container/summary.ts";
+import { fleetCrossCheck } from "../../src/validate/validate.ts";
+import { FleetSchema } from "../../src/schema/fleet.ts";
+import type { FleetRead } from "../../src/fleet/read.ts";
+import { acmeHost, memberFile, podRead } from "../helpers/pod-read.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { teardownPod } from "../../src/container/pod-teardown.ts";
 import {
   containerFake,
   defaultPodEntries,
   findScript,
   heredocFile,
   podInputFor,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * `repos[].pod.isolated` (docs/fleet.md): a member in
@@ -46,7 +50,7 @@ import {
  * a second, outbound-only network. Every refusal below sits beside a
  * positive control.
  */
-const GOLDEN_DIR = path.join(__dirname, "..", "fixtures", "golden");
+const GOLDEN_DIR = path.join(import.meta.dirname, "..", "fixtures", "golden");
 
 /** The proxy on, with one allowed name: an isolated member has no other way out. */
 const PROXY_ON = {
@@ -165,14 +169,14 @@ ${more}    access: { github: { org: acme } }
   };
 
   it("accepts `isolated: true` on an always-on container entry beside a shared one, and a fleet without it reads exactly as before", () => {
-    expect(issues(base(entry("isolated: true")))).toEqual([]);
-    expect(issues(base(entry("sibling: false")))).toEqual([]);
+    assert.deepEqual(issues(base(entry("isolated: true"))), []);
+    assert.deepEqual(issues(base(entry("sibling: false"))), []);
     const parsed = FleetSchema.parse(yaml.parse(base(entry("sibling: false"))));
-    expect(parsed.repos[1]!.pod).toEqual({ sibling: false });
+    assert.deepEqual(parsed.repos[1]!.pod, { sibling: false });
   });
 
   it("refuses it without a pod, on a workspace, on an on-demand entry, on pod.default and when no member stays shared", () => {
-    expect(
+    assert.deepEqual(
       issues(`version: 1
 host: ./hosts/acme-hel1.yml
 repos:
@@ -181,29 +185,36 @@ repos:
     access: { github: { org: acme } }
     pod: { isolated: true }
 `),
-    ).toEqual([
-      "repos.0.pod: `repos[].pod` needs a top-level `pod:` block — without one every developer holds a single container per repo, on `:22`",
-    ]);
-    expect(
-      issues(base(entry("isolated: true", "    devcontainer: false\n"))),
-    ).toContain(
-      "repos.1.pod.isolated: `pod.isolated` is for a container entry — a workspace entry (`devcontainer: false` or `pod.start: clone`) has no container to isolate",
+      [
+        "repos.0.pod: `repos[].pod` needs a top-level `pod:` block — without one every developer holds a single container per repo, on `:22`",
+      ],
     );
-    expect(issues(base(entry("isolated: true, start: clone")))).toContain(
-      "repos.1.pod.isolated: `pod.isolated` is for a container entry — a workspace entry (`devcontainer: false` or `pod.start: clone`) has no container to isolate",
+    assert.ok(
+      issues(
+        base(entry("isolated: true", "    devcontainer: false\n")),
+      ).includes(
+        "repos.1.pod.isolated: `pod.isolated` is for a container entry — a workspace entry (`devcontainer: false` or `pod.start: clone`) has no container to isolate",
+      ),
     );
-    expect(issues(base(entry("isolated: true, start: on-demand")))).toContain(
-      "repos.1.pod.isolated: `pod.isolated` cannot be `pod.start: on-demand` — `select` moves the pod's shared front door, which an isolated member is not behind; make it an always-on (`auto`) entry",
+    assert.ok(
+      issues(base(entry("isolated: true, start: clone"))).includes(
+        "repos.1.pod.isolated: `pod.isolated` is for a container entry — a workspace entry (`devcontainer: false` or `pod.start: clone`) has no container to isolate",
+      ),
     );
-    expect(
+    assert.ok(
+      issues(base(entry("isolated: true, start: on-demand"))).includes(
+        "repos.1.pod.isolated: `pod.isolated` cannot be `pod.start: on-demand` — `select` moves the pod's shared front door, which an isolated member is not behind; make it an always-on (`auto`) entry",
+      ),
+    );
+    assert.ok(
       issues(
         base(entry("isolated: true")).replace(
           "default: acme/web",
           "default: acme/lab",
         ),
+      ).includes(
+        "pod.default: `pod.default` names `acme/lab`, an isolated member (`pod.isolated: true`) — the apex and `:22` reach a member of the pod's shared namespace; name another entry",
       ),
-    ).toContain(
-      "pod.default: `pod.default` names `acme/lab`, an isolated member (`pod.isolated: true`) — the apex and `:22` reach a member of the pod's shared namespace; name another entry",
     );
     const all = `version: 1
 host: ./hosts/acme-hel1.yml
@@ -215,8 +226,10 @@ repos:
     access: { github: { org: acme } }
     pod: { isolated: true }
 `;
-    expect(issues(all)).toContain(
-      "repos: every enabled container entry is `pod.isolated` — the pod's apex and `:22` front door need at least one member in the shared namespace (leave one entry without `isolated`)",
+    assert.ok(
+      issues(all).includes(
+        "repos: every enabled container entry is `pod.isolated` — the pod's apex and `:22` front door need at least one member in the shared namespace (leave one entry without `isolated`)",
+      ),
     );
   });
 
@@ -234,9 +247,11 @@ discover:
     access: { github: { org: acme } }
     pod: { ${pod} }
 `;
-    expect(issues(rule("sibling: false"))).toEqual([]);
-    expect(issues(rule("isolated: true"))).toContain(
-      "discover.0.pod.isolated: a discover rule cannot set `pod.isolated` (every discovered repository would leave the pod's shared namespace) — isolate one repository with an explicit `repos[]` entry",
+    assert.deepEqual(issues(rule("sibling: false")), []);
+    assert.ok(
+      issues(rule("isolated: true")).includes(
+        "discover.0.pod.isolated: a discover rule cannot set `pod.isolated` (every discovered repository would leave the pod's shared namespace) — isolate one repository with an explicit `repos[]` entry",
+      ),
     );
   });
 });
@@ -264,17 +279,18 @@ describe("validate: the isolated member's own namespace", () => {
         { slug: "acme/lab", text: lab(pg()) },
       ]),
     );
-    expect(shared.errors).toEqual([
+    assert.deepEqual(shared.errors, [
       "`services.postgres` is on in 2 members [acme/web, acme/lab] on port 5432 — the pod is one network namespace, so each member's Postgres needs its own port: set `services.postgres.port` in all but one (the default is 5432)",
     ]);
-    expect(
+    assert.deepEqual(
       check(
         podRead([
           { slug: "acme/web", text: web(pg()) },
           { slug: "acme/lab", text: lab(pg()), isolated: true },
         ]),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
     // Redis's own port (6379) as an app port: refused in the shared namespace, free in its own.
     const six = (e: boolean) =>
       podRead([
@@ -290,10 +306,10 @@ describe("validate: the isolated member's own namespace", () => {
           isolated: e,
         },
       ]);
-    expect(check(six(false)).errors).toEqual([
-      expect.stringContaining("port 6379 (`lab`) is"),
-    ]);
-    expect(check(six(true)).errors).toEqual([]);
+    const got = check(six(false)).errors;
+    assert.equal(got.length, 1);
+    assert.ok(got[0]!.includes("port 6379 (`lab`) is"), got[0]!);
+    assert.deepEqual(check(six(true)).errors, []);
     // One port number in two members is still the shared namespace's rule only.
     const dup = (e: boolean) =>
       podRead([
@@ -309,10 +325,13 @@ describe("validate: the isolated member's own namespace", () => {
           isolated: e,
         },
       ]);
-    expect(check(dup(false)).errors).toEqual([
-      expect.stringContaining("port 3000 (`lab`) is also declared by acme/web"),
-    ]);
-    expect(check(dup(true)).errors).toEqual([]);
+    const got2 = check(dup(false)).errors;
+    assert.equal(got2.length, 1);
+    assert.ok(
+      got2[0]!.includes("port 3000 (`lab`) is also declared by acme/web"),
+      got2[0]!,
+    );
+    assert.deepEqual(check(dup(true)).errors, []);
   });
 
   it("a public port NAME stays unique across the pod (Traefik answers for all of it), isolated or not", () => {
@@ -331,7 +350,7 @@ describe("validate: the isolated member's own namespace", () => {
       ]),
     );
     // `web` declares no `docs` port, so label it the way the lab does.
-    expect(named.errors.join("\n")).not.toContain("is also");
+    assert.ok(!named.errors.join("\n").includes("is also"));
     const clash = check(
       podRead([
         {
@@ -358,9 +377,11 @@ describe("validate: the isolated member's own namespace", () => {
         { slug: "acme/lab", text: lab(), isolated: true },
       ]),
     );
-    expect(clash.errors).toEqual([
-      expect.stringContaining("public port name `docs` is also acme/web's"),
-    ]);
+    assert.equal(clash.errors.length, 1);
+    assert.ok(
+      clash.errors[0]!.includes("public port name `docs` is also acme/web's"),
+      clash.errors[0]!,
+    );
   });
 
   it("needs the proxy on and no mosh (no tailnet device); inner Docker is a warning only in the shared namespace", () => {
@@ -374,7 +395,7 @@ describe("validate: the isolated member's own namespace", () => {
         },
       ]),
     );
-    expect(off.errors).toEqual([
+    assert.deepEqual(off.errors, [
       "acme/lab: `pod.isolated` needs the egress proxy — an isolated member's only way out is the pod's proxy, so `egress.proxy.enabled: false` cannot be combined with it",
     ]);
     const mosh = check(
@@ -392,7 +413,7 @@ describe("validate: the isolated member's own namespace", () => {
         },
       ]),
     );
-    expect(mosh.errors).toEqual([]);
+    assert.deepEqual(mosh.errors, []);
     const dind = {
       features: { "ghcr.io/devcontainers/features/docker-in-docker:2": {} },
     };
@@ -402,19 +423,21 @@ describe("validate: the isolated member's own namespace", () => {
         { slug: "acme/lab", text: lab({}, dind) },
       ]),
     );
-    expect(
+    assert.deepEqual(
       sharedDind.warnings.filter((w) => w.includes("innerDocker")),
-    ).toEqual([
-      "acme/lab: `features.innerDocker` is unavailable in a pod (one shared network namespace, no nested runtime) — the member runs without inner Docker",
-    ]);
+      [
+        "acme/lab: `features.innerDocker` is unavailable in a pod (one shared network namespace, no nested runtime) — the member runs without inner Docker",
+      ],
+    );
     const isoDind = check(
       podRead([
         { slug: "acme/web", text: web() },
         { slug: "acme/lab", text: lab({}, dind), isolated: true },
       ]),
     );
-    expect(isoDind.errors).toEqual([]);
-    expect(isoDind.warnings.filter((w) => w.includes("innerDocker"))).toEqual(
+    assert.deepEqual(isoDind.errors, []);
+    assert.deepEqual(
+      isoDind.warnings.filter((w) => w.includes("innerDocker")),
       [],
     );
   });
@@ -426,10 +449,12 @@ describe("validate: the isolated member's own namespace", () => {
         { slug: "acme/lab", text: lab(), isolated: true },
       ]),
     );
-    expect(r.warnings).toContain(
-      "acme/lab: an isolated member is never selected, so its default port (4321, `lab`) is not published at the apex; its other public ports keep their own hostnames",
+    assert.ok(
+      r.warnings.includes(
+        "acme/lab: an isolated member is never selected, so its default port (4321, `lab`) is not published at the apex; its other public ports keep their own hostnames",
+      ),
     );
-    expect(
+    assert.ok(
       check(
         podRead(
           [
@@ -438,11 +463,11 @@ describe("validate: the isolated member's own namespace", () => {
           ],
           { pod: { default: "acme/lab" } },
         ),
-      ).errors,
-    ).toContain(
-      "`pod.default` names `acme/lab`, an isolated member (`pod.isolated: true`) — the apex is a shared-namespace member's; name another entry",
+      ).errors.includes(
+        "`pod.default` names `acme/lab`, an isolated member (`pod.isolated: true`) — the apex is a shared-namespace member's; name another entry",
+      ),
     );
-    expect(
+    assert.deepEqual(
       check(
         podRead(
           [
@@ -452,7 +477,8 @@ describe("validate: the isolated member's own namespace", () => {
           { pod: { default: "acme/web" } },
         ),
       ).errors,
-    ).toEqual([]);
+      [],
+    );
   });
 });
 
@@ -465,25 +491,32 @@ describe("planPod: an isolated member is never the selection", () => {
     const read = podRead(entries, { pod: { default: "acme/web" } });
     const spec = acmeHost();
     const pod = planPod(read, "alice", spec, { entry: "acme/lab" });
-    expect(pod.members.map((m) => [m.slug, m.netns])).toEqual([
-      ["acme/lab", "isolated"],
-      ["acme/web", "shared"],
-    ]);
-    expect(pod.selected).toBe("acme/web");
+    assert.deepEqual(
+      pod.members.map((m) => [m.slug, m.netns]),
+      [
+        ["acme/lab", "isolated"],
+        ["acme/web", "shared"],
+      ],
+    );
+    assert.equal(pod.selected, "acme/web");
     // The first member is the isolated one, and still the selection does not fall to it.
-    expect(planPod(podRead(entries), "alice", spec).selected).toBe("acme/web");
+    assert.equal(planPod(podRead(entries), "alice", spec).selected, "acme/web");
     const labPlan = pod.members[0]!;
-    expect(labPlan.plan.target).toBe("dev-alice-lab-1");
-    expect(pod.members[1]!.plan.target).toBe(pod.net);
+    assert.equal(labPlan.plan.target, "dev-alice-lab-1");
+    assert.equal(pod.members[1]!.plan.target, pod.net);
   });
 
   it("refuses a pod whose every member is isolated, with a positive control", () => {
     const only = (isolated: boolean) =>
       podRead([{ slug: "acme/lab", text: lab(), isolated }]);
-    expect(() => planPod(only(true), "alice", acmeHost())).toThrow(
-      "planPod: every container entry for alice is `pod.isolated` — the pod's apex and `:22` need at least one member in the shared namespace",
+    assert.throws(() => planPod(only(true), "alice", acmeHost()), {
+      message:
+        /planPod: every container entry for alice is `pod\.isolated` — the pod's apex and `:22` need at least one member in the shared namespace/,
+    });
+    assert.equal(
+      planPod(only(false), "alice", acmeHost()).selected,
+      "acme/lab",
     );
-    expect(planPod(only(false), "alice", acmeHost()).selected).toBe("acme/lab");
   });
 });
 
@@ -493,8 +526,8 @@ describe("the pod compose with an isolated member", () => {
     const file = path.join(GOLDEN_DIR, "pod-dev-alice-isolated.compose.yml");
     const text = renderPodCompose(input);
     if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, text);
-    expect(text).toBe(fs.readFileSync(file, "utf8"));
-    expect(yaml.parse(text)).toEqual(podComposeDocument(input));
+    assert.equal(text, fs.readFileSync(file, "utf8"));
+    assert.deepEqual(yaml.parse(text), podComposeDocument(input));
   });
 
   it("the member has its own namespace (no `network_mode`), the proxy as DNS and as its ONLY exit; every other member still joins net", () => {
@@ -502,44 +535,44 @@ describe("the pod compose with an isolated member", () => {
     const doc = podComposeDocument(input) as unknown as Doc;
     const proxy = input.egress!;
     const lab = doc.services.lab!;
-    expect(lab.network_mode).toBeUndefined();
-    expect(lab.networks).toEqual({
+    assert.equal(lab.network_mode, undefined);
+    assert.deepEqual(lab.networks, {
       egress: { ipv4_address: egressIsolatedIp(proxy, 0) },
     });
-    expect(egressIsolatedIp(proxy, 0)).toBe("172.16.7.10");
-    expect(lab.dns).toEqual([proxy.proxyIp]);
-    expect(lab.depends_on).toEqual({
+    assert.equal(egressIsolatedIp(proxy, 0), "172.16.7.10");
+    assert.deepEqual(lab.dns, [proxy.proxyIp]);
+    assert.deepEqual(lab.depends_on, {
       net: { condition: "service_healthy" },
       egress: { condition: "service_started" },
     });
-    expect(doc.services.web!.network_mode).toBe("service:net");
+    assert.equal(doc.services.web!.network_mode, "service:net");
     // Hardening holds: every capability dropped, the base set kept, no runtime.
-    expect(lab.cap_drop).toEqual(["ALL"]);
-    expect(lab.cap_add).not.toContain("NET_ADMIN");
-    expect(lab.cap_add).not.toContain("NET_RAW");
-    expect(lab.security_opt).toEqual(["no-new-privileges:true"]);
-    expect(lab.runtime).toBeUndefined();
-    expect(lab.mem_limit).toEqual(doc.services.web!.mem_limit);
+    assert.deepEqual(lab.cap_drop, ["ALL"]);
+    assert.ok(!(lab.cap_add as unknown[] | undefined)?.includes("NET_ADMIN"));
+    assert.ok(!(lab.cap_add as unknown[] | undefined)?.includes("NET_RAW"));
+    assert.deepEqual(lab.security_opt, ["no-new-privileges:true"]);
+    assert.equal(lab.runtime, undefined);
+    assert.deepEqual(lab.mem_limit, doc.services.web!.mem_limit);
   });
 
   it("the egress network has no gateway out (`internal`), carries the front label for Traefik, and the proxy alone holds the outbound network; net never forwards", () => {
     const { input } = isolatedPod();
     const doc = podComposeDocument(input) as unknown as Doc;
-    expect(doc.networks.egress).toMatchObject({
+    assertParts(doc.networks.egress, {
       internal: true,
       labels: { "replicator.front": "1" },
     });
-    expect(doc.networks[EGRESS_OUT_NETWORK]).toEqual({});
-    expect(doc.services.egress!.networks).toEqual({
+    assert.deepEqual(doc.networks[EGRESS_OUT_NETWORK], {});
+    assert.deepEqual(doc.services.egress!.networks, {
       egress: { ipv4_address: input.egress!.proxyIp },
       [EGRESS_OUT_NETWORK]: {},
     });
-    expect(doc.services.net!.sysctls).toEqual({ "net.ipv4.ip_forward": "0" });
+    assert.deepEqual(doc.services.net!.sysctls, { "net.ipv4.ip_forward": "0" });
     // No other service reaches the outbound network.
     for (const [name, svc] of Object.entries(doc.services))
       if (name !== "egress")
-        expect(JSON.stringify(svc.networks ?? [])).not.toContain(
-          EGRESS_OUT_NETWORK,
+        assert.ok(
+          !JSON.stringify(svc.networks ?? []).includes(EGRESS_OUT_NETWORK),
         );
   });
 
@@ -570,26 +603,26 @@ describe("the pod compose with an isolated member", () => {
         };
       }),
     }) as unknown as Doc;
-    expect(doc.networks.egress!.internal).toBeUndefined();
-    expect(doc.networks.egress!.labels).toBeUndefined();
-    expect(doc.networks[EGRESS_OUT_NETWORK]).toBeUndefined();
-    expect(doc.services.net!.sysctls).toBeUndefined();
-    expect(doc.services.lab!.network_mode).toBe("service:net");
+    assert.equal(doc.networks.egress!.internal, undefined);
+    assert.equal(doc.networks.egress!.labels, undefined);
+    assert.equal(doc.networks[EGRESS_OUT_NETWORK], undefined);
+    assert.equal(doc.services.net!.sysctls, undefined);
+    assert.equal(doc.services.lab!.network_mode, "service:net");
   });
 
   it("inner Docker: the sysbox runtime on an isolated member only, with the capabilities its own user namespace holds", () => {
     const { input } = isolatedPod({ runtime: "sysbox-runc" });
     const doc = podComposeDocument(input) as unknown as Doc;
-    expect(doc.services.lab!.runtime).toBe("sysbox-runc");
-    expect(doc.services.lab!.cap_drop).toBeUndefined();
-    expect(doc.services.lab!.cap_add).toBeUndefined();
-    expect(doc.services.lab!.security_opt).toBeUndefined();
-    expect(doc.services.lab!.networks).toEqual({
+    assert.equal(doc.services.lab!.runtime, "sysbox-runc");
+    assert.equal(doc.services.lab!.cap_drop, undefined);
+    assert.equal(doc.services.lab!.cap_add, undefined);
+    assert.equal(doc.services.lab!.security_opt, undefined);
+    assert.deepEqual(doc.services.lab!.networks, {
       egress: { ipv4_address: "172.16.7.10" },
     });
     // The shared member keeps the whole hardening, runtime or not.
-    expect(doc.services.web!.runtime).toBeUndefined();
-    expect(doc.services.web!.cap_drop).toEqual(["ALL"]);
+    assert.equal(doc.services.web!.runtime, undefined);
+    assert.deepEqual(doc.services.web!.cap_drop, ["ALL"]);
   });
 
   it("its sidecars join ITS namespace (so it can own 5432/6379), the shared member's join net's", () => {
@@ -600,21 +633,22 @@ describe("the pod compose with an isolated member", () => {
     };
     const { input } = isolatedPod({ lab: lab(redis), web: web(redis) });
     const doc = podComposeDocument(input) as unknown as Doc;
-    expect(doc.services["lab-redis"]!.network_mode).toBe("service:lab");
-    expect(doc.services["web-redis"]!.network_mode).toBe("service:net");
+    assert.equal(doc.services["lab-redis"]!.network_mode, "service:lab");
+    assert.equal(doc.services["web-redis"]!.network_mode, "service:net");
   });
 
   it("refuses to render an isolated member with no proxy (its only exit), and past the addresses a pod holds", () => {
     const { input } = isolatedPod();
-    expect(() => podComposeDocument({ ...input, egress: undefined })).toThrow(
-      "pod model: acme/lab is `pod.isolated`, which needs the egress proxy (its only exit) — the pod runs none",
+    assert.throws(() => podComposeDocument({ ...input, egress: undefined }), {
+      message:
+        /pod model: acme\/lab is `pod\.isolated`, which needs the egress proxy \(its only exit\) — the pod runs none/,
+    });
+    assert.doesNotThrow(() => egressIsolatedIp({ subnet: "172.16.7.0/24" }, 0));
+    assert.throws(
+      () => egressIsolatedIp({ subnet: "172.16.7.0/24" }, ISOLATED_MEMBERS_MAX),
+      (e: Error) =>
+        e.message.includes(`at most ${ISOLATED_MEMBERS_MAX} isolated members`),
     );
-    expect(() =>
-      egressIsolatedIp({ subnet: "172.16.7.0/24" }, 0),
-    ).not.toThrow();
-    expect(() =>
-      egressIsolatedIp({ subnet: "172.16.7.0/24" }, ISOLATED_MEMBERS_MAX),
-    ).toThrow(`at most ${ISOLATED_MEMBERS_MAX} isolated members`);
   });
 });
 
@@ -633,8 +667,8 @@ describe("routes, net.env, Traefik and the card for an isolated member", () => {
       labIn.manifest,
       members,
     );
-    expect(labFile).toContain("http://dev-alice-lab-1:4321");
-    expect(labFile).not.toContain("dev-alice-net-1:4321");
+    assert.ok(labFile.includes("http://dev-alice-lab-1:4321"), labFile);
+    assert.ok(!labFile.includes("dev-alice-net-1:4321"), labFile);
     // The selected (shared) member's file: its own at net, the lab's public port NAME at the lab.
     const webFile = renderMemberRoutes(
       input.pod,
@@ -642,11 +676,11 @@ describe("routes, net.env, Traefik and the card for an isolated member", () => {
       webIn.manifest,
       members,
     );
-    expect(webFile).toContain("http://dev-alice-net-1:3000");
-    expect(webFile).toContain("http://dev-alice-lab-1:4400");
-    expect(webFile).not.toContain("dev-alice-net-1:4400");
+    assert.ok(webFile.includes("http://dev-alice-net-1:3000"), webFile);
+    assert.ok(webFile.includes("http://dev-alice-lab-1:4400"), webFile);
+    assert.ok(!webFile.includes("dev-alice-net-1:4400"), webFile);
     // The lab's default port is the apex's alone: the selected member's file does not carry it.
-    expect(webFile).not.toContain(":4321");
+    assert.ok(!webFile.includes(":4321"), webFile);
   });
 
   it("net.env names the isolated members' sshd addresses (the lockdown chain's only other destinations); absent otherwise", () => {
@@ -654,33 +688,44 @@ describe("routes, net.env, Traefik and the card for an isolated member", () => {
       proxyIp: "172.16.7.2",
       subnet: "172.16.7.0/24",
     });
-    expect(base).not.toContain("FACTORY_POD_JUMP_TARGETS");
+    assert.ok(!base.includes("FACTORY_POD_JUMP_TARGETS"), base);
     const withJump = renderNetEnvFile(
       "alice",
       { proxyIp: "172.16.7.2", subnet: "172.16.7.0/24" },
       undefined,
       ["172.16.7.10:2202", "172.16.7.11:2203"],
     );
-    expect(withJump).toContain(
-      "FACTORY_POD_JUMP_TARGETS='172.16.7.10:2202,172.16.7.11:2203'",
+    assert.ok(
+      withJump.includes(
+        "FACTORY_POD_JUMP_TARGETS='172.16.7.10:2202,172.16.7.11:2203'",
+      ),
+      withJump,
     );
-    expect(withJump.replace(/FACTORY_POD_JUMP_TARGETS=.*\n/, "")).toBe(base);
+    assert.equal(withJump.replace(/FACTORY_POD_JUMP_TARGETS=.*\n/, ""), base);
   });
 
   it("Traefik joins (and leaves) the pod's egress network beside the front network only when asked; the default script is unchanged", () => {
     const plain = traefikJoinScript("dev-alice");
-    expect(plain).not.toContain("dev-alice_egress");
+    assert.ok(!plain.includes("dev-alice_egress"), plain);
     const both = traefikJoinScript("dev-alice", ["dev-alice_egress"]);
-    expect(both).toContain(
-      "docker network connect --gw-priority -1 'dev-alice-front'",
+    assert.ok(
+      both.includes(
+        "docker network connect --gw-priority -1 'dev-alice-front'",
+      ),
+      both,
     );
-    expect(both).toContain(
-      "docker network connect --gw-priority -1 'dev-alice_egress'",
+    assert.ok(
+      both.includes(
+        "docker network connect --gw-priority -1 'dev-alice_egress'",
+      ),
+      both,
     );
-    expect(traefikLeaveScript("dev-alice", ["dev-alice_egress"])).toContain(
-      "docker network disconnect -f 'dev-alice_egress'",
+    assert.ok(
+      traefikLeaveScript("dev-alice", ["dev-alice_egress"]).includes(
+        "docker network disconnect -f 'dev-alice_egress'",
+      ),
     );
-    expect(traefikLeaveScript("dev-alice")).not.toContain("dev-alice_egress");
+    assert.ok(!traefikLeaveScript("dev-alice").includes("dev-alice_egress"));
   });
 
   it("the card reaches it with a jump through the selected shared member, and the ssh config carries ProxyJump", () => {
@@ -701,11 +746,14 @@ describe("routes, net.env, Traefik and the card for an isolated member", () => {
         members: [],
       },
     });
-    expect(summary).toContain(
-      "ssh -J developer@dev-alice:2201 -p 2202 developer@172.16.7.10",
+    assert.ok(
+      summary.includes(
+        "ssh -J developer@dev-alice:2201 -p 2202 developer@172.16.7.10",
+      ),
+      summary,
     );
-    expect(summary).toContain("ProxyJump dev-alice-web");
-    expect(summary).toContain("HostName 172.16.7.10");
+    assert.ok(summary.includes("ProxyJump dev-alice-web"), summary);
+    assert.ok(summary.includes("HostName 172.16.7.10"), summary);
   });
 });
 
@@ -728,23 +776,24 @@ describe("verify: the posture of an isolated member", () => {
         reach: { tailnetHost: true, proxyHost: "registry.example.test" },
       },
     );
-    expect(script).toContain("'lab:literal' 1.1.1.1 443");
-    expect(script).not.toContain("'web:literal'");
+    assert.ok(script.includes("'lab:literal' 1.1.1.1 443"), script);
+    assert.ok(!script.includes("'web:literal'"), script);
     // Tailnet, sudo and the proxy proof run for it like any member.
-    expect(script).toContain("tailnet-probe=\"'lab'\":reachable");
-    expect(script).toContain("proxy-probe=\"'lab'\":open");
-    expect(
+    assert.ok(script.includes("tailnet-probe=\"'lab'\":reachable"), script);
+    assert.ok(script.includes("proxy-probe=\"'lab'\":open"), script);
+    assert.deepEqual(
       parsePostureProbe("posture=ready\nreach-probe=lab:literal:refused\n")
         .reach,
-    ).toEqual([{ service: "lab", target: "literal", result: "refused" }]);
+      [{ service: "lab", target: "literal", result: "refused" }],
+    );
   });
 
   it("an isolated member's sshd is looked for in its own container, never in net's", () => {
     const own = memberPortProbeScript("dev-alice-lab-1", [
       { service: "lab", sshPort: 2202 },
     ]);
-    expect(own).toContain("docker exec 'dev-alice-lab-1' ss -tln");
-    expect(own).not.toContain("net-1");
+    assert.ok(own.includes("docker exec 'dev-alice-lab-1' ss -tln"), own);
+    assert.ok(!own.includes("net-1"), own);
   });
 });
 
@@ -770,21 +819,27 @@ describe("provisionPod / teardownPod with an isolated member", () => {
     const f = await containerFake({ hostEgressSlot: 7 });
     const input = podInputFor(f, { entries: entries() });
     const r = await provisionPod(input, f.deps);
-    expect(r.pod.selected).toBe("acme/other");
+    assert.equal(r.pod.selected, "acme/other");
     const script = findScript(f, "pod-selected=");
     // hello is member 1 (ssh 2201 by position); its address is the lowest isolated one.
-    expect(script).toContain("FACTORY_POD_JUMP_TARGETS='172.16.7.10:2201'");
+    assert.ok(
+      script.includes("FACTORY_POD_JUMP_TARGETS='172.16.7.10:2201'"),
+      script,
+    );
     const compose = yaml.parse(
       heredocFile(
         script,
         "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml.tmp",
       ),
     ) as Doc;
-    expect(compose.services.hello!.network_mode).toBeUndefined();
-    expect(compose.services.other!.network_mode).toBe("service:net");
-    expect(compose.networks.egress).toMatchObject({ internal: true });
-    expect(script).toContain(
-      "docker network connect --gw-priority -1 'dev-alice_egress'",
+    assert.equal(compose.services.hello!.network_mode, undefined);
+    assert.equal(compose.services.other!.network_mode, "service:net");
+    assertParts(compose.networks.egress, { internal: true });
+    assert.ok(
+      script.includes(
+        "docker network connect --gw-priority -1 'dev-alice_egress'",
+      ),
+      script,
     );
     const record = JSON.parse(
       heredocFile(
@@ -792,14 +847,15 @@ describe("provisionPod / teardownPod with an isolated member", () => {
         "/opt/factory/containers/dev-alice/container.json.tmp",
       ),
     );
-    expect(
+    assert.deepEqual(
       record.repos
         .filter((m: { kind: string }) => m.kind === "container")
         .map((m: { slug: string; netns: string }) => [m.slug, m.netns]),
-    ).toEqual([
-      ["acme/hello", "isolated"],
-      ["acme/other", "shared"],
-    ]);
+      [
+        ["acme/hello", "isolated"],
+        ["acme/other", "shared"],
+      ],
+    );
   });
 
   it("a pod with no isolated member writes no jump target and does not touch the egress network on join", async () => {
@@ -811,9 +867,12 @@ describe("provisionPod / teardownPod with an isolated member", () => {
       f.deps,
     );
     const script = findScript(f, "pod-selected=");
-    expect(script).not.toContain("FACTORY_POD_JUMP_TARGETS");
-    expect(script).not.toContain(
-      "docker network connect --gw-priority -1 'dev-alice_egress'",
+    assert.ok(!script.includes("FACTORY_POD_JUMP_TARGETS"), script);
+    assert.ok(
+      !script.includes(
+        "docker network connect --gw-priority -1 'dev-alice_egress'",
+      ),
+      script,
     );
   });
 
@@ -822,6 +881,9 @@ describe("provisionPod / teardownPod with an isolated member", () => {
     const input = podInputFor(f, { entries: entries() });
     await teardownPod(input, f.deps);
     const all = f.sshScripts.map((s) => s.script).join("\n");
-    expect(all).toContain("docker network disconnect -f 'dev-alice_egress'");
+    assert.ok(
+      all.includes("docker network disconnect -f 'dev-alice_egress'"),
+      all,
+    );
   });
 });

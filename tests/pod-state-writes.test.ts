@@ -1,5 +1,8 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ROOT } from "./helpers/repository.ts";
 
 /**
  * The pod's scripts keep their state through `images/lib/state.sh`: a transition is `state_move` (one atomic
@@ -15,7 +18,6 @@ import * as path from "node:path";
  *  - a list entry that no longer matches a line (a stale excuse);
  *  - a script that holds state and does not use the library at all.
  */
-const ROOT = path.resolve(__dirname, "..");
 const IMAGES = path.join(ROOT, "images");
 
 interface Allowed {
@@ -71,41 +73,17 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: "entrypoint.sh",
-    line: 'mv -f "$tmp" "$FACTORY_POD_STATE_DIR/select.result"',
-    reason:
-      "the single-slot answer an older member's factory-select waits on; output, not state",
-  },
-  {
-    file: "entrypoint.sh",
-    line: 'mv -f "$FACTORY_POD_STATE_DIR/.select.protocol.tmp"',
-    reason:
-      "an announcement of what this net speaks (2 = the queue), rewritten identically on every boot; read by a member, never moved",
-  },
-  {
-    file: "entrypoint.sh",
-    line: '> "$FACTORY_POD_STATE_DIR/.select.protocol.tmp"',
-    reason:
-      "the temp half of the announcement above (written, then renamed over select.protocol)",
-  },
-  {
-    file: "entrypoint.sh",
-    line: '>> "$FACTORY_HOOKS_REPORT"',
+    line: '>>"$FACTORY_HOOKS_REPORT"',
     reason:
       "the hook report is an append-only log, one line per hook run this boot (removed first thing on the next boot); the writer never reads it back",
   },
   {
     file: "entrypoint.sh",
-    line: '> "$FACTORY_START_STATUS"',
+    line: '>"$FACTORY_START_STATUS"',
     reason:
       "factory-start's recorded outcome and output, a report written once per boot for verify to quote; nothing acts on it",
   },
   // ── images/bin ─────────────────────────────────────────────────────────
-  {
-    file: "bin/factory-pod-connections",
-    line: 'printf \'%s\\n\' "$3" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"',
-    reason:
-      "the stand-in state_move defined ONLY when images/lib/state.sh cannot be sourced (never in the base image, which installs it); it cannot itself call the library it replaces, and it keeps the same contract: the FROM check, one atomic rename",
-  },
   {
     file: "bin/factory-pod-connections",
     line: '"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"',
@@ -114,15 +92,9 @@ const ALLOWED: Allowed[] = [
   },
   {
     file: "bin/factory-pod-connections",
-    line: 'reload_move changed; mv -f "$tmp" "$f"',
+    line: 'mv -f "$tmp" "$f"',
     reason:
       "installs the credential VALUE file (0400, replaced whole); the debt it creates is recorded first with reload_move",
-  },
-  {
-    file: "bin/factory-pod-front",
-    line: '> "$_m.tmp.$$" && mv -f "$_m.tmp.$$" "$_m"',
-    reason:
-      "front_marker_set's fallback for an image with no state library (never the case in the base image); the normal path is state_move",
   },
   {
     file: "bin/factory-pod-select",
@@ -181,7 +153,7 @@ describe("the pod's scripts keep state through state.sh; every raw write is list
       for (const w of rawWrites(s.lines))
         if (!ALLOWED.some((a) => a.file === s.rel && w.line.includes(a.line)))
           unlisted.push(`${s.rel} (${w.why}): ${w.line}`);
-    expect(unlisted).toEqual([]);
+    assert.deepEqual(unlisted, []);
   });
 
   it("no allowance is stale: each matches a line that still exists", () => {
@@ -189,11 +161,11 @@ describe("the pod's scripts keep state through state.sh; every raw write is list
       const s = all.find((x) => x.rel === a.file);
       return !s || !s.lines.some((l) => l.includes(a.line));
     }).map((a) => `${a.file}: ${a.line}`);
-    expect(stale).toEqual([]);
+    assert.deepEqual(stale, []);
   });
 
   it("every allowance carries a real reason", () => {
-    for (const a of ALLOWED) expect(a.reason.length).toBeGreaterThan(30);
+    for (const a of ALLOWED) assert.ok(a.reason.length > 30);
   });
 
   it("the scripts that hold lifecycle state use the library", () => {
@@ -206,7 +178,7 @@ describe("the pod's scripts keep state through state.sh; every raw write is list
       ["bin/factory-sync", "state_move"],
     ] as const) {
       const text = fs.readFileSync(path.join(IMAGES, rel), "utf8");
-      expect([rel, what, text.includes(what)]).toEqual([rel, what, true]);
+      assert.deepEqual([rel, what, text.includes(what)], [rel, what, true]);
     }
   });
 
@@ -219,6 +191,6 @@ describe("the pod's scripts keep state through state.sh; every raw write is list
       'echo ok >&2; echo y > "$STATE/ok.txt"',
     ];
     const found = rawWrites(fixture).map((w) => w.why);
-    expect(found).toEqual(["replace", "marker"]);
+    assert.deepEqual(found, ["replace", "marker"]);
   });
 });

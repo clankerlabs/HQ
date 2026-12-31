@@ -1,15 +1,15 @@
-import { describe, it, expect } from "@jest/globals";
-import { podInputFromRead } from "../../src/container/input.js";
-import { isPodInput, type PodInput } from "../../src/container/lifecycle.js";
-import { reachFor, shellArgv, shellTarget } from "../../src/container/shell.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { podOn } from "./helpers.ts";
+import { type PodInput } from "../../src/container/container-input.ts";
+import { reachFor, shellArgv, shellTarget } from "../../src/container/shell.ts";
 import {
   renderPodOnboarding,
   renderPodSyncSummary,
-} from "../../src/container/summary.js";
-import type { PodVerifyResult } from "../../src/container/verify.js";
-import { HostSpecSchema, type HostSpec } from "../../src/schema/host.js";
-import { acmeHost, podRead } from "../helpers/pod-read.js";
-import { defaultPodEntries } from "./helpers.js";
+} from "../../src/container/summary.ts";
+import type { PodVerifyResult } from "../../src/container/verify-result.ts";
+import { HostSpecSchema, type HostSpec } from "../../src/schema/host.ts";
+import { acmeHost } from "../helpers/pod-read.ts";
 
 /**
  * A pod on a host that is this machine (`transport.provider: local`): the owner opens a member with
@@ -28,45 +28,32 @@ const thisMachine = (runAs?: "root"): HostSpec =>
     },
     ingress: { provider: "none" },
     access: { provider: "none" },
+    image: { namespace: "localhost/hq" },
     dns: { provider: "manual", zones: ["localhost"] },
     secrets: { provider: "orchestrator" },
     state: { backend: "file" },
   });
 
-function podOn(host: HostSpec, entry?: string): PodInput {
-  const read = podRead(defaultPodEntries(), {
-    pod: { default: "acme/other", limits: { memory: "3g", cpus: 2 } },
-    host,
-  });
-  const loaded = podInputFromRead(read, {
-    user: "alice",
-    fleetPath: "/work/home/.hq/factory.yml",
-    entry,
-  });
-  if (!loaded.ok || !isPodInput(loaded.input))
-    throw new Error(loaded.ok ? "not a pod" : loaded.errors.join("; "));
-  return loaded.input;
-}
-
 describe("container shell", () => {
   it("opens the selected member, or the one --entry names, as the repo's user in its clone", () => {
     const input = podOn(thisMachine());
     const selected = shellTarget(input);
-    expect(selected.label).toBe("acme/other");
-    expect(selected.container).toBe(
+    assert.equal(selected.label, "acme/other");
+    assert.equal(
+      selected.container,
       input.members.find((m) => m.plan.slug === "acme/other")!.plan.container,
     );
     const hello = shellTarget(input, "acme/hello");
-    expect(hello.label).toBe("acme/hello");
-    expect(() => shellTarget(input, "acme/nope")).toThrow(
-      /not a container member.*acme\/hello/,
-    );
+    assert.equal(hello.label, "acme/hello");
+    assert.throws(() => shellTarget(input, "acme/nope"), {
+      message: /not a container member.*acme\/hello/,
+    });
   });
 
   it("is docker exec, through sudo only when the host runs as root and this process does not", () => {
     const input = podOn(thisMachine());
     const t = shellTarget(input);
-    expect(shellArgv(thisMachine(), t, { tty: true, uid: 1000 })).toEqual([
+    assert.deepEqual(shellArgv(thisMachine(), t, { tty: true, uid: 1000 }), [
       "docker",
       "exec",
       "-it",
@@ -78,36 +65,39 @@ describe("container shell", () => {
       "bash",
       "-l",
     ]);
-    expect(
+    assert.deepEqual(
       shellArgv(thisMachine("root"), t, {
         tty: false,
         uid: 1000,
         command: ["git", "status"],
       }),
-    ).toEqual([
-      "sudo",
-      "-n",
-      "docker",
-      "exec",
-      "-i",
-      "--user",
-      t.user,
-      "--workdir",
-      t.dir,
-      t.container,
-      "git",
-      "status",
-    ]);
-    expect(shellArgv(thisMachine("root"), t, { tty: true, uid: 0 })[0]).toBe(
+      [
+        "sudo",
+        "-n",
+        "docker",
+        "exec",
+        "-i",
+        "--user",
+        t.user,
+        "--workdir",
+        t.dir,
+        t.container,
+        "git",
+        "status",
+      ],
+    );
+    assert.equal(
+      shellArgv(thisMachine("root"), t, { tty: true, uid: 0 })[0],
       "docker",
     );
   });
 
   it("is refused on a host reached over ssh", () => {
     const input = podOn(acmeHost());
-    expect(() =>
-      shellArgv(acmeHost(), shellTarget(input), { tty: true }),
-    ).toThrow(/reached over ssh/);
+    assert.throws(
+      () => shellArgv(acmeHost(), shellTarget(input), { tty: true }),
+      { message: /reached over ssh/ },
+    );
   });
 });
 
@@ -140,22 +130,29 @@ describe("the cards of a pod on this machine", () => {
       verify: verified(input),
       reach: reachFor(input, "/work/home"),
     });
-    expect(card).toContain(
-      `**Web preview:** http://${input.pod.apex}:8080 → acme/other (selected)`,
+    assert.ok(
+      card.includes(
+        `**Web preview:** http://${input.pod.apex}:8080 → acme/other (selected)`,
+      ),
+      card,
     );
-    expect(card).toContain(
-      "pnpm hq container shell --host local --user alice --repo .hq/factory.yml --entry acme/hello",
+    assert.ok(
+      card.includes(
+        "pnpm hq container shell --host local --user alice --repo .hq/factory.yml --entry acme/hello",
+      ),
+      card,
     );
-    expect(card).not.toMatch(/ssh |Tailnet|tailnet device|https:\/\//);
+    assert.doesNotMatch(card, /ssh |Tailnet|tailnet device|https:\/\//);
     const sync = renderPodSyncSummary({
       pod: input.pod,
       members: members(input).map((m) => ({ ...m, branch: "main" })),
       reach: reachFor(input, "/elsewhere"),
     });
-    expect(sync).toContain(
-      "--repo /work/home/.hq/factory.yml --entry acme/other",
+    assert.ok(
+      sync.includes("--repo /work/home/.hq/factory.yml --entry acme/other"),
+      sync,
     );
-    expect(sync).not.toContain("ssh -p");
+    assert.ok(!sync.includes("ssh -p"), sync);
   });
 
   it("keeps ssh and https on a server", () => {
@@ -166,8 +163,11 @@ describe("the cards of a pod on this machine", () => {
       verify: verified(input),
       reach: reachFor(input),
     });
-    expect(card).toContain(`**Web preview:** https://${input.pod.apex}`);
-    expect(card).toContain("### SSH access");
-    expect(card).not.toContain("container shell");
+    assert.ok(
+      card.includes(`**Web preview:** https://${input.pod.apex}`),
+      card,
+    );
+    assert.ok(card.includes("### SSH access"), card);
+    assert.ok(!card.includes("container shell"), card);
   });
 });

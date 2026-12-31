@@ -1,13 +1,13 @@
-import { createHash } from "node:crypto";
 import * as yaml from "yaml";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { PodEgressPaths } from "./layout.js";
+import { sha256 } from "../shared/values.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { PodEgressPaths } from "./layout.ts";
 import {
   type ContainerProxy,
   EGRESS_BUNDLES,
   egressDeniedAddresses,
   expandEgressAllow,
-} from "../pod/egress.js";
+} from "../pod/egress.ts";
 
 /**
  * The per-pod EGRESS PROXY (`egress.proxy`; the pod holds only proxy tokens): iron-proxy (https://github.com/paradigmxyz/iron-proxy),
@@ -189,7 +189,7 @@ export interface EgressSecretPlan {
    * The real value is the pod OWNER's own: the host store holds it under
    * `perDeveloperSecretName(name, login)` and never hands this pod the bare
    * `name`. The proxy file and the token are named by `name` either way —
-   * only where lifecycle.ts READS the value changes.
+   * only where secrets.ts READS the value changes.
    */
   perDeveloper: boolean;
 }
@@ -201,7 +201,7 @@ export interface EgressSecretPlan {
  * `NAME__O_NEIL`), so the result is an identifier every secrets provider
  * accepts. The double underscore is the seam `parsePerDeveloperSecretName`
  * splits on. There is deliberately NO fallback to the bare `NAME` anywhere
- * (lifecycle.ts): a shared value standing in for a missing developer's would
+ * (secrets.ts): a shared value standing in for a missing developer's would
  * silently give every pod on the host one identity again.
  */
 export function perDeveloperSecretName(name: string, login: string): string {
@@ -346,10 +346,7 @@ export function egressManagementUrl(plan: Pick<EgressPlan, "proxyIp">): string {
 
 /** `proxy-<name>-<24 hex>`: unique per pod and secret, stable across provisions. */
 export function egressToken(project: string, name: string): string {
-  const h = createHash("sha256")
-    .update(`${project}\0${name}`)
-    .digest("hex")
-    .slice(0, 24);
+  const h = sha256(`${project}\0${name}`).slice(0, 24);
   return `proxy-${name.toLowerCase().replace(/_/g, "-")}-${h}`;
 }
 

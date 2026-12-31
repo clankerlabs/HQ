@@ -1,6 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { withPriorType } from "./prior-type.js";
 
 export interface EmailRoutingRuleArgs {
   /** The full address the rule matches (`requests@in.example.com`). */
@@ -47,12 +46,7 @@ export class EmailRouting extends pulumi.ComponentResource {
     args: EmailRoutingArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:EmailRouting",
-      name,
-      {},
-      withPriorType("EmailRouting", opts),
-    );
+    super("orchestrator:index:EmailRouting", name, {}, opts);
     if (args.enable) {
       if (!DOMAIN.test(args.enable.domain))
         throw new Error(

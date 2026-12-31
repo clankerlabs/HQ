@@ -1,5 +1,5 @@
-import { renderTable, selectTargets, type HqFleet } from "./list.js";
-import { runAll, type RunOne } from "./runner.js";
+import { renderTable, selectTargets, type HqFleet } from "./list.ts";
+import { runAll, type RunOne } from "./runner.ts";
 
 /**
  * `orchestrator fleet exec -- <command> [args...]`: one command in every

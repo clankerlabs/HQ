@@ -1,20 +1,21 @@
-import { describe, it, expect } from "@jest/globals";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { initHost } from "../src/init-host.js";
-import { infoFormat } from "../src/runtime/compose/engine.js";
+import { spawnSync } from "node:child_process";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { initHost } from "../src/init/init-host.ts";
+import { infoFormat } from "../src/runtime/compose/engine.ts";
 import {
   defaultProbes,
   readiness,
   renderReadiness,
   type ExecResult,
   type ReadinessProbes,
-} from "../src/readiness.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { spawnSync } from "node:child_process";
-import { defaultTailscaleCli, type TailscaleCli } from "../src/host/tailnet.js";
-import { loadSpec, REPO_ROOT } from "./helpers/specs.js";
+} from "../src/doctor/readiness.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { defaultTailscaleCli, type TailscaleCli } from "../src/host/tailnet.ts";
+import { loadSpec, REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * The readiness section of `doctor --host`: the checks of the host's profile, one line each, `ok`, `missing`,
@@ -67,7 +68,7 @@ function machine(
     tailscale: o.tailscale ?? NO_CLIENT,
     probeTcp: (host, port) =>
       o.tcp === "hang"
-        ? new Promise(() => {})
+        ? new Promise((answer) => setTimeout(answer, 2_000, true))
         : (ran.push(`tcp ${host}:${port}`), Promise.resolve(o.tcp ?? false)),
     fetch: async (url, init) => {
       requests.push({
@@ -96,9 +97,9 @@ const DOCKER: Record<string, ExecResult> = {
 };
 
 function dockerHost(gateway = false): HostSpec {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "readiness-"));
+  const dir = tempDir("readiness-");
   const r = initHost({ dir, profile: "docker", gateway });
-  expect(r.ok).toBe(true);
+  assert.equal(r.ok, true);
   return r.spec!;
 }
 
@@ -109,31 +110,36 @@ describe("the readiness of a docker host", () => {
   it("Docker answers and there is no Tailscale: ready, with tailscale missing and optional", async () => {
     const m = machine({ programs: DOCKER });
     const r = await readiness(dockerHost(true), m.probes);
-    expect(r.profiles).toEqual(["docker"]);
-    expect(lines(r)).toEqual([
+    assert.deepEqual(r.profiles, ["docker"]);
+    assert.deepEqual(lines(r), [
       "ok engine",
       "ok arch",
       "missing tailscale",
       "skip secrets",
     ]);
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     const text = renderReadiness(r);
-    expect(text).toContain("readiness of host local (profile docker):");
-    expect(text).toContain(
-      "ok       engine: Docker 29.1.0 answers, with compose 2.40.0",
+    assert.ok(text.includes("readiness of host local (profile docker):"), text);
+    assert.ok(
+      text.includes(
+        "ok       engine: Docker 29.1.0 answers, with compose 2.40.0",
+      ),
+      text,
     );
-    expect(text).toMatch(
+    assert.match(
+      text,
       /^missing {2}tailscale: not installed on this machine \(optional: host local has no tailnet/m,
     );
-    expect(text).toMatch(
+    assert.match(
+      text,
       /^skip {5}secrets: the host reads 3: gatewayAppId, gatewayAppPrivateKey, gatewayBridgeSecret\. /m,
     );
     // Nothing but the two programs: no request, no TCP connect.
-    expect(m.ran).toEqual([
+    assert.deepEqual(m.ran, [
       `docker info --format ${infoFormat("docker")}`,
       "docker compose version --short",
     ]);
-    expect(m.requests).toEqual([]);
+    assert.deepEqual(m.requests, []);
   });
 
   it("a host with no gateway reads no stored secret: its secrets line is ok", async () => {
@@ -141,26 +147,27 @@ describe("the readiness of a docker host", () => {
       dockerHost(),
       machine({ programs: DOCKER }).probes,
     );
-    expect(lines(r)).toEqual([
+    assert.deepEqual(lines(r), [
       "ok engine",
       "ok arch",
       "missing tailscale",
       "ok secrets",
     ]);
-    expect(renderReadiness(r)).toMatch(
+    assert.match(
+      renderReadiness(r),
       /^ok {7}secrets: the host reads no stored secret/m,
     );
   });
 
   it("no docker command, or one that cannot reach the engine, is not ready", async () => {
     const none = await readiness(dockerHost(), machine().probes);
-    expect(none.ok).toBe(false);
-    expect(none.lines[0]).toMatchObject({
+    assert.equal(none.ok, false);
+    assertParts(none.lines[0], {
       check: "engine",
       status: "missing",
       required: true,
     });
-    expect(none.lines[0]!.message).toContain("no `docker` command");
+    assert.ok(none.lines[0]!.message.includes("no `docker` command"));
     const denied = await readiness(
       dockerHost(),
       machine({
@@ -173,14 +180,14 @@ describe("the readiness of a docker host", () => {
         },
       }).probes,
     );
-    expect(denied.lines[0]).toMatchObject({ status: "failed" });
-    expect(denied.lines[0]!.message).toContain("permission denied");
+    assertParts(denied.lines[0], { status: "failed" });
+    assert.ok(denied.lines[0]!.message.includes("permission denied"));
     const noCompose = await readiness(
       dockerHost(),
       machine({ programs: { "docker info": DOCKER["docker info"]! } }).probes,
     );
-    expect(noCompose.lines[0]).toMatchObject({ status: "missing" });
-    expect(noCompose.lines[0]!.message).toContain("no compose plugin");
+    assertParts(noCompose.lines[0], { status: "missing" });
+    assert.ok(noCompose.lines[0]!.message.includes("no compose plugin"));
     const late = await readiness(
       dockerHost(),
       machine({
@@ -189,7 +196,7 @@ describe("the readiness of a docker host", () => {
         },
       }).probes,
     );
-    expect(late.lines[0]!.message).toContain("did not answer in 10 s");
+    assert.ok(late.lines[0]!.message.includes("did not answer in 10 s"));
   });
 
   it("runs the engine through sudo for `runAs: root`", async () => {
@@ -203,8 +210,9 @@ describe("the readiness of a docker host", () => {
         "sudo -n docker compose": DOCKER["docker compose version"]!,
       },
     });
-    expect((await readiness(spec, m.probes)).lines[0]!.status).toBe("ok");
-    expect(m.ran[0]).toBe(
+    assert.equal((await readiness(spec, m.probes)).lines[0]!.status, "ok");
+    assert.equal(
+      m.ran[0],
       `sudo -n docker info --format ${infoFormat("docker")}`,
     );
   });
@@ -221,13 +229,16 @@ describe("the readiness of a docker host", () => {
     it("answers through podman, never docker, and says which engine it found", async () => {
       const m = machine({ programs: PODMAN });
       const r = await readiness(podmanHost(), m.probes);
-      expect(r.lines[0]).toMatchObject({
+      assertParts(r.lines[0], {
         check: "engine",
         status: "ok",
         message: "Podman 4.9.3 answers, with compose 2.40.0",
       });
-      expect(m.ran.filter((l) => l.startsWith("docker "))).toEqual([]);
-      expect(m.ran.slice(0, 2)).toEqual([
+      assert.deepEqual(
+        m.ran.filter((l) => l.startsWith("docker ")),
+        [],
+      );
+      assert.deepEqual(m.ran.slice(0, 2), [
         `podman info --format ${infoFormat("podman")}`,
         "podman compose version --short",
       ]);
@@ -240,13 +251,15 @@ describe("the readiness of a docker host", () => {
           programs: { "docker --version": { code: 0, out: "", err: "" } },
         }).probes,
       );
-      expect(r.ok).toBe(false);
-      expect(r.lines[0]).toMatchObject({ status: "missing" });
-      expect(r.lines[0]!.message).toBe(
+      assert.equal(r.ok, false);
+      assertParts(r.lines[0], { status: "missing" });
+      assert.equal(
+        r.lines[0]!.message,
         "no `podman` command on this machine, which has `docker`: set `containerEngine: docker` in the host spec, or install Podman",
       );
       const neither = await readiness(podmanHost(), machine().probes);
-      expect(neither.lines[0]!.message).toBe(
+      assert.equal(
+        neither.lines[0]!.message,
         "no `podman` command on this machine: install Podman",
       );
     });
@@ -261,8 +274,8 @@ describe("the readiness of a docker host", () => {
           },
         }).probes,
       );
-      expect(r.lines[0]).toMatchObject({ status: "failed" });
-      expect(r.lines[0]!.message).toContain("older than 4.9");
+      assertParts(r.lines[0], { status: "failed" });
+      assert.ok(r.lines[0]!.message.includes("older than 4.9"));
     });
 
     it("no compose provider is its own refusal", async () => {
@@ -270,8 +283,8 @@ describe("the readiness of a docker host", () => {
         podmanHost(),
         machine({ programs: { "podman info": PODMAN["podman info"]! } }).probes,
       );
-      expect(r.lines[0]).toMatchObject({ status: "missing" });
-      expect(r.lines[0]!.message).toContain("no compose provider");
+      assertParts(r.lines[0], { status: "missing" });
+      assert.ok(r.lines[0]!.message.includes("no compose provider"));
     });
 
     it("`podman compose` runs docker-compose, which needs Podman's API socket: no socket is its own refusal", async () => {
@@ -283,8 +296,8 @@ describe("the readiness of a docker host", () => {
         podmanHost(),
         machine({ programs: noSocket }).probes,
       );
-      expect(refused.lines[0]).toMatchObject({ status: "failed" });
-      expect(refused.lines[0]!.message).toContain("podman.socket");
+      assertParts(refused.lines[0], { status: "failed" });
+      assert.ok(refused.lines[0]!.message.includes("podman.socket"));
       const listening = await readiness(
         podmanHost(),
         machine({
@@ -294,7 +307,7 @@ describe("the readiness of a docker host", () => {
           },
         }).probes,
       );
-      expect(listening.lines[0]).toMatchObject({ status: "ok" });
+      assertParts(listening.lines[0], { status: "ok" });
     });
 
     it("podman-compose is refused, not run on a guess: it names containers `<project>_<service>_1` and the engine looks up `<project>-<service>-1`", async () => {
@@ -308,10 +321,10 @@ describe("the readiness of a docker host", () => {
           },
         }).probes,
       );
-      expect(refused.ok).toBe(false);
-      expect(refused.lines[0]).toMatchObject({ status: "failed" });
-      expect(refused.lines[0]!.message).toContain("runs `podman-compose`");
-      expect(refused.lines[0]!.message).toContain("install `docker-compose`");
+      assert.equal(refused.ok, false);
+      assertParts(refused.lines[0], { status: "failed" });
+      assert.ok(refused.lines[0]!.message.includes("runs `podman-compose`"));
+      assert.ok(refused.lines[0]!.message.includes("install `docker-compose`"));
     });
 
     it("rootless on a kernel that keeps ports below 1024 for root refuses the default web port, and a port above it passes", async () => {
@@ -322,20 +335,22 @@ describe("the readiness of a docker host", () => {
       };
       const m = machine({ programs: rootless });
       const refused = await readiness(podmanHost(), m.probes);
-      expect(m.ran).toContain(
-        "cat /proc/sys/net/ipv4/ip_unprivileged_port_start",
+      assert.ok(
+        m.ran.includes("cat /proc/sys/net/ipv4/ip_unprivileged_port_start"),
       );
-      expect(refused.lines[0]).toMatchObject({ status: "failed" });
-      expect(refused.lines[0]!.message).toContain(
-        "a rootless Podman publishes port 80 only when the kernel allows it",
+      assertParts(refused.lines[0], { status: "failed" });
+      assert.ok(
+        refused.lines[0]!.message.includes(
+          "a rootless Podman publishes port 80 only when the kernel allows it",
+        ),
       );
-      expect(refused.lines[0]!.message).toContain("`transport.local.port`");
+      assert.ok(refused.lines[0]!.message.includes("`transport.local.port`"));
       const moved = HostSpecSchema.parse({
         ...podmanHost(),
         transport: { provider: "local", local: { port: 8080 } },
       });
       const ok = await readiness(moved, machine({ programs: rootless }).probes);
-      expect(ok.lines[0]).toMatchObject({
+      assertParts(ok.lines[0], {
         status: "ok",
         message: "Podman 5.0.0 (rootless) answers, with compose 2.40.0",
       });
@@ -346,7 +361,7 @@ describe("the readiness of a docker host", () => {
           programs: { ...rootless, cat: { code: 0, out: "0\n", err: "" } },
         }).probes,
       );
-      expect(lowered.lines[0]).toMatchObject({ status: "ok" });
+      assertParts(lowered.lines[0], { status: "ok" });
     });
   });
 
@@ -356,7 +371,10 @@ describe("the readiness of a docker host", () => {
         dockerHost(),
         machine({ programs: DOCKER, arch }).probes,
       );
-      expect(r.lines[1]).toMatchObject({ check: "arch", status: "ok" });
+      assertParts(r.lines[1], {
+        check: "arch",
+        status: "ok",
+      });
     }
   });
 
@@ -365,9 +383,12 @@ describe("the readiness of a docker host", () => {
       dockerHost(),
       machine({ programs: DOCKER, arch: "riscv64" }).probes,
     );
-    expect(r.lines[1]).toMatchObject({ check: "arch", status: "warning" });
-    expect(r.lines[1]?.message).toContain("amd64, arm64");
-    expect(r.ok).toBe(true);
+    assertParts(r.lines[1], {
+      check: "arch",
+      status: "warning",
+    });
+    assert.ok(r.lines[1]?.message?.includes("amd64, arm64"));
+    assert.equal(r.ok, true);
   });
 
   it("a connected Tailscale client is ok; one that is not signed in is a warning on a host with no tailnet", async () => {
@@ -375,7 +396,8 @@ describe("the readiness of a docker host", () => {
       dockerHost(),
       machine({ programs: DOCKER, tailscale: CONNECTED }).probes,
     );
-    expect(ok.lines[2]!.message).toBe(
+    assert.equal(
+      ok.lines[2]!.message,
       "connected as me.example.ts.net, version 1.106.4",
     );
     const out = await readiness(
@@ -390,8 +412,11 @@ describe("the readiness of a docker host", () => {
         },
       }).probes,
     );
-    expect(out.lines[2]).toMatchObject({ status: "warning", required: false });
-    expect(out.lines[2]!.message).toContain("not connected (NeedsLogin)");
+    assertParts(out.lines[2], {
+      status: "warning",
+      required: false,
+    });
+    assert.ok(out.lines[2]!.message.includes("not connected (NeedsLogin)"));
   });
 });
 
@@ -405,10 +430,10 @@ describe("the readiness of a server", () => {
       tcp: true,
     });
     const r = await readiness(ssh(), m.probes);
-    expect(r.profiles).toEqual(["ssh"]);
-    expect(lines(r)).toEqual(["ok ssh", "missing tailscale", "skip secrets"]);
-    expect(r.lines[0]!.message).toMatch(/:22 answers$/);
-    expect(m.requests).toEqual([]);
+    assert.deepEqual(r.profiles, ["ssh"]);
+    assert.deepEqual(lines(r), ["ok ssh", "missing tailscale", "skip secrets"]);
+    assert.match(r.lines[0]!.message, /:22 answers$/);
+    assert.deepEqual(m.requests, []);
   });
 
   it("a port that never answers fails after the probe's limit, never hangs", async () => {
@@ -418,9 +443,12 @@ describe("the readiness of a server", () => {
       timeoutMs: 50,
     });
     const r = await readiness(ssh(), m.probes);
-    expect(r.lines[0]).toMatchObject({ status: "failed", required: true });
-    expect(r.lines[0]!.message).toContain("does not answer in 0.05 s");
-    expect(r.ok).toBe(false);
+    assertParts(r.lines[0], {
+      status: "failed",
+      required: true,
+    });
+    assert.ok(r.lines[0]!.message.includes("does not answer in 0.05 s"));
+    assert.equal(r.ok, false);
   });
 
   it("hetzner with a bucket store: the token is not read, so the API is not called", async () => {
@@ -432,14 +460,14 @@ describe("the readiness of a server", () => {
       loadSpec(path.join(REPO_ROOT, "examples/.hq/hosts/acme.yml")),
       m.probes,
     );
-    expect(lines(r)).toEqual([
+    assert.deepEqual(lines(r), [
       "ok ssh",
       "ok tailscale",
       "skip secrets",
       "skip provider",
     ]);
-    expect(m.requests).toEqual([]);
-    expect(r.ok).toBe(true);
+    assert.deepEqual(m.requests, []);
+    assert.equal(r.ok, true);
   });
 
   it("hetzner with the store in the environment: names checked, one GET of the locations", async () => {
@@ -454,20 +482,27 @@ describe("the readiness of a server", () => {
       fetch: () => ({ status: 200, body: "{}" }),
     });
     const r = await readiness(spec, m.probes);
-    expect(r.lines.find((l) => l.check === "secrets")).toMatchObject({
-      status: "missing",
-    });
-    expect(r.lines.find((l) => l.check === "provider")).toMatchObject({
-      status: "ok",
-      message:
-        "the Hetzner API accepts `hetznerToken` (a read of its locations)",
-    });
+    assertParts(
+      r.lines.find((l) => l.check === "secrets"),
+      {
+        status: "missing",
+      },
+    );
+    assertParts(
+      r.lines.find((l) => l.check === "provider"),
+      {
+        status: "ok",
+        message:
+          "the Hetzner API accepts `hetznerToken` (a read of its locations)",
+      },
+    );
     // The one request: a read, never a create.
-    expect(m.requests.map((q) => `${q.method} ${q.url}`)).toEqual([
-      "GET https://api.hetzner.cloud/v1/locations",
-    ]);
+    assert.deepEqual(
+      m.requests.map((q) => `${q.method} ${q.url}`),
+      ["GET https://api.hetzner.cloud/v1/locations"],
+    );
     // The token is a header of the request, never a word of a line.
-    expect(JSON.stringify(r)).not.toContain("t0k");
+    assert.ok(!JSON.stringify(r).includes("t0k"));
     const refused = await readiness(
       spec,
       machine({
@@ -477,9 +512,12 @@ describe("the readiness of a server", () => {
         fetch: () => ({ status: 401, body: "" }),
       }).probes,
     );
-    expect(refused.lines.find((l) => l.check === "provider")).toMatchObject({
-      status: "failed",
-    });
+    assertParts(
+      refused.lines.find((l) => l.check === "provider"),
+      {
+        status: "failed",
+      },
+    );
   });
 
   it("aws: GetCallerIdentity with this environment's keys, signed, and nothing else", async () => {
@@ -496,25 +534,33 @@ describe("the readiness of a server", () => {
       }),
     });
     const r = await readiness(spec, m.probes);
-    expect(r.profiles).toEqual(["aws"]);
-    expect(r.lines.find((l) => l.check === "provider")).toMatchObject({
-      status: "ok",
-      message:
-        "AWS accepts this environment's AWS keys as account 123456789012 (GetCallerIdentity)",
-    });
+    assert.deepEqual(r.profiles, ["aws"]);
+    assertParts(
+      r.lines.find((l) => l.check === "provider"),
+      {
+        status: "ok",
+        message:
+          "AWS accepts this environment's AWS keys as account 123456789012 (GetCallerIdentity)",
+      },
+    );
     const region = spec.machine.aws!.region;
-    expect(m.requests.map((q) => `${q.method} ${q.url}`)).toEqual([
-      `POST https://sts.${region}.amazonaws.com/`,
-    ]);
-    expect(m.requests[0]!.headers.authorization).toMatch(
+    assert.deepEqual(
+      m.requests.map((q) => `${q.method} ${q.url}`),
+      [`POST https://sts.${region}.amazonaws.com/`],
+    );
+    assert.match(
+      m.requests[0]!.headers.authorization!,
       /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20261217\/.*\/sts\/aws4_request/,
     );
-    expect(JSON.stringify(r)).not.toContain("secret-example");
+    assert.ok(!JSON.stringify(r).includes("secret-example"));
     // No keys in the environment: skipped, not guessed.
     const none = await readiness(spec, machine().probes);
-    expect(none.lines.find((l) => l.check === "provider")).toMatchObject({
-      status: "skip",
-    });
+    assertParts(
+      none.lines.find((l) => l.check === "provider"),
+      {
+        status: "skip",
+      },
+    );
   });
 
   it("never a billed call: every request any profile makes is one of the two free reads", async () => {
@@ -552,9 +598,10 @@ describe("the readiness of a server", () => {
         );
       }
     }
-    expect(all.length).toBeGreaterThan(0);
+    assert.ok(all.length > 0);
     for (const r of all)
-      expect(r).toMatch(
+      assert.match(
+        r,
         /^(GET api\.hetzner\.cloud\/v1\/locations|POST sts\.[a-z0-9-]+\.amazonaws\.com\/)$/,
       );
   });
@@ -584,19 +631,18 @@ const dockerAnswers =
         throw new Error("a docker host makes no request");
       },
     });
-    expect(r.lines.find((l) => l.check === "engine")).toMatchObject({
-      status: "ok",
-    });
+    assertParts(
+      r.lines.find((l) => l.check === "engine"),
+      {
+        status: "ok",
+      },
+    );
     const ts = r.lines.find((l) => l.check === "tailscale")!;
-    if (has("tailscale")) expect(ts.status).not.toBe("missing");
-    else
-      expect(ts).toMatchObject({
-        status: "missing",
-        required: false,
-        message: expect.stringMatching(/^not installed on this machine/),
-      });
-    expect(requests).toEqual([]);
-    expect(r.ok).toBe(true);
+    if (has("tailscale")) assert.notEqual(ts.status, "missing");
+    else assertParts(ts, { status: "missing", required: false });
+    assert.match(ts.message, /^not installed on this machine/);
+    assert.deepEqual(requests, []);
+    assert.equal(r.ok, true);
   });
 });
 
@@ -607,9 +653,9 @@ describe("the real probes", () => {
       tailscale: NO_CLIENT,
       probeTcp: async () => false,
     });
-    expect((await p.exec("no-such-program-hq", [], 5_000)).code).toBe(127);
+    assert.equal((await p.exec("no-such-program-hq", [], 5_000)).code, 127);
     const slow = await p.exec("sleep", ["5"], 100);
-    expect(slow.timedOut).toBe(true);
-    expect((await p.exec("true", [], 5_000)).code).toBe(0);
+    assert.equal(slow.timedOut, true);
+    assert.equal((await p.exec("true", [], 5_000)).code, 0);
   });
 });

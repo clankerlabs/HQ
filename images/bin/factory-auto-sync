@@ -6,7 +6,10 @@
 set -uo pipefail
 
 M="${FACTORY_MANIFEST:-${FACTORY_STATE_DIR:-/etc/factory}/manifest.json}"
-[ -r "$M" ] || { echo "factory-auto-sync: no resolved manifest at $M" >&2; exit 1; }
+[ -r "$M" ] || {
+  echo "factory-auto-sync: no resolved manifest at $M" >&2
+  exit 1
+}
 REPO_DIR="$(jq -er '.repo.path' "$M")"
 BRANCH="$(jq -r '.sync.branch // .repo.defaultBranch' "$M")"
 INTERVAL="${FACTORY_AUTO_SYNC_SECONDS:-$(jq -er '.sync.autoSyncSeconds' "$M")}"
@@ -17,17 +20,26 @@ INTERVAL="${FACTORY_AUTO_SYNC_SECONDS:-$(jq -er '.sync.autoSyncSeconds' "$M")}"
 # would make the loop below spin.
 case "$INTERVAL" in
   "" | *[!0-9]*)
-    echo "[auto-sync] disabled (sync.autoSyncSeconds is not a positive integer)" >&2; exit 0 ;;
+    echo "[auto-sync] disabled (sync.autoSyncSeconds is not a positive integer)" >&2
+    exit 0
+    ;;
 esac
 if [ "$INTERVAL" -le 0 ]; then
-  echo "[auto-sync] disabled (sync.autoSyncSeconds is 0)"; exit 0
+  echo "[auto-sync] disabled (sync.autoSyncSeconds is 0)"
+  exit 0
 fi
-[ -n "$REPO_DIR" ] || { echo "factory-auto-sync: the manifest names no repo.path" >&2; exit 1; }
+[ -n "$REPO_DIR" ] || {
+  echo "factory-auto-sync: the manifest names no repo.path" >&2
+  exit 1
+}
 case "$BRANCH" in
-  "" | -*) echo "factory-auto-sync: refusing the branch '$BRANCH'" >&2; exit 1 ;;
+  "" | -*)
+    echo "factory-auto-sync: refusing the branch '$BRANCH'" >&2
+    exit 1
+    ;;
 esac
 echo "[auto-sync] watching origin/$BRANCH every ${INTERVAL}s"
-cd "$REPO_DIR"
+cd "$REPO_DIR" || exit 1
 # A sync owes its hooks while `.git/factory-sync.pending` says PENDING
 # (factory-sync writes it before it moves HEAD and clears it when hooks.sync
 # has passed). "HEAD is at origin" does not mean "the sync was applied": a fatal

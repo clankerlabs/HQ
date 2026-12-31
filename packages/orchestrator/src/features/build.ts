@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
-import { shellQuote } from "../host/shell.js";
-import type { MachineImage } from "../host/images.js";
-import { FEATURES_SRC } from "../egress/sources.js";
-import { resolveFeatureId, type FeatureRequest } from "./catalog.js";
+import { shellQuote } from "../host/shell.ts";
+import type { MachineImage } from "../host/images.ts";
+import { FEATURES_SRC } from "../egress/sources.ts";
+import { resolveFeatureId, type FeatureRequest } from "./catalog.ts";
 
 /**
  * An image of exactly the Features a dev-container file asks for: the slim base of

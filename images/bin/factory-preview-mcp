@@ -79,7 +79,10 @@ fi
 url="${url%/}"
 case "$url" in
   http://* | https://*) ;;
-  *) echo "factory-preview-mcp: FACTORY_PREVIEW_URL must be an http(s) origin, got '$url'" >&2; exit 78 ;;
+  *)
+    echo "factory-preview-mcp: FACTORY_PREVIEW_URL must be an http(s) origin, got '$url'" >&2
+    exit 78
+    ;;
 esac
 case "${url#*://}" in
   "" | *[!A-Za-z0-9.:-]*)

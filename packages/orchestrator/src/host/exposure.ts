@@ -1,11 +1,11 @@
-import { transition } from "../lifecycle/lifecycle.js";
+import { transition } from "@clankerlabs/common/core/lifecycle";
 import {
-  exposure,
+  exposureLifecycle,
   type ExposureEvent,
   type ExposureState,
-} from "./exposure-lifecycle.js";
-import { registrationWaits } from "../schema/host.js";
-import type { ProbeTcp } from "./probe.js";
+} from "./exposure-lifecycle.ts";
+import { registrationWaits } from "../schema/host.ts";
+import type { ProbeTcp } from "./probe.ts";
 
 /**
  * The public TCP/22 of a host whose spec says it is closed, reconciled.
@@ -82,10 +82,10 @@ export async function reconcileExposure(
 ): Promise<ExposureReport> {
   const { verb, hostId, serverIp, log } = input;
   const sleep = input.sleep ?? wait;
-  let state: ExposureState = exposure.initial;
+  let state: ExposureState = exposureLifecycle.initial;
   let effects: readonly string[] = [];
   const fire = (event: ExposureEvent) => {
-    const r = transition(exposure, state, event);
+    const r = transition(exposureLifecycle, state, event);
     if (!r.ok)
       throw new Error(
         `exposure: ${event} is not legal in ${state} (${r.reason})`,

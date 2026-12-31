@@ -21,19 +21,27 @@
  * When this refuses a change, the change belongs in a renderer under
  * `src/runtime/<runtime>/`, or the model needs a runtime-neutral word for it.
  */
-import { describe, it, expect } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const SRC = path.resolve(__dirname, "..", "packages", "orchestrator", "src");
+const SRC = path.resolve(
+  import.meta.dirname,
+  "..",
+  "packages",
+  "orchestrator",
+  "src",
+);
 const POD = path.join(SRC, "pod");
 
 /** What `src/pod/` may import, relative to `src/`. */
 const ALLOWED_IMPORTS = [
   /^pod\/[a-z-]+\.ts$/,
   /^schema\/[a-z-]+\.ts$/,
-  /^plan\.ts$/, // its types: a value import reaches the host checks and every provider (refused below)
-  /^replica\.ts$/,
+  /^plan\/plan\.ts$/, // its types: a value import reaches the host checks and every provider (refused below)
+  /^replica\/replica\.ts$/,
   /^container\/(env|egress|layout|front-network)\.ts$/,
 ];
 
@@ -69,7 +77,7 @@ function importsOf(text: string): Import[] {
 }
 
 function resolve(from: string, specifier: string): string {
-  return path.resolve(path.dirname(from), specifier.replace(/\.js$/, ".ts"));
+  return path.resolve(path.dirname(from), specifier);
 }
 
 const rel = (f: string) => path.relative(SRC, f).split(path.sep).join("/");
@@ -102,31 +110,35 @@ function valueClosure(): { files: string[]; packages: Map<string, string> } {
 
 describe("the pod model has no runtime in it", () => {
   it("the scan reads real imports: the model, its builder and its routes are there, and each imports something", () => {
-    expect(podFiles.map(rel).sort()).toEqual(
-      expect.arrayContaining(["pod/build.ts", "pod/model.ts", "pod/routes.ts"]),
+    assert.deepEqual(
+      ["pod/build.ts", "pod/model.ts", "pod/routes.ts"].filter(
+        (x) => !podFiles.map(rel).sort().includes(x),
+      ),
+      [],
     );
     for (const f of ["build.ts", "model.ts", "routes.ts"])
-      expect(
-        importsOf(fs.readFileSync(path.join(POD, f), "utf8")).length,
-      ).toBeGreaterThan(0);
+      assert.ok(
+        importsOf(fs.readFileSync(path.join(POD, f), "utf8")).length > 0,
+      );
     // The scanner sees what a refused change would add.
-    expect(
+    assert.deepEqual(
       importsOf(
-        'import { x } from "../runtime/compose/render.js";\nimport type { Y } from "dockerode";\nconst k = await import("@kubernetes/client-node");\ntype H = import("../index.js").HostProvider;',
+        'import { x } from "../runtime/compose/render.ts";\nimport type { Y } from "dockerode";\nconst k = await import("@kubernetes/client-node");\ntype H = import("../index.ts").HostProvider;',
       ),
-    ).toEqual([
-      { specifier: "../runtime/compose/render.js", typeOnly: false },
-      { specifier: "dockerode", typeOnly: true },
-      { specifier: "@kubernetes/client-node", typeOnly: false },
-    ]);
-    expect(RUNTIME_PACKAGES.test("@pulumi/docker")).toBe(true);
-    expect(RUNTIME_PACKAGES.test("@pulumi/command")).toBe(true);
-    expect(RUNTIME_PACKAGES.test("node:child_process")).toBe(true);
-    expect(RUNTIME_MODULES.test("infra/driver.ts")).toBe(true);
-    expect(RUNTIME_MODULES.test("runtime/compose/render.ts")).toBe(true);
-    expect(RUNTIME_MODULES.test("providers/compute/index.ts")).toBe(true);
-    expect(RUNTIME_MODULES.test("container/egress.ts")).toBe(false);
-    expect(COMPOSE_WORDS.test("network_mode: `service:net`")).toBe(true);
+      [
+        { specifier: "../runtime/compose/render.ts", typeOnly: false },
+        { specifier: "dockerode", typeOnly: true },
+        { specifier: "@kubernetes/client-node", typeOnly: false },
+      ],
+    );
+    assert.equal(RUNTIME_PACKAGES.test("@pulumi/docker"), true);
+    assert.equal(RUNTIME_PACKAGES.test("@pulumi/command"), true);
+    assert.equal(RUNTIME_PACKAGES.test("node:child_process"), true);
+    assert.equal(RUNTIME_MODULES.test("infra/driver.ts"), true);
+    assert.equal(RUNTIME_MODULES.test("runtime/compose/render.ts"), true);
+    assert.equal(RUNTIME_MODULES.test("providers/compute/index.ts"), true);
+    assert.equal(RUNTIME_MODULES.test("container/egress.ts"), false);
+    assert.equal(COMPOSE_WORDS.test("network_mode: `service:net`"), true);
   });
 
   it("a module under src/pod/ imports no package, and only the model and the planning modules it is made from", () => {
@@ -141,18 +153,22 @@ describe("the pod model has no runtime in it", () => {
         if (!ALLOWED_IMPORTS.some((r) => r.test(target)))
           hits.push(`${rel(f)}: \`${target}\``);
       }
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 
   it("nothing reached from src/pod/ through value imports is a runtime or a runtime's client", () => {
     const { files, packages } = valueClosure();
-    expect(files).toContain("pod/build.ts");
-    expect(files.filter((f) => RUNTIME_MODULES.test(f))).toEqual([]);
-    expect(
+    assert.ok(files.includes("pod/build.ts"));
+    assert.deepEqual(
+      files.filter((f) => RUNTIME_MODULES.test(f)),
+      [],
+    );
+    assert.deepEqual(
       [...packages]
         .filter(([p]) => RUNTIME_PACKAGES.test(p))
         .map(([p, from]) => `${p} <- ${from}`),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("no Compose key or word appears in the model's code (comments may name what a renderer does)", () => {
@@ -165,6 +181,6 @@ describe("the pod model has no runtime in it", () => {
           if (COMPOSE_WORDS.test(line))
             hits.push(`${rel(f)}:${i + 1}  ${line.trim()}`);
         });
-    expect(hits).toEqual([]);
+    assert.deepEqual(hits, []);
   });
 });

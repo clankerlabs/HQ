@@ -12,6 +12,7 @@
 // that peer and the person is in, read now through this gateway's own App. The token is made for that one peer and sent to its
 // configured origin only (src/peers/client.ts); a peer answers for the boards that list that team and allow a link, as the
 // principal of that team's person under the entry's ceiling, so a board that lets them read nothing says nothing.
+import { isObject, messageOf } from "@clankerlabs/common/core/values";
 import { teamStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import { AuthError } from "../auth/errors.ts";
@@ -19,16 +20,10 @@ import { githubSettings, publicOrigin } from "../auth/settings.ts";
 import { boardsAvailable } from "../board/call.ts";
 import { type Caller, callerOf } from "../board/routes.ts";
 import { visibleBoards } from "../board/visible.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { inBatches } from "../shared/batches.ts";
-import {
-  canonicalPath,
-  json,
-  messageOf,
-  refusal,
-  Refused,
-} from "../shared/http.ts";
-import { at, isObject, list, string } from "../shared/json.ts";
+import { canonicalPath, json, refusal, Refused } from "../shared/http.ts";
+import { at, list, string } from "../shared/json.ts";
 import { callPeer, type PeerAnswer } from "./client.ts";
 import { type Peer, peerSettings } from "./config.ts";
 import { peering } from "./membership.ts";

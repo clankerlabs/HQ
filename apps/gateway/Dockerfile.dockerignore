@@ -24,7 +24,7 @@
 !apps/client/tsconfig.json
 !apps/client/brands
 !apps/client/src
-!apps/client/pages/_worker.js
+!apps/client/pages/_worker.ts
 !apps/client/pages/_headers
 
 # ── stages 2 and 3: the server's bundle, then the server ─────────────────────

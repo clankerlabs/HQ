@@ -1,11 +1,15 @@
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { hqRepoDir } from "../../fleet/hq.js";
-import { resolveFleetFile } from "../../fleet/fleet-file.js";
-import { WORKSPACE_ROOT_FLAG } from "../../fleet/layout.js";
-import { loadHqFleet } from "../../fleet/list.js";
-import { flagString, UsageError, type VerbContext } from "../../verb-io.js";
+import { sha256 } from "../../shared/values.ts";
+import { hqRepoDir } from "../../fleet/hq.ts";
+import { resolveFleetFile } from "../../fleet/fleet-file.ts";
+import { WORKSPACE_ROOT_FLAG } from "../../fleet/layout.ts";
+import { loadHqFleet } from "../../fleet/list.ts";
+import {
+  flagString,
+  UsageError,
+  type VerbContext,
+} from "../../commands/context.ts";
 
 /**
  * `sandbox pointers --dir <folder> [--dry-run] [--json]`: the pointer files of the folder a session
@@ -40,8 +44,7 @@ interface Marker {
   files: Record<string, string>;
 }
 
-const sha = (text: string): string =>
-  `sha256:${crypto.createHash("sha256").update(text).digest("hex")}`;
+const sha = (text: string): string => `sha256:${sha256(text)}`;
 
 /** Claude Code reads a project's hooks and settings from the folder it starts in; the HQ's are rewritten to run from the HQ's own folder. */
 function pointedSettings(hqSettings: unknown, hqName: string): unknown {

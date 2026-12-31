@@ -1,7 +1,7 @@
 import * as yaml from "yaml";
-import { readDevcontainer } from "../../src/devcontainer/read.js";
-import type { FleetAllow } from "../../src/schema/allow.js";
-import { normaliseRepoUrl } from "../../src/schema/fleet.js";
+import { readDevcontainer } from "../../src/devcontainer/read.ts";
+import type { FleetAllow } from "../../src/schema/allow.ts";
+import { normaliseRepoUrl } from "../../src/schema/fleet.ts";
 
 /**
  * The `allow` grant that exactly covers what a dev-container file asks for: a

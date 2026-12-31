@@ -1,4 +1,4 @@
-import { shellQuote } from "../host/shell.js";
+import { shellQuote } from "../host/shell.ts";
 
 /**
  * Pods that nobody uses, reported and never touched. A developer's pod keeps no TTL (nobody's work is

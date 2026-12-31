@@ -1,23 +1,24 @@
+import assert from "node:assert/strict";
 import {
-  afterAll,
+  after,
   afterEach,
-  beforeAll,
+  before,
   beforeEach,
   describe,
-  expect,
   it,
-  jest,
-} from "@jest/globals";
+  mock,
+} from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { ActionNeededError } from "../src/action-needed.js";
-import { ensureHostKeypair, hostDown, hostUp } from "../src/host/engine.js";
-import { rememberSpecDir } from "../src/providers/custom.js";
-import { profilesOf } from "../src/profiles.js";
-import { spawnTerraform } from "../src/providers/terraform-run.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { ActionNeededError } from "../src/shared/action-needed.ts";
+import { ensureHostKeypair, hostUp } from "../src/host/up.ts";
+import { hostDown } from "../src/host/down.ts";
+import { rememberSpecDir } from "../src/providers/custom.ts";
+import { profilesOf } from "../src/host/profiles.ts";
+import { spawnTerraform } from "../src/providers/terraform-run.ts";
 import {
   terraformAcquire,
   terraformDoctor,
@@ -26,32 +27,32 @@ import {
   terraformRelease,
   terraformResolve,
   type TerraformContext,
-} from "../src/providers/terraform.js";
-import { withTerraformOutputs } from "../src/providers/secrets/terraform-outputs.js";
-import type { SecretsProvider } from "../src/providers/secrets/types.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { requiredSecrets } from "../src/schema/preflight.js";
-import { handedOverEngine } from "./helpers/handed-over-engine.js";
-import { freshSpec, TEST_SECRETS } from "./helpers/specs.js";
+} from "../src/providers/terraform.ts";
+import { withTerraformOutputs } from "../src/providers/secrets/terraform-outputs.ts";
+import type { SecretsProvider } from "../src/providers/secrets/types.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { requiredSecrets } from "../src/schema/preflight.ts";
+import { handedOverEngine } from "./helpers/handed-over-engine.ts";
+import { freshSpec, TEST_SECRETS } from "./helpers/specs.ts";
 
 /**
  * The Terraform folders of a host: one declares its server, and their outputs can be secrets. The folder is a real
- * configuration (`fixtures/terraform-host`), run by a stand-in for `terraform` (`helpers/fake-terraform.mjs`)
+ * configuration (`fixtures/terraform-host`), run by a stand-in for `terraform` (`helpers/fake-terraform.ts`)
  * and, on a machine that has the real one, by that too.
  */
 const TOKEN = "fake-provider-token-LEAK-CANARY";
-const FAKE = path.join(__dirname, "helpers", "fake-terraform.mjs");
+const FAKE = path.join(import.meta.dirname, "helpers", "fake-terraform.ts");
 const HAS_REAL =
   spawnSync("terraform", ["version"], {
     env: { ...process.env, CHECKPOINT_DISABLE: "1" },
   }).status === 0;
 
 let tmp: string;
-beforeAll(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "terraform-provider-"));
+before(() => {
+  tmp = tempDir("terraform-provider-");
 });
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 let counter = 0;
 /** `folder` is the entry under `terraform`; `machine` what `machine.terraform` says of it. */
@@ -62,7 +63,7 @@ function world(
 ) {
   const cwd = path.join(tmp, `w${++counter}`);
   const dir = path.join(cwd, "infra");
-  fs.cpSync(path.join(__dirname, "fixtures", "terraform-host"), dir, {
+  fs.cpSync(path.join(import.meta.dirname, "fixtures", "terraform-host"), dir, {
     recursive: true,
   });
   const bin = path.join(cwd, "bin");
@@ -121,7 +122,7 @@ function world(
         env: ctx.env as Record<string, string>,
         onLine: () => {},
       });
-      expect(r).toMatchObject({ code: 0 });
+      assertParts(r, { code: 0 });
     }
   };
   return { spec, ctx, lines, dir, calls, ownerApplies };
@@ -133,10 +134,11 @@ for (const real of [false, true])
     () => {
       it("apply: false reads the address its owner's apply left, applies nothing and gives nothing back", async () => {
         const w = world({}, real);
-        await expect(terraformAcquire(w.ctx)).rejects.toThrow(
-          /holds no output `address`: run `terraform apply` there first/,
-        );
-        expect(await terraformResolve(w.ctx)).toBeUndefined();
+        await assert.rejects(terraformAcquire(w.ctx), {
+          message:
+            /holds no output `address`: run `terraform apply` there first/,
+        });
+        assert.equal(await terraformResolve(w.ctx), undefined);
         await w.ownerApplies();
         const state = () =>
           fs.readFileSync(path.join(w.dir, "terraform.tfstate"), "utf8");
@@ -144,34 +146,43 @@ for (const real of [false, true])
 
         await terraformDoctor(w.ctx);
         const m = await terraformAcquire(w.ctx);
-        expect(m).toMatchObject({ address: "198.51.100.7", created: false });
-        expect(await terraformResolve(w.ctx)).toEqual(m);
-        expect(await terraformList(w.ctx)).toEqual([]);
-        await expect(terraformRelease(w.ctx, m.identity)).rejects.toThrow(
-          /nothing was destroyed/,
-        );
-        expect(state()).toBe(before);
-      }, 60_000);
+        assertParts(m, {
+          address: "198.51.100.7",
+          created: false,
+        });
+        assert.deepEqual(await terraformResolve(w.ctx), m);
+        assert.deepEqual(await terraformList(w.ctx), []);
+        await assert.rejects(terraformRelease(w.ctx, m.identity), {
+          message: /nothing was destroyed/,
+        });
+        assert.equal(state(), before);
+      });
 
       it("apply: true makes the server with the host's public key, once; down destroys exactly the machine it listed", async () => {
         const w = world({ apply: true }, real);
         await terraformDoctor(w.ctx);
         const made = await terraformAcquire(w.ctx);
-        expect(made).toMatchObject({ address: "198.51.100.7", created: true });
-        expect(
-          fs.readFileSync(path.join(w.dir, "terraform.tfstate"), "utf8"),
-        ).toContain(TEST_SECRETS.hostSshPublicKey);
-        expect((await terraformAcquire(w.ctx)).created).toBe(false);
+        assertParts(made, {
+          address: "198.51.100.7",
+          created: true,
+        });
+        assert.ok(
+          fs
+            .readFileSync(path.join(w.dir, "terraform.tfstate"), "utf8")
+            .includes(TEST_SECRETS.hostSshPublicKey!),
+        );
+        assert.equal((await terraformAcquire(w.ctx)).created, false);
 
-        expect(await terraformList(w.ctx)).toEqual([made.identity]);
-        await expect(
+        assert.deepEqual(await terraformList(w.ctx), [made.identity]);
+        await assert.rejects(
           terraformRelease(w.ctx, { ...made.identity, cloudId: "192.0.2.1" }),
-        ).rejects.toThrow(/nothing was destroyed/);
-        expect(await terraformResolve(w.ctx)).toBeDefined();
+          { message: /nothing was destroyed/ },
+        );
+        assert.notEqual(await terraformResolve(w.ctx), undefined);
         await terraformRelease(w.ctx, made.identity);
-        expect(await terraformList(w.ctx)).toEqual([]);
-        expect(await terraformResolve(w.ctx)).toBeUndefined();
-      }, 60_000);
+        assert.deepEqual(await terraformList(w.ctx), []);
+        assert.equal(await terraformResolve(w.ctx), undefined);
+      });
 
       it("a plan that would replace the server is refused, and the server stays", async () => {
         const w = world({ apply: true }, real);
@@ -192,11 +203,12 @@ for (const real of [false, true])
             },
           },
         };
-        await expect(terraformAcquire(bigger)).rejects.toThrow(
-          /would delete or replace terraform_data\.server.*nothing was applied/s,
-        );
-        expect((await terraformResolve(w.ctx))?.address).toBe("198.51.100.7");
-      }, 60_000);
+        await assert.rejects(terraformAcquire(bigger), {
+          message:
+            /would delete or replace terraform_data\.server.*nothing was applied/s,
+        });
+        assert.equal((await terraformResolve(w.ctx))?.address, "198.51.100.7");
+      });
 
       it("a variable the folder does not declare is Terraform's own refusal, by name", async () => {
         const w = world(
@@ -204,10 +216,10 @@ for (const real of [false, true])
           real,
         );
         await terraformDoctor(w.ctx);
-        await expect(terraformAcquire(w.ctx)).rejects.toThrow(
-          /`terraform plan` failed.*authorized_key/s,
-        );
-      }, 60_000);
+        await assert.rejects(terraformAcquire(w.ctx), {
+          message: /`terraform plan` failed.*authorized_key/s,
+        });
+      });
 
       it("one folder holds the servers of several hosts, each by its name in the output's map", async () => {
         const w = world({ addressOutput: "servers" }, real);
@@ -220,24 +232,26 @@ for (const real of [false, true])
           };
           return terraformResolve({ ...w.ctx, spec });
         };
-        expect((await as("eu"))?.address).toBe("198.51.100.7");
-        expect((await as("us"))?.address).toBe("198.51.100.9");
-        expect((await as("acme-us", { addressKey: "us" }))?.address).toBe(
+        assert.equal((await as("eu"))?.address, "198.51.100.7");
+        assert.equal((await as("us"))?.address, "198.51.100.9");
+        assert.equal(
+          (await as("acme-us", { addressKey: "us" }))?.address,
           "198.51.100.9",
         );
-        expect(await as("later")).toBeUndefined();
-        await expect(as("asia")).rejects.toThrow(
-          /names .*eu.*, and not `asia`: add it there and apply, .*addressKey/,
-        );
-        await expect(as("eu", { apply: true })).rejects.toThrow(
-          /holds several servers.*belongs to one host/,
-        );
-      }, 60_000);
+        assert.equal(await as("later"), undefined);
+        await assert.rejects(as("asia"), {
+          message:
+            /names .*eu.*, and not `asia`: add it there and apply, .*addressKey/,
+        });
+        await assert.rejects(as("eu", { apply: true }), {
+          message: /holds several servers.*belongs to one host/,
+        });
+      });
 
       it("an output is a secret of the host: read when asked for, beside the ones its store holds", async () => {
         const w = world({}, real);
         await w.ownerApplies();
-        const set = jest.fn(async () => {});
+        const set = mock.fn(async () => {});
         const store: SecretsProvider = {
           kind: "orchestrator",
           resolve: async (names) =>
@@ -265,43 +279,45 @@ for (const real of [false, true])
           log: w.ctx.log,
           env: w.ctx.env,
         });
-        await expect(
-          p.resolve(["DB_PASSWORD", "DB_POOL", "apiKey"]),
-        ).resolves.toEqual({
-          DB_PASSWORD: "sensitive-LEAK-CANARY",
-          DB_POOL: '{"size":5,"tls":true}',
-          apiKey: "stored-apiKey",
-        });
-        await expect(p.resolve(["GONE"])).rejects.toThrow(
-          /GONE is the output `gone` of \.\/infra .* no such output: apply it there first/,
+        assert.deepEqual(
+          await p.resolve(["DB_PASSWORD", "DB_POOL", "apiKey"]),
+          {
+            DB_PASSWORD: "sensitive-LEAK-CANARY",
+            DB_POOL: '{"size":5,"tls":true}',
+            apiKey: "stored-apiKey",
+          },
         );
-        await expect(p.list()).resolves.toEqual([
+        await assert.rejects(p.resolve(["GONE"]), {
+          message:
+            /GONE is the output `gone` of \.\/infra .* no such output: apply it there first/,
+        });
+        assert.deepEqual(await p.list(), [
           "apiKey",
           "DB_PASSWORD",
           "DB_POOL",
           "GONE",
         ]);
-        await expect(p.set!("DB_PASSWORD", "x")).rejects.toThrow(
-          /change it there/,
-        );
+        await assert.rejects(p.set!("DB_PASSWORD", "x"), {
+          message: /change it there/,
+        });
         await p.set!("apiKey", "x");
-        expect(set).toHaveBeenCalledTimes(1);
-        expect(w.lines.join("\n")).not.toContain("LEAK-CANARY");
+        assert.equal(set.mock.callCount(), 1);
+        assert.ok(!w.lines.join("\n").includes("LEAK-CANARY"));
         if (real) return;
         // Read once, with what it signs in with from the store; nothing is read when nothing of it is asked.
         const reads = () => w.calls().filter((c) => c.sub === "output");
-        expect(reads()).toHaveLength(1);
-        expect(reads()[0]!.env.TF_TOKEN_x).toBe("stored-tfToken");
-      }, 60_000);
+        assert.equal(reads().length, 1);
+        assert.equal(reads()[0]!.env.TF_TOKEN_x, "stored-tfToken");
+      });
 
       it("neither a sensitive output nor the plan's JSON is ever logged", async () => {
         const w = world({ apply: true }, real);
         await terraformDoctor(w.ctx);
         await terraformAcquire(w.ctx);
         await terraformResolve(w.ctx);
-        expect(w.lines.join("\n")).toMatch(/terraform apply: Apply complete/);
-        expect(w.lines.join("\n")).not.toContain("LEAK-CANARY");
-      }, 60_000);
+        assert.match(w.lines.join("\n"), /terraform apply: Apply complete/);
+        assert.ok(!w.lines.join("\n").includes("LEAK-CANARY"));
+      });
     },
   );
 
@@ -325,8 +341,8 @@ describe("`host up` and `host down` of a host in a Terraform folder", () => {
       handedOverEngine({ machines: () => 1, secrets: TEST_SECRETS });
     const e = engine();
     const out = await hostUp(w.spec, e.deps);
-    expect(out.serverIp).toBe("198.51.100.7");
-    expect(e.sshScripts.at(-1)!.target).toMatchObject({
+    assert.equal(out.serverIp, "198.51.100.7");
+    assertParts(e.sshScripts.at(-1)!.target, {
       host: "198.51.100.7",
       user: "ubuntu",
     });
@@ -339,10 +355,10 @@ describe("`host up` and `host down` of a host in a Terraform folder", () => {
     const before = fs.readFileSync(state, "utf8");
     const e = engine();
     const steps = await hostDown(w.spec, e.deps);
-    expect(e.sshScripts).toHaveLength(1);
-    expect(e.sshScripts[0]!.target.host).toBe("198.51.100.7");
-    expect(steps.map((s) => s[1])).not.toContain("exec:index/machine:Machine");
-    expect(fs.readFileSync(state, "utf8")).toBe(before);
+    assert.equal(e.sshScripts.length, 1);
+    assert.equal(e.sshScripts[0]!.target.host, "198.51.100.7");
+    assert.ok(!steps.map((s) => s[1]).includes("exec:index/machine:Machine"));
+    assert.equal(fs.readFileSync(state, "utf8"), before);
   });
 
   it("two hosts of one folder: each is brought up on its own server", async () => {
@@ -361,18 +377,18 @@ describe("`host up` and `host down` of a host in a Terraform folder", () => {
       await hostUp(spec, e.deps);
       at.push(e.sshScripts.at(-1)!.target.host);
     }
-    expect(at).toEqual(["198.51.100.7", "198.51.100.9"]);
+    assert.deepEqual(at, ["198.51.100.7", "198.51.100.9"]);
   });
 
   it("a folder HQ applies: a dry run destroys nothing, and down destroys the folder after the stack", async () => {
     const { w, engine } = await up({ apply: true });
     const dry = await hostDown(w.spec, engine().deps, { dryRun: true });
-    expect(dry.map((s) => s[2])).toContain(`exec:${w.spec.id}::198.51.100.7`);
-    expect(await terraformResolve(w.ctx)).toBeDefined();
+    assert.ok(dry.map((s) => s[2]).includes(`exec:${w.spec.id}::198.51.100.7`));
+    assert.notEqual(await terraformResolve(w.ctx), undefined);
     const e = engine();
     await hostDown(w.spec, e.deps);
-    expect(e.ops).toContain("destroy");
-    expect(await terraformResolve(w.ctx)).toBeUndefined();
+    assert.ok(e.ops.includes("destroy"));
+    assert.equal(await terraformResolve(w.ctx), undefined);
   });
 });
 
@@ -390,19 +406,22 @@ describe("what terraform is run with", () => {
       'provider "registry.opentofu.org/hashicorp/aws" {}\n',
     );
     await terraformDoctor(w.ctx);
-    expect(w.calls().find((c) => c.sub === "init")!.args).toContain(
-      "-backend-config=bucket=acme-state",
+    assert.ok(
+      w
+        .calls()
+        .find((c) => c.sub === "init")!
+        .args.includes("-backend-config=bucket=acme-state"),
     );
     const { env } = w.calls()[0]!;
-    expect(env).toMatchObject({
+    assertParts(env, {
       TF_TOKEN_app_terraform_io: TOKEN,
       TF_WORKSPACE: "dev",
       AWS_PROFILE: "work",
       TF_INPUT: "0",
       CHECKPOINT_DISABLE: "1",
     });
-    expect(env).not.toHaveProperty("REPLICATOR_STATE_TOKEN");
-    expect(w.lines.join("\n")).toContain("tofu init:");
+    assert.ok(!("REPLICATOR_STATE_TOKEN" in env));
+    assert.ok(w.lines.join("\n").includes("tofu init:"));
   });
 
   it("the version the folder pins is the only one that runs, and the one a workflow installs", async () => {
@@ -414,15 +433,19 @@ describe("what terraform is run with", () => {
     await terraformDoctor(pinned("1.17.3").ctx);
     const w = pinned("1.16.0");
     for (const verb of [terraformDoctor, terraformResolve])
-      await expect(verb(w.ctx)).rejects.toThrow(
-        /pins terraform 1\.16\.0, and the one on this machine is 1\.17\.3/,
-      );
-    expect(new Set(w.calls().map((c) => c.sub))).toEqual(new Set(["version"]));
-    expect(terraformPrograms(w.spec, w.ctx.cwd)).toEqual([
+      await assert.rejects(verb(w.ctx), {
+        message:
+          /pins terraform 1\.16\.0, and the one on this machine is 1\.17\.3/,
+      });
+    assert.deepEqual(
+      new Set(w.calls().map((c) => c.sub)),
+      new Set(["version"]),
+    );
+    assert.deepEqual(terraformPrograms(w.spec, w.ctx.cwd), [
       { dir: "./infra", command: "terraform", version: "1.16.0" },
     ]);
     const loose = world();
-    expect(terraformPrograms(loose.spec, loose.ctx.cwd)).toMatchObject([
+    assertParts(terraformPrograms(loose.spec, loose.ctx.cwd), [
       { version: null },
     ]);
   });
@@ -430,32 +453,34 @@ describe("what terraform is run with", () => {
   it("a missing program and a missing folder say what to do", async () => {
     const w = world();
     w.ctx.env = { PATH: "/nowhere" };
-    await expect(terraformDoctor(w.ctx)).rejects.toThrow(
-      /`terraform` could not be started .* install it/,
-    );
-    await expect(
+    await assert.rejects(terraformDoctor(w.ctx), {
+      message: /`terraform` could not be started .* install it/,
+    });
+    await assert.rejects(
       terraformDoctor(world({}, false, { dir: "./elsewhere" }).ctx),
-    ).rejects.toThrow(/elsewhere holds no Terraform files/);
+      { message: /elsewhere holds no Terraform files/ },
+    );
   });
 
   it("an output that is not one address is refused; another output is named", async () => {
     const w = world({ addressOutput: "both" });
     await w.ownerApplies();
-    await expect(terraformResolve(w.ctx)).rejects.toThrow(
-      /the output `both` of \.\/infra is not one host name or IP address/,
-    );
+    await assert.rejects(terraformResolve(w.ctx), {
+      message:
+        /the output `both` of \.\/infra is not one host name or IP address/,
+    });
   });
 
   it("a state in a file is refused on a runner that is thrown away, when HQ would apply", async () => {
     const hosted = { GITHUB_ACTIONS: "true" };
     const w = world({ apply: true });
     Object.assign(w.ctx.env!, hosted);
-    await expect(terraformDoctor(w.ctx)).rejects.toThrow(/remote backend/);
+    await assert.rejects(terraformDoctor(w.ctx), { message: /remote backend/ });
     fs.writeFileSync(
       path.join(w.dir, ".terraform", "terraform.tfstate"),
       JSON.stringify({ backend: { type: "s3" } }),
     );
-    await expect(terraformDoctor(w.ctx)).resolves.toBeDefined();
+    assert.notEqual(await terraformDoctor(w.ctx), undefined);
   });
 });
 
@@ -472,28 +497,34 @@ describe("the spec", () => {
       .join("\n");
 
   it("needs its block and only its block, over ssh, with the address left to the folder", () => {
-    expect(issues({ provider: "terraform" })).toContain(
-      "needs a `terraform` block (the folder: `folder`)",
+    assert.ok(
+      issues({ provider: "terraform" }).includes(
+        "needs a `terraform` block (the folder: `folder`)",
+      ),
     );
-    expect(
-      issues({ provider: "existing", terraform: { folder: "infra" } }),
-    ).toContain("belongs to `machine.provider: terraform`");
-    expect(
+    assert.ok(
+      issues({ provider: "existing", terraform: { folder: "infra" } }).includes(
+        "belongs to `machine.provider: terraform`",
+      ),
+    );
+    assert.ok(
       issues(
         { provider: "terraform", terraform: { folder: "infra" } },
         { ssh: { address: "198.51.100.7" } },
-      ),
-    ).toContain("drop `transport.ssh.address`");
+      ).includes("drop `transport.ssh.address`"),
+    );
   });
 
   it("variables are for a folder HQ applies, and never the key's own", () => {
     const tf = (t: Record<string, unknown>) =>
       issues({ provider: "terraform", terraform: { folder: "infra", ...t } });
-    expect(tf({ variables: { size: "s" } })).toContain("`apply: true`");
-    expect(tf({ apply: true, variables: { ssh_public_key: "k" } })).toContain(
-      "is the variable HQ fills",
+    assert.ok(tf({ variables: { size: "s" } }).includes("`apply: true`"));
+    assert.ok(
+      tf({ apply: true, variables: { ssh_public_key: "k" } }).includes(
+        "is the variable HQ fills",
+      ),
     );
-    expect(tf({ apply: true, variables: { size: "s" } })).toBe("");
+    assert.equal(tf({ apply: true, variables: { size: "s" } }), "");
   });
 
   it("names only folders the spec holds, and signs in with what is stored", () => {
@@ -509,18 +540,20 @@ describe("the spec", () => {
     const secrets = (DB: string) => ({
       secrets: { provider: "orchestrator", terraform: { DB } },
     });
-    expect(says(secrets("infra.db"))).toBe("");
-    expect(says(secrets("db"))).toContain("`<folder>.<output>`");
-    expect(says(secrets("data.db"))).toContain(
-      "`data` is not a name under `terraform`, which holds infra",
+    assert.equal(says(secrets("infra.db")), "");
+    assert.ok(says(secrets("db")).includes("`<folder>.<output>`"));
+    assert.ok(
+      says(secrets("data.db")).includes(
+        "`data` is not a name under `terraform`, which holds infra",
+      ),
     );
-    expect(says({ terraform: {} })).toContain("which holds no folder");
-    expect(
+    assert.ok(says({ terraform: {} }).includes("which holds no folder"));
+    assert.ok(
       says({
         ...secrets("infra.db"),
         terraform: { infra: { dir: "x", env: { X: "secret:DB" } } },
-      }),
-    ).toContain("is itself an output");
+      }).includes("is itself an output"),
+    );
   });
 
   it("is the `ssh` profile; HQ mints the key only for a server it makes", async () => {
@@ -528,16 +561,23 @@ describe("the spec", () => {
       env: { X: "secret:fakeToken" },
     }).spec;
     const applied = world({ apply: true }).spec;
-    expect(profilesOf(read).map((p) => p.id)).toEqual(["ssh"]);
-    expect(machineProvider(read).createsServer).toBe(false);
-    expect(machineProvider(applied).createsServer).toBe(true);
-    expect(machineProvider(read).ownsFirewall).toBe(false);
-    expect(requiredSecrets(read).map((s) => s.name)).toContain("fakeToken");
+    assert.deepEqual(
+      profilesOf(read).map((p) => p.id),
+      ["ssh"],
+    );
+    assert.equal(machineProvider(read).createsServer, false);
+    assert.equal(machineProvider(applied).createsServer, true);
+    assert.equal(machineProvider(read).ownsFirewall, false);
+    assert.ok(
+      requiredSecrets(read)
+        .map((s) => s.name)
+        .includes("fakeToken"),
+    );
     const store = {
       describe: () => "the store",
       resolve: async (names: string[]) => {
         const { MissingSecretsError } = await import(
-          "../src/providers/secrets/types.js"
+          "../src/providers/secrets/types.ts"
         );
         throw new MissingSecretsError(names, "the store");
       },
@@ -552,13 +592,13 @@ describe("the spec", () => {
         },
         store as never,
       );
-    await expect(ensure(read)).rejects.toThrow(ActionNeededError);
-    await expect(ensure(applied)).resolves.toBe("minted");
+    await assert.rejects(ensure(read), ActionNeededError);
+    assert.equal(await ensure(applied), "minted");
   });
 });
 
 it("the example is a spec the engine accepts, and its folder has the output the spec names", () => {
-  const examples = path.join(__dirname, "..", "..", "..", "examples");
+  const examples = path.join(import.meta.dirname, "..", "..", "..", "examples");
   const file = path.join(examples, ".hq", "hosts", "terraform.yml");
   const spec = HostSpecSchema.parse(yaml.parse(fs.readFileSync(file, "utf8")));
   const {
@@ -571,6 +611,6 @@ it("the example is a spec the engine accepts, and its folder has the output the 
     path.join(path.dirname(file), dir, "main.tf"),
     "utf8",
   );
-  expect(folder).toContain(`output "${addressOutput}"`);
-  expect(folder).toContain(`variable "${sshKeyVariable}"`);
+  assert.ok(folder.includes(`output "${addressOutput}"`), folder);
+  assert.ok(folder.includes(`variable "${sshKeyVariable}"`), folder);
 });

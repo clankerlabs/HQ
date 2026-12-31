@@ -7,16 +7,22 @@
  * nothing in its environment can widen it. images/lib/preview-filter.js (the
  * fail-closed tool allow-list) is tested directly and as a child process.
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
-const BIN = path.resolve(__dirname, "../../../images/bin");
+const BIN = path.resolve(import.meta.dirname, "../../../images/bin");
 const SCRIPT = path.join(BIN, "factory-preview-mcp");
-const FILTER = path.resolve(__dirname, "../../../images/lib/preview-filter.js");
-const filter = require(FILTER) as {
+const FILTER = path.resolve(
+  import.meta.dirname,
+  "../../../images/lib/preview-filter.js",
+);
+const filter = createRequire(import.meta.filename)(FILTER) as {
   ALLOWED: Set<string>;
   DENIED: Set<string>;
   fromClient(line: string): {
@@ -67,7 +73,7 @@ function calls(): string[] {
 }
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "preview-mcp-"));
+  dir = tempDir("preview-mcp-");
   stubs = path.join(dir, "stubs");
   mcpDir = path.join(dir, "mcp");
   browsers = path.join(dir, "browsers");
@@ -90,12 +96,16 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 describe("factory-preview-mcp", () => {
   it("starts the pinned server headless and isolated, limited to the preview origin and localhost", () => {
     const r = run();
-    expect({ status: r.status, stderr: r.stderr }).toEqual({
-      status: 0,
-      stderr: "",
-    });
+    assert.deepEqual(
+      { status: r.status, stderr: r.stderr },
+      {
+        status: 0,
+        stderr: "",
+      },
+    );
     const [line] = calls();
-    expect(line).toBe(
+    assert.equal(
+      line,
       `NODE ${FILTER} ${path.join(mcpDir, "cli.js")} --browser chromium --headless --isolated --no-webmcp --idle-timeout 120000 --output-dir ${out} --allowed-origins https://dev-alice.example.test;http://localhost:*`,
     );
     for (const never of [
@@ -106,13 +116,12 @@ describe("factory-preview-mcp", () => {
       "--no-sandbox",
       "npx",
     ])
-      expect(line).not.toContain(never);
-    expect(fs.statSync(out).mode & 0o777).toBe(0o700);
+      assert.ok(!line?.includes(never), line);
+    assert.equal(fs.statSync(out).mode & 0o777, 0o700);
   });
 
-  it.each(["2025-11-25", "2025-06-18"])(
-    "runs the server behind the tool filter, as the entry point of the same node (revision %s)",
-    async (revision) => {
+  for (const revision of ["2025-11-25", "2025-06-18"])
+    it(`runs the server behind the tool filter, as the entry point of the same node (revision ${revision})`, async () => {
       const server = path.join(dir, "server.js");
       fs.writeFileSync(
         server,
@@ -187,29 +196,33 @@ process.stdin.on("data", (c) => {
       const ping = await until(4);
       child.stdin.end();
       const code = await new Promise((r) => child.on("exit", r));
-      expect(
+      assert.deepEqual(
         list.result.tools.map((t: { name: string }) => t.name).sort(),
-      ).toEqual([...filter.ALLOWED].sort());
-      expect(blocked.error).toEqual({
+        [...filter.ALLOWED].sort(),
+      );
+      assert.deepEqual(blocked.error, {
         code: -32602,
         message: "Unknown tool: browser_run_code_unsafe",
       });
-      expect(blocked.result).toBeUndefined();
-      expect(allowed.result).toEqual({
+      assert.equal(blocked.result, undefined);
+      assert.deepEqual(allowed.result, {
         ran: "browser_navigate",
         argv: ["--headless"],
       });
       // A line that cannot be read has no id to answer. From `2025-11-25` an error may have none, and
       // never `id: null`; before it there is no valid answer, so there is none.
-      expect(ping.result).toEqual({});
+      assert.deepEqual(ping.result, {});
       const unread = lines.filter((l) => !("id" in l));
-      expect(lines.filter((l) => l.id === null)).toEqual([]);
-      expect(unread.map((l) => l.error.code)).toEqual(
+      assert.deepEqual(
+        lines.filter((l) => l.id === null),
+        [],
+      );
+      assert.deepEqual(
+        unread.map((l) => l.error.code),
         revision === "2025-11-25" ? [-32700] : [],
       );
-      expect(code).toBe(0);
-    },
-  );
+      assert.equal(code, 0);
+    });
 
   it("filter: only an allow-listed tool reaches the server, in a single frame or a batch; anything it cannot read stays out", () => {
     const call = (id: number, name: unknown) => ({
@@ -219,8 +232,11 @@ process.stdin.on("data", (c) => {
       params: { name },
     });
     const one = filter.fromClient(JSON.stringify(call(1, "browser_click")));
-    expect(one.forward.map((f) => JSON.parse(f).id)).toEqual([1]);
-    expect(one.reply).toEqual([]);
+    assert.deepEqual(
+      one.forward.map((f) => JSON.parse(f).id),
+      [1],
+    );
+    assert.deepEqual(one.reply, []);
     for (const name of [
       ...filter.DENIED,
       "browser_new_tool",
@@ -231,8 +247,8 @@ process.stdin.on("data", (c) => {
       ["browser_click"],
     ]) {
       const r = filter.fromClient(JSON.stringify(call(2, name)));
-      expect({ name, forward: r.forward }).toEqual({ name, forward: [] });
-      expect(JSON.parse(r.reply[0]!).error).toEqual({
+      assert.deepEqual({ name, forward: r.forward }, { name, forward: [] });
+      assert.deepEqual(JSON.parse(r.reply[0]!).error, {
         code: -32602,
         message: `Unknown tool: ${String(name)}`,
       });
@@ -240,7 +256,7 @@ process.stdin.on("data", (c) => {
     const noParams = filter.fromClient(
       JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call" }),
     );
-    expect(noParams.forward).toEqual([]);
+    assert.deepEqual(noParams.forward, []);
     const note = filter.fromClient(
       JSON.stringify({
         jsonrpc: "2.0",
@@ -248,7 +264,7 @@ process.stdin.on("data", (c) => {
         params: { name: "browser_drag" },
       }),
     );
-    expect(note).toEqual({ forward: [], reply: [], unread: [] });
+    assert.deepEqual(note, { forward: [], reply: [], unread: [] });
     const batch = filter.fromClient(
       JSON.stringify([
         call(4, "browser_run_code_unsafe"),
@@ -257,38 +273,52 @@ process.stdin.on("data", (c) => {
         null,
       ]),
     );
-    expect(batch.forward).toHaveLength(1);
-    expect(
+    assert.equal(batch.forward.length, 1);
+    assert.deepEqual(
       JSON.parse(batch.forward[0]!).map((m: { id: number }) => m.id),
-    ).toEqual([5]);
-    expect(batch.reply.map((r) => JSON.parse(r).error.code)).toEqual([-32602]);
-    expect(batch.unread.map((u) => u.code)).toEqual([-32600, -32600]);
+      [5],
+    );
+    assert.deepEqual(
+      batch.reply.map((r) => JSON.parse(r).error.code),
+      [-32602],
+    );
+    assert.deepEqual(
+      batch.unread.map((u) => u.code),
+      [-32600, -32600],
+    );
     for (const bad of ["{", "", "nope", '{"a":']) {
       const r = filter.fromClient(bad);
-      expect({ bad, forward: r.forward, reply: r.reply }).toEqual({
-        bad,
-        forward: [],
-        reply: [],
-      });
-      expect(r.unread).toEqual([{ code: -32700, message: "parse error" }]);
+      assert.deepEqual(
+        { bad, forward: r.forward, reply: r.reply },
+        {
+          bad,
+          forward: [],
+          reply: [],
+        },
+      );
+      assert.deepEqual(r.unread, [{ code: -32700, message: "parse error" }]);
     }
     // An id that is not a request id (null, a fraction, a boolean) cannot be answered: no `id: null`.
     for (const id of [null, 1.5, true, {}]) {
       const r = filter.fromClient(
         JSON.stringify({ jsonrpc: "2.0", id, method: "ping" }),
       );
-      expect({ id, forward: r.forward, reply: r.reply }).toEqual({
-        id,
-        forward: [],
-        reply: [],
-      });
-      expect(r.unread).toHaveLength(1);
+      assert.deepEqual(
+        { id, forward: r.forward, reply: r.reply },
+        {
+          id,
+          forward: [],
+          reply: [],
+        },
+      );
+      assert.equal(r.unread.length, 1);
     }
-    expect(
+    assert.equal(
       filter.fromClient(
         JSON.stringify({ jsonrpc: "2.0", id: 6, method: "ping" }),
-      ).forward,
-    ).toHaveLength(1);
+      ).forward.length,
+      1,
+    );
   });
 
   it("filter: a server reply carrying tools is cut to the allow-list whatever its id; an unreadable reply is dropped", () => {
@@ -307,14 +337,16 @@ process.stdin.on("data", (c) => {
       });
     for (const id of [1, "x", null]) {
       const out = JSON.parse(filter.fromServer(list(id)) as string);
-      expect(out.result.tools).toEqual([{ name: "browser_snapshot" }]);
+      assert.deepEqual(out.result.tools, [{ name: "browser_snapshot" }]);
     }
     const batch = JSON.parse(filter.fromServer(`[${list(1)}]`) as string);
-    expect(batch[0].result.tools).toEqual([{ name: "browser_snapshot" }]);
-    expect(filter.fromServer("{broken")).toBeNull();
-    expect(
-      filter.fromServer('{"jsonrpc":"2.0","id":1,"result":{"ok":true}}'),
-    ).toContain('"ok":true');
+    assert.deepEqual(batch[0].result.tools, [{ name: "browser_snapshot" }]);
+    assert.equal(filter.fromServer("{broken"), null);
+    assert.ok(
+      filter
+        .fromServer('{"jsonrpc":"2.0","id":1,"result":{"ok":true}}')
+        ?.includes('"ok":true'),
+    );
   });
 
   it("filter: a partial line waits for its newline and a line past the cap is dropped to its newline, then reading resumes", () => {
@@ -328,16 +360,16 @@ process.stdin.on("data", (c) => {
     feed("abc");
     feed("def\n\n  \nxy");
     feed("z\n");
-    expect(lines).toEqual(["abcdef", "xyz"]);
+    assert.deepEqual(lines, ["abcdef", "xyz"]);
     feed("0123456789ABCDEF");
     feed("GHIJ\nok\n");
     feed("01234567890\nnext\n");
     // Each dropped line is reported once, whole, with its start and its end.
-    expect(over).toEqual([
+    assert.deepEqual(over, [
       ["0123456789ABCDEF", "0123456789ABCDEFGHIJ"],
       ["01234567890", "01234567890"],
     ]);
-    expect(lines).toEqual(["abcdef", "xyz", "ok", "next"]);
+    assert.deepEqual(lines, ["abcdef", "xyz", "ok", "next"]);
     const edge = 512;
     const long = `{"result":${"x".repeat(5000)},"jsonrpc":"2.0","id":7}`;
     const seen: string[][] = [];
@@ -349,25 +381,27 @@ process.stdin.on("data", (c) => {
     for (let at = 0; at < long.length; at += 700)
       feedLong(long.slice(at, at + 700));
     feedLong("\n");
-    expect(seen).toEqual([[long.slice(0, edge), long.slice(-edge)]]);
+    assert.deepEqual(seen, [[long.slice(0, edge), long.slice(-edge)]]);
   });
 
   it("filter: a server reply too large to pass on is answered for the request it answers, and never for another", () => {
     const pending = new Set<number | string>([3, 4]);
-    expect(
+    assert.equal(
       filter.idOfOversize(
         '{"result":{"content":[',
         '..."jsonrpc":"2.0","id":4}',
         pending,
       ),
-    ).toBe(4);
-    expect(filter.idOfOversize('{"id":3,"result":', "...", pending)).toBe(3);
+      4,
+    );
+    assert.equal(filter.idOfOversize('{"id":3,"result":', "...", pending), 3);
     // An id that is nobody's, and two requests waiting: not clear, so no answer is invented.
-    expect(filter.idOfOversize("{", '..."id":99}', pending)).toBeUndefined();
-    expect(filter.idOfOversize("{", "...", pending)).toBeUndefined();
+    assert.equal(filter.idOfOversize("{", '..."id":99}', pending), undefined);
+    assert.equal(filter.idOfOversize("{", "...", pending), undefined);
     // One request waiting: the reply can only be its own.
-    expect(filter.idOfOversize("{", "...", new Set(["a"]))).toBe("a");
-    expect(filter.idOfOversize("{", '..."id":"b"}', new Set(["a", "b"]))).toBe(
+    assert.equal(filter.idOfOversize("{", "...", new Set(["a"])), "a");
+    assert.equal(
+      filter.idOfOversize("{", '..."id":"b"}', new Set(["a", "b"])),
       "b",
     );
   });
@@ -424,19 +458,22 @@ process.stdin.on("data", (c) => {
     const second = await until(2);
     child.stdin.end();
     await new Promise((r) => child.on("exit", r));
-    expect(first.result).toBeUndefined();
-    expect(first.error).toEqual({
+    assert.equal(first.result, undefined);
+    assert.deepEqual(first.error, {
       code: -32603,
       message: "the answer was too large to pass on",
     });
-    expect(second.result).toEqual({ text: "small" });
+    assert.deepEqual(second.result, { text: "small" });
   });
 
   it("every tool the pinned server lists is classified, and the two sets do not overlap", () => {
-    expect([...filter.ALLOWED].filter((n) => filter.DENIED.has(n))).toEqual([]);
-    expect(filter.DENIED.has("browser_run_code_unsafe")).toBe(true);
+    assert.deepEqual(
+      [...filter.ALLOWED].filter((n) => filter.DENIED.has(n)),
+      [],
+    );
+    assert.equal(filter.DENIED.has("browser_run_code_unsafe"), true);
     for (const n of [...filter.ALLOWED, ...filter.DENIED])
-      expect(n).toMatch(/^browser_[a-z_]+$/);
+      assert.match(n, /^browser_[a-z_]+$/);
   });
 
   it("--check passes when every tool the server lists is classified and fails naming one that is not", () => {
@@ -451,22 +488,24 @@ process.stdin.on("data", (c) => {
         encoding: "utf8",
       });
     };
-    expect(fake([...filter.ALLOWED, ...filter.DENIED]).status).toBe(0);
+    assert.equal(fake([...filter.ALLOWED, ...filter.DENIED]).status, 0);
     const bad = fake(["browser_snapshot", "browser_teleport"]);
-    expect(bad.status).toBe(1);
-    expect(bad.stderr).toContain("browser_teleport");
+    assert.equal(bad.status, 1);
+    assert.ok(bad.stderr.includes("browser_teleport"), bad.stderr);
   });
 
   it("holds no secret: the preview origin is the only per-pod value in its argv", () => {
     const r = run({ FACTORY_BROKER_SECRET: "hunter2", GATEWAY_TOKEN: "tok" });
-    expect(r.status).toBe(0);
-    expect(calls().join("\n")).not.toMatch(/hunter2|tok\b/);
+    assert.equal(r.status, 0);
+    assert.doesNotMatch(calls().join("\n"), /hunter2|tok\b/);
   });
 
   it("takes a trailing slash off the URL and keeps a port", () => {
     run({ FACTORY_PREVIEW_URL: "http://localhost:3000/" });
-    expect(calls()[0]).toContain(
-      "--allowed-origins http://localhost:3000;http://localhost:*",
+    assert.ok(
+      calls()[0]?.includes(
+        "--allowed-origins http://localhost:3000;http://localhost:*",
+      ),
     );
   });
 
@@ -477,16 +516,18 @@ process.stdin.on("data", (c) => {
       JSON.stringify({ pod: { hostname: "dev-bob.zone.test" } }),
     );
     const r = run({ FACTORY_PREVIEW_URL: "", FACTORY_POD_FILE: pod });
-    expect(r.status).toBe(0);
-    expect(calls()[0]).toContain(
-      "--allowed-origins https://dev-bob.zone.test;http://localhost:*",
+    assert.equal(r.status, 0);
+    assert.ok(
+      calls()[0]?.includes(
+        "--allowed-origins https://dev-bob.zone.test;http://localhost:*",
+      ),
     );
   });
 
   it("exits 78 with no preview URL, and for one that could widen the origin list", () => {
     const none = run({ FACTORY_PREVIEW_URL: "" });
-    expect(none.status).toBe(78);
-    expect(none.stderr).toMatch(/no pod record/);
+    assert.equal(none.status, 78);
+    assert.match(none.stderr, /no pod record/);
     for (const bad of [
       "dev-alice.example.test",
       "file:///etc",
@@ -496,26 +537,26 @@ process.stdin.on("data", (c) => {
       "https://",
     ]) {
       const r = run({ FACTORY_PREVIEW_URL: bad });
-      expect({ bad, status: r.status }).toEqual({ bad, status: 78 });
+      assert.deepEqual({ bad, status: r.status }, { bad, status: 78 });
     }
-    expect(calls()).toEqual([]);
+    assert.deepEqual(calls(), []);
   });
 
   it("exits 69 when the server is not in the image", () => {
     const r = run({ FACTORY_PREVIEW_MCP_DIR: path.join(dir, "absent") });
-    expect(r.status).toBe(69);
-    expect(r.stderr).toMatch(/no @playwright\/mcp/);
-    expect(calls()).toEqual([]);
+    assert.equal(r.status, 69);
+    assert.match(r.stderr, /no @playwright\/mcp/);
+    assert.deepEqual(calls(), []);
   });
 
   it("exits 69 when Chromium is not in the image, and says it never downloads one", () => {
     fs.rmSync(path.join(browsers, "chromium-1247"), { recursive: true });
     fs.mkdirSync(path.join(browsers, "chromium_headless_shell-1247"));
     const r = run();
-    expect(r.status).toBe(69);
-    expect(r.stderr).toMatch(/no Chromium under/);
-    expect(r.stderr).toMatch(/never downloads/);
-    expect(calls()).toEqual([]);
+    assert.equal(r.status, 69);
+    assert.match(r.stderr, /no Chromium under/);
+    assert.match(r.stderr, /never downloads/);
+    assert.deepEqual(calls(), []);
   });
 
   it("exits 69 when Chromium is there but not the revision @playwright/mcp pins", () => {
@@ -526,18 +567,18 @@ process.stdin.on("data", (c) => {
       JSON.stringify({ browsers: [{ name: "chromium", revision: "9999" }] }),
     );
     const r = run();
-    expect(r.status).toBe(69);
-    expect(r.stderr).toMatch(/pins Chromium revision 9999/);
-    expect(calls()).toEqual([]);
+    assert.equal(r.status, 69);
+    assert.match(r.stderr, /pins Chromium revision 9999/);
+    assert.deepEqual(calls(), []);
     fs.mkdirSync(path.join(browsers, "chromium-9999"));
-    expect(run().status).toBe(0);
+    assert.equal(run().status, 0);
   });
 
   it("exits 69 when the tool filter is not in the image", () => {
     const r = run({ FACTORY_PREVIEW_FILTER: path.join(dir, "absent.js") });
-    expect(r.status).toBe(69);
-    expect(r.stderr).toMatch(/no tool filter/);
-    expect(calls()).toEqual([]);
+    assert.equal(r.status, 69);
+    assert.match(r.stderr, /no tool filter/);
+    assert.deepEqual(calls(), []);
   });
 
   it("exits 69 when node is missing", () => {
@@ -551,8 +592,8 @@ process.stdin.on("data", (c) => {
         FACTORY_PREVIEW_URL: "https://a.test",
       },
     });
-    expect(r.status).toBe(69);
-    expect(r.stderr).toMatch(/node is not installed/);
+    assert.equal(r.status, 69);
+    assert.match(r.stderr, /node is not installed/);
   });
 
   it("drops every PLAYWRIGHT_MCP_* variable so the environment cannot turn on the extension or widen the origins", () => {
@@ -562,17 +603,21 @@ process.stdin.on("data", (c) => {
       PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS: "true",
     });
     const seen = calls().slice(1);
-    expect(seen).toEqual(["ENV PLAYWRIGHT_BROWSERS_PATH"]);
+    assert.deepEqual(seen, ["ENV PLAYWRIGHT_BROWSERS_PATH"]);
   });
 
   it("uses the image's browser directory when none is set, and never installs one", () => {
     const src = fs.readFileSync(SCRIPT, "utf8");
-    expect(src).toContain("${PLAYWRIGHT_BROWSERS_PATH:-/opt/factory/browsers}");
+    assert.ok(
+      src.includes("${PLAYWRIGHT_BROWSERS_PATH:-/opt/factory/browsers}"),
+      src,
+    );
     const code = src
       .split("\n")
       .filter((l) => !/^\s*#/.test(l))
       .join("\n");
-    expect(code).not.toMatch(
+    assert.doesNotMatch(
+      code,
       /\bnpx\b|\binstall\b|npm |curl |playwright-core install/,
     );
   });

@@ -19,6 +19,10 @@ dns:
   zones: [acme.example]
 access:
   provider: none
+image:
+  namespace: ghcr.io/clankerlabs
+  signedBy: acme/hq@main
+
 secrets:
   provider: factory-secrets
 state:

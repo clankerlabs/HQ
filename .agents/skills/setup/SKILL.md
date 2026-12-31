@@ -60,7 +60,7 @@ your own machine"; docs/known-limits.md, "A host on this machine").
 
 ```sh
 pnpm hq init host --profile docker
-pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/ --image localhost/hq/factory-base:4
+pnpm hq init devcontainer --dir ../<name> --name <name> --port web=<port>:public:/ --image localhost/hq/factory-base:5
 pnpm hq validate ../<name>/.devcontainer/devcontainer.json --host local
 pnpm hq plan host local
 pnpm hq host images --host local

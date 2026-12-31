@@ -7,12 +7,7 @@
     "**/dist/**",
     "**/node_modules/**",
     "coverage/**",
-    "vendor/**",
-    "apps/client/**",
-    "packages/coordinator/**",
-    "packages/orchestrator/deploy/**",
     "packages/orchestrator/mail/service.mjs",
-    ".claude/**",
     "apps/gateway/test/fixtures/**",
     "packages/*/test/fixtures/**",
     "tests/fixtures/**",
@@ -64,7 +59,6 @@
     },
     {
       "files": ["tests/**/*.ts", "packages/*/test/**/*.ts"],
-      "env": { "jest": true },
       "rules": { "typescript/no-require-imports": "off" }
     },
     {
@@ -98,6 +92,10 @@
     {
       "files": ["examples/board-frontend/site/board.js"],
       "globals": { "document": "readonly", "location": "readonly" }
+    },
+    {
+      "files": ["apps/client/src/sw.js"],
+      "globals": { "self": "readonly" }
     },
     {
       "files": ["**/*.mjs"],

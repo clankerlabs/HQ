@@ -38,7 +38,10 @@ unset _frw_sourced
 procfile_command() {
   local svc cmd
   while IFS=$'\t' read -r svc cmd; do
-    if [ "$svc" = "$1" ]; then printf '%s' "$cmd"; return 0; fi
+    if [ "$svc" = "$1" ]; then
+      printf '%s' "$cmd"
+      return 0
+    fi
   done < <(factory_procfile_entries "$PROCFILE")
   return 1
 }
@@ -119,7 +122,10 @@ for w in "$@"; do
       case "$crc" in
         0) echo "started: $w (its window was not running)" ;;
         10) echo "already up: $w (another start got there first)" ;;
-        *) echo "factory-restart-window: could not start $w (exit $crc)" >&2; rc=1 ;;
+        *)
+          echo "factory-restart-window: could not start $w (exit $crc)" >&2
+          rc=1
+          ;;
       esac
       ;;
     12)

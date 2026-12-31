@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { DEFAULT_DEVCONTAINER_PATH } from "../schema/fleet.js";
+import { DEFAULT_DEVCONTAINER_PATH } from "../schema/fleet.ts";
 
 /**
  * Where a repository's dev-container file is, by the Dev Containers specification's own three places:

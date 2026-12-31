@@ -18,23 +18,15 @@ ignoredBuiltDependencies:
 # Held versions: each line moves ONE vulnerable range of a transitive dependency to
 # a patched release (the selector is the vulnerable range, so a dependency that is
 # already fixed is left alone). They are build and test tooling (the infrastructure
-# SDK's package manager client, ts-jest, typescript-eslint) except `zod`, which the
+# SDK's package manager client) except `zod`, which the
 # engine validates input with. Remove a line when the dependency that needs it moves
-# past it; `node scripts/audit.mjs` is what shows which advisories remain.
+# past it; `node scripts/audit.ts` is what shows which advisories remain.
 # better-auth is NOT here: it is a direct dependency of packages/common, pinned there.
 overrides:
   # One copy for every provider package: two in one program never answer each other.
   "@pulumi/pulumi": 3.283.0
   "zod@>=4 <4.6.6": 4.6.7
-  "undici@<6.29.1": 6.29.1
-  "ip-address@<10.7.4": 10.7.6
-  "glob@>=9 <14.0.2": 14.0.6
-  "minimatch@>=7 <11.0.1": 11.0.9
-  "handlebars@<4.7.10": 4.7.10
   "cross-spawn@>=7.0.0 <7.1.1": 7.1.1
-  "tar@>=7.5.22 <8.2.3": 8.2.3
-  "http-cache-semantics@<4.3.0": 4.3.0
-  "js-yaml@>=3 <3.15.3": 3.15.3
   "js-yaml@>=4 <4.3.3": 4.3.3
 
 # The registry occasionally drops a connection mid-install: retry with a generous

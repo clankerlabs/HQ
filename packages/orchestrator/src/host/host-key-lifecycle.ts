@@ -1,5 +1,8 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
-import { parseHostKeyLine } from "./hostkey.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
+import { parseHostKeyLine } from "./hostkey.ts";
 
 /**
  * The host's recorded ssh host key (host/hostkey.ts) as ONE lifecycle. Its state is the one value

@@ -3,7 +3,7 @@
 // `--finish`). Every signature is made under the current secret alone; every VERIFY (the pod cookie, a hook
 // URL's MAC, the broker capability and its expiry proof) goes through `verifyWithAny`, so a token minted
 // before the rotation keeps working until the previous key is removed, and not a moment after.
-import type { Settings } from "../env.ts";
+import type { Settings } from "./env.ts";
 
 /** The shortest previous key taken: the length the engine mints (32 bytes as hex is 64 characters). */
 const PREVIOUS_KEY_MIN_LENGTH = 32;

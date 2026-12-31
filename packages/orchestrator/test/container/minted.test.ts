@@ -1,17 +1,19 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { readDevcontainer } from "../../src/devcontainer/read.js";
-import { renderEnvFile, resolveEnv } from "../../src/container/env.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { readDevcontainer } from "../../src/devcontainer/read.ts";
+import { renderEnvFile, resolveEnv } from "../../src/container/env.ts";
 import {
   mintedReadLines,
   mintedValues,
   parseMinted,
-} from "../../src/container/minted.js";
-import { planContainer } from "../../src/plan.js";
-import { provisionPod } from "../../src/container/lifecycle.js";
-import { memberFile } from "../helpers/pod-read.js";
+} from "../../src/container/minted.ts";
+import { planContainer } from "../../src/plan/plan.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { memberFile } from "../helpers/pod-read.ts";
 import {
   containerFake,
   defaultPodEntries,
@@ -19,7 +21,7 @@ import {
   heredocFile,
   loadInput,
   podInputFor,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * `env.minted`: a secret only the repository's own services share. The engine makes it once, keeps it
@@ -36,18 +38,18 @@ const read = (orchestrator: Record<string, unknown>) =>
 describe("the `env.minted` block", () => {
   it("is a list of env names, resolved to a manifest that carries it", () => {
     const r = read({ env: { minted: ["HMAC_KEY", "INTERNAL_TOKEN"] } });
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     if (!r.ok) return;
-    expect(r.manifest.env.minted).toEqual(["HMAC_KEY", "INTERNAL_TOKEN"]);
+    assert.deepEqual(r.manifest.env.minted, ["HMAC_KEY", "INTERNAL_TOKEN"]);
   });
 
   it("is empty when the file names none", () => {
     const r = read({});
-    expect(r.ok && r.manifest.env.minted).toEqual([]);
+    assert.deepEqual(r.ok && r.manifest.env.minted, []);
   });
 
   it("refuses a name that is not an environment variable name", () => {
-    expect(read({ env: { minted: ["not a name"] } }).ok).toBe(false);
+    assert.equal(read({ env: { minted: ["not a name"] } }).ok, false);
   });
 
   it("refuses a name another set already holds, in either direction", () => {
@@ -57,11 +59,11 @@ describe("the `env.minted` block", () => {
       { secrets: ["KEY"], optionalSecrets: ["KEY"] },
     ]) {
       const r = read({ env });
-      expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.errors.join("\n")).toMatch(/already declared in/);
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.match(r.errors.join("\n"), /already declared in/);
     }
     const r = read({ env: { minted: ["NODE_ENV"] } });
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     const clash = readDevcontainer(
       memberFile(
         3000,
@@ -77,7 +79,7 @@ describe("the `env.minted` block", () => {
         repo: { url: "https://github.com/acme/hello" },
       },
     );
-    expect(clash.ok).toBe(false);
+    assert.equal(clash.ok, false);
   });
 
   it("cannot be swapped by the egress proxy: a minted value has no host to be swapped for", () => {
@@ -90,9 +92,10 @@ describe("the `env.minted` block", () => {
         },
       },
     });
-    expect(r.ok).toBe(false);
+    assert.equal(r.ok, false);
     if (!r.ok)
-      expect(r.errors.join("\n")).toMatch(
+      assert.match(
+        r.errors.join("\n"),
         /not in env\.secrets or env\.optionalSecrets/,
       );
   });
@@ -101,7 +104,7 @@ describe("the `env.minted` block", () => {
 describe("the read-back of a kept value", () => {
   let dir: string;
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "minted-"));
+    dir = tempDir("minted-");
   });
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -125,29 +128,31 @@ describe("the read-back of a kept value", () => {
       file,
       "# --- minted ---\nHMAC_KEY='abc-DEF_123'\nOTHER='x'\nHMAC_KEY_2='no'\n",
     );
-    expect(readBack(file, ["HMAC_KEY", "GONE"])).toEqual({
+    assert.deepEqual(readBack(file, ["HMAC_KEY", "GONE"]), {
       web: { HMAC_KEY: "abc-DEF_123" },
     });
-    expect(readBack(path.join(dir, "absent"), ["HMAC_KEY"])).toEqual({});
+    assert.deepEqual(readBack(path.join(dir, "absent"), ["HMAC_KEY"]), {});
   });
 
   it("refuses a name the shell could read as more than a name", () => {
-    expect(() =>
-      mintedReadLines([
-        { service: "web", envFile: "/x", names: ["A'; rm -rf /; '"] },
-      ]),
-    ).toThrow(/not an environment variable name/);
+    assert.throws(
+      () =>
+        mintedReadLines([
+          { service: "web", envFile: "/x", names: ["A'; rm -rf /; '"] },
+        ]),
+      { message: /not an environment variable name/ },
+    );
   });
 
   it("keeps what the host holds and makes a value only for a name it does not", () => {
     let n = 0;
     const mint = () => `new-${++n}`;
-    expect(mintedValues(["A", "B"], { A: "kept" }, mint)).toEqual({
+    assert.deepEqual(mintedValues(["A", "B"], { A: "kept" }, mint), {
       A: "kept",
       B: "new-1",
     });
-    expect(mintedValues(["A"], undefined, mint)).toEqual({ A: "new-2" });
-    expect(mintedValues([], undefined, mint)).toEqual({});
+    assert.deepEqual(mintedValues(["A"], undefined, mint), { A: "new-2" });
+    assert.deepEqual(mintedValues([], undefined, mint), {});
   });
 });
 
@@ -168,23 +173,28 @@ describe("the env file", () => {
       resources: [],
     });
     const names = entries.map((e) => `${e.source}:${e.name}`);
-    expect(names).toContain("minted:HMAC_KEY");
-    expect(names.indexOf("minted:HMAC_KEY")).toBe(
+    assert.ok(names.includes("minted:HMAC_KEY"));
+    assert.equal(
+      names.indexOf("minted:HMAC_KEY"),
       names.indexOf("secrets:STRIPE_KEY") + 1,
     );
-    expect(renderEnvFile(entries)).toContain(
-      "# --- minted ---\nHMAC_KEY='kept-value'",
+    assert.ok(
+      renderEnvFile(entries).includes(
+        "# --- minted ---\nHMAC_KEY='kept-value'",
+      ),
     );
-    expect(() =>
-      resolveEnv({
-        manifest,
-        plan,
-        secrets: { APP_SECRET: "a", STRIPE_KEY: "s" },
-        minted: {},
-        computed: [],
-        resources: [],
-      }),
-    ).toThrow("env.minted names HMAC_KEY but no value was made for it");
+    assert.throws(
+      () =>
+        resolveEnv({
+          manifest,
+          plan,
+          secrets: { APP_SECRET: "a", STRIPE_KEY: "s" },
+          minted: {},
+          computed: [],
+          resources: [],
+        }),
+      { message: /env\.minted names HMAC_KEY but no value was made for it/ },
+    );
   });
 });
 
@@ -210,12 +220,15 @@ describe("provisionPod with a minted secret", () => {
     const state = f.sshScripts.find((s) =>
       s.script.includes("pod-record-begin"),
     )!;
-    expect(state.script).toContain(`sed -n 's/^HMAC_KEY=//p' '${ENV}'`);
+    assert.ok(
+      state.script.includes(`sed -n 's/^HMAC_KEY=//p' '${ENV}'`),
+      state.script,
+    );
     const file = heredocFile(findScript(f, "pod-selected="), `${ENV}.tmp`);
     const m = /^HMAC_KEY='([^']+)'$/m.exec(file);
     // The fake host's minter answers a fixed canary; the engine's own makes 24 random bytes.
-    expect(m?.[1]).toBe(f.deps.mintToken());
-    expect(f.logs.join("\n")).not.toContain(m![1]!);
+    assert.equal(m?.[1], f.deps.mintToken());
+    assert.ok(!f.logs.join("\n").includes(m![1]!));
   });
 
   it("keeps the value the host holds: the next provision writes the same one", async () => {
@@ -224,7 +237,7 @@ describe("provisionPod with a minted secret", () => {
     });
     await provisionPod(podInputFor(f, { entries: entries() }), f.deps);
     const file = heredocFile(findScript(f, "pod-selected="), `${ENV}.tmp`);
-    expect(file).toContain("HMAC_KEY='kept-from-last-time'");
+    assert.ok(file.includes("HMAC_KEY='kept-from-last-time'"), file);
   });
 
   it("asks the host for nothing when no member mints", async () => {
@@ -233,6 +246,6 @@ describe("provisionPod with a minted secret", () => {
     const state = f.sshScripts.find((s) =>
       s.script.includes("pod-record-begin"),
     )!;
-    expect(state.script).not.toContain("minted=");
+    assert.ok(!state.script.includes("minted="), state.script);
   });
 });

@@ -13,7 +13,7 @@
 // A guest's token is marked as one when it is minted (src/auth/tokens.ts), and `authenticate` asks `guestAccessFor`
 // for every request that carries it, so every route that identifies its caller is closed to a guest by
 // default; the front gate (src/board/guest-gate.ts) answers the same way for the routes that do not.
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { peerSettings } from "../peers/config.ts";
 import { peerBoards } from "../peers/membership.ts";
 import { BOARD_NAME_PATTERN, parseBoardGuests } from "../shared/gate.ts";

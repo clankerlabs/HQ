@@ -36,7 +36,7 @@
       },
       {
         "rule": "hex-digest",
-        "path": "apps/gateway/test/broker.test.mjs",
+        "path": "apps/gateway/test/broker.test.ts",
         "reason": "SHA-256 digests of made-up secrets, the expected outputs of the broker's hashing in its test table."
       },
       {
@@ -380,13 +380,13 @@
       {
         "rule": "random-literal",
         "sha256": "74ffb8fa9b35ed0ee2022ff2ba43f6a2d43775bc32e7bbf258f60e508f9d0093",
-        "path": "packages/coordinator/test/status-osc.test.mjs",
+        "path": "packages/coordinator/test/status-osc.test.ts",
         "reason": "The base64 text of a status message inside a terminal escape sequence, in a coordinator test."
       },
       {
         "rule": "random-literal",
         "sha256": "fa1c6611f3244d2627daaa9c33556ba44fb5461ce3faa0103d37379035d94f82",
-        "path": "packages/coordinator/test/status-osc.test.mjs",
+        "path": "packages/coordinator/test/status-osc.test.ts",
         "reason": "The base64 text of a status message inside a terminal escape sequence, in a coordinator test."
       },
       {
@@ -440,7 +440,7 @@
       {
         "rule": "random-literal",
         "sha256": "46cb1a0f84c39a83db5baaedf0d1f0ce1d5df0c8dfa3929cb38692c37d8bcf13",
-        "path": "scripts/bump-antigravity-pin.mjs",
+        "path": "scripts/bump-antigravity-pin.ts",
         "reason": "The public address of a vendor's release-manifest service (a project number in its host name), read by the pin updater."
       },
       {

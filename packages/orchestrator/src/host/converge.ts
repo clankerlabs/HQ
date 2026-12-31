@@ -1,19 +1,19 @@
-import { FRONT_LABEL, TRAEFIK_CONTAINER } from "../container/front-network.js";
+import { FRONT_LABEL, TRAEFIK_CONTAINER } from "../container/front-network.ts";
 import {
   JOIN_NETWORK,
   sysboxRefusal,
   usernsProbe,
-} from "../runtime/compose/engine.js";
+} from "../runtime/compose/engine.ts";
 import {
   machineEgressScript,
   type ProvisionMachineEgress,
-} from "../container/machine-egress.js";
-import { usesPrivateNetwork } from "../providers/access/index.js";
-import { tailnetRemoval } from "../providers/ingress/tailnet.js";
-import type { ContainerEngineId, HostSpec } from "../schema/host.js";
-import { hostGatewayImage, hostImageSigner } from "../replica.js";
-import { isMachineImage } from "../schema/safe.js";
-import { SIGNED_IMAGE_FUNCTION, signedImageCall } from "./signed-images.js";
+} from "../container/machine-egress.ts";
+import { usesPrivateNetwork } from "../providers/access/index.ts";
+import { tailnetRemoval } from "../providers/ingress/tailnet.ts";
+import type { ContainerEngineId, HostSpec } from "../schema/host.ts";
+import { hostGatewayImage, hostImageSigner } from "../replica/replica.ts";
+import { isMachineImage } from "../schema/safe.ts";
+import { SIGNED_IMAGE_FUNCTION, signedImageCall } from "./signed-images.ts";
 import {
   GATEWAY_CLUSTER_BIND_VAR,
   gatewayAccessLog,
@@ -24,14 +24,14 @@ import {
   renderGatewayRoute,
   renderRemoteGatewayRoute,
   type GatewayEnv,
-} from "./gateway.js";
+} from "./gateway.ts";
 import {
   TOOLS_CONTAINERS,
   TOOLS_NAME_BEFORE,
   renderToolsSection,
   toolsNameGone,
   withToolsServices,
-} from "./tools.js";
+} from "./tools.ts";
 import {
   GATEWAY_APP_PORT,
   GATEWAY_CLUSTER_DEFAULT_PORT,
@@ -41,24 +41,24 @@ import {
   appHostname,
   appRoutedByTraefik,
   hostServesApp,
-} from "../schema/gateway-config.js";
-import { declaresComposeRuntime } from "../runtime/compose/names.js";
-import { ENGINE_SOURCES } from "../egress/sources.js";
-import { shellQuote } from "./shell.js";
+} from "../schema/gateway-config.ts";
+import { declaresComposeRuntime } from "../runtime/compose/names.ts";
+import { ENGINE_SOURCES } from "../egress/sources.ts";
+import { shellQuote } from "./shell.ts";
 import {
   CHECK_TAILSCALE_VERSION,
   UPDATE_TAILSCALE_TO_MINIMUM,
-} from "./apt-sources.js";
-import { renderHostFirewallSection } from "./host-firewall.js";
-import { ingressProvider } from "../providers/ingress/index.js";
-import { machineProvider } from "../providers/machine/index.js";
+} from "./apt-sources.ts";
+import { renderHostFirewallSection } from "./host-firewall.ts";
+import { ingressProvider } from "../providers/ingress/index.ts";
+import { machineProvider } from "../providers/machine/index.ts";
 import {
   ENGINE_IMAGE_LABEL,
   hostDir,
   hostUserns,
   tailscaleHostname,
   USERNS_BASE_PROBE,
-} from "./layout.js";
+} from "./layout.ts";
 
 /**
  * The idempotent SSH CONVERGE — everything about a host that is not its
@@ -484,11 +484,6 @@ ${EOF_MARK}
 cat > "$DIR/docker-compose.traefik.yml" <<'${EOF_MARK}'
 ${traefik.compose.replace(/\n$/, "")}
 ${EOF_MARK}
-# A Traefik started by \`docker run\` (an older cloud-init did) is not compose's
-# to recreate — evict it once, then compose owns it.
-if docker inspect traefik >/dev/null 2>&1 && [ -z "$(docker inspect traefik --format '{{ index .Config.Labels "com.docker.compose.project" }}')" ]; then
-  docker rm -f traefik >/dev/null
-fi
 ( cd "$DIR" && FACTORY_HOST_DIR="$DIR" docker compose -f docker-compose.traefik.yml up -d --remove-orphans )
 # Every project has its own network with Traefik as its one other endpoint; a
 # recreated Traefik has lost them, so it joins each again (none: nothing to do).
@@ -715,10 +710,12 @@ export function renderGatewaySection(input: {
   // is a result, not an exit: the staged copy is dropped and the running release is never touched.
   // An image built on this machine is never pulled: it is there, or the verb says how to make it.
   const machineImage = isMachineImage(hostGatewayImage(input.spec));
-  const signedGateway = signedImageCall(
-    `${hostGatewayImage(input.spec)}:${input.spec.gateway!.imageTag}`,
-    hostImageSigner(input.spec),
-  );
+  const signedGateway = machineImage
+    ? ""
+    : signedImageCall(
+        `${hostGatewayImage(input.spec)}:${input.spec.gateway!.imageTag}`,
+        hostImageSigner(input.spec),
+      );
   const pull = machineImage
     ? `if ! ( cd "$GW_NEXT" && docker image inspect "$(${compose} config --images gateway | head -n 1)" >/dev/null 2>&1 ); then
   GW_PULLED=no

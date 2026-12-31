@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { installFakeTmux } from "./helpers/fake-tmux.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { installFakeTmux } from "./helpers/fake-tmux.ts";
 
 /**
  * The first session of a pod (`workspaces`, the one ssh attaches to) opens in the HQ
@@ -10,11 +12,10 @@ import { installFakeTmux } from "./helpers/fake-tmux.js";
  * a fleet whose HQ is not one of its entries, or a path that is not a directory under the root.
  * Run through the REAL `factory-start` against the fake `tmux`, which logs every call.
  */
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const BIN = path.join(ROOT, "images", "bin");
 const STATE_LIB = path.join(ROOT, "images", "lib", "state.sh");
 const PATH_ = process.env.PATH ?? "/usr/bin:/bin";
-jest.setTimeout(60_000);
 
 const haveTools = ["bash", "jq", "flock"].every(
   (t) => spawnSync("sh", ["-c", `command -v ${t}`]).status === 0,
@@ -33,7 +34,7 @@ function sessions(
   make: string[] = ["hq", "api"],
   chat = false,
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-first-session-"));
+  const dir = tempDir("pod-first-session-");
   dirs.push(dir);
   const root = path.join(dir, "workspace");
   for (const n of make) fs.mkdirSync(path.join(root, n), { recursive: true });
@@ -90,7 +91,7 @@ function sessions(
       HOME: dir,
     },
   });
-  expect(r.status).toBe(0);
+  assert.equal(r.status, 0);
   const log = fs.readFileSync(path.join(tmux, "log"), "utf8");
   const out: Record<string, string> = {};
   for (const line of log.split("\n")) {
@@ -107,33 +108,34 @@ maybe("the first session of a pod", () => {
       slug: "acme/home",
       path: path.join(root, "hq"),
     }));
-    expect(made.workspaces).toBe("hq");
+    assert.equal(made.workspaces, "hq");
     // The member's own session is where it always was.
-    expect(made.api).toBe("api");
+    assert.equal(made.api, "api");
   });
 
   it("opens at the shared root when the record names no HQ (an older record, or an HQ outside the fleet)", () => {
-    expect(sessions(undefined).workspaces).toBe(".");
+    assert.equal(sessions(undefined).workspaces, ".");
   });
 
   it("opens at the shared root when the named HQ is not a directory there", () => {
-    expect(
+    assert.equal(
       sessions(
         (root) => ({ slug: "acme/gone", path: path.join(root, "gone") }),
         ["api"],
       ).workspaces,
-    ).toBe(".");
+      ".",
+    );
   });
 
   it("never opens outside the shared root, whatever the record says", () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "outside-"));
+    const outside = tempDir("outside-");
     dirs.push(outside);
     for (const p of [outside, "/", "../workspace-evil", ""]) {
       const made = sessions((root) => ({
         slug: "acme/x",
         path: p.startsWith("..") ? path.join(root, p) : p,
       }));
-      expect([p, made.workspaces]).toEqual([p, "."]);
+      assert.deepEqual([p, made.workspaces], [p, "."]);
     }
   });
 
@@ -145,8 +147,8 @@ maybe("the first session of a pod", () => {
     ) as Record<string, string> & { log: string };
     const line =
       made.log.split("\n").find((l) => l.includes("agent run")) ?? "";
-    expect(line).toMatch(/--hq '[^']*\/workspace\/hq'/);
-    expect(line).toMatch(/--cwd '[^']*\/workspace'/);
+    assert.match(line, /--hq '[^']*\/workspace\/hq'/);
+    assert.match(line, /--cwd '[^']*\/workspace'/);
   });
 
   it("starts the chat agent with no --hq when the record names none", () => {
@@ -156,7 +158,7 @@ maybe("the first session of a pod", () => {
     > & { log: string };
     const line =
       made.log.split("\n").find((l) => l.includes("agent run")) ?? "";
-    expect(line).toContain("--cwd");
-    expect(line).not.toContain("--hq");
+    assert.ok(line.includes("--cwd"), line);
+    assert.ok(!line.includes("--hq"), line);
   });
 });

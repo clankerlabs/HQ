@@ -1,23 +1,25 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
 import * as path from "node:path";
 import {
   AwsSecretsManager,
   defaultSecretsPrefix,
-} from "../src/providers/secrets/aws-secrets-manager.js";
-import { MissingSecretsError } from "../src/providers/secrets/types.js";
+} from "../src/providers/secrets/aws-secrets-manager.ts";
+import { MissingSecretsError } from "../src/providers/secrets/types.ts";
+import { openState } from "../src/host/state.ts";
+import { secretsProvider } from "../src/host/secrets.ts";
 import {
-  openState,
-  secretsProvider,
   secretsList,
   secretsRemove,
   secretsSet,
-  type HostEngineDeps,
-} from "../src/host/engine.js";
-import { clearOidcSessions } from "../src/providers/state/aws-oidc.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { run } from "../src/cli.js";
-import type { FetchLike } from "../src/providers/ingress/cloudflare-tunnel.js";
-import { fakeFetch, type Call, type Route } from "./helpers/fake-fetch.js";
-import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
+} from "../src/host/stored-secrets.ts";
+import type { HostEngineDeps } from "../src/host/deps.ts";
+import { clearOidcSessions } from "../src/providers/state/aws-oidc.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import { run } from "../src/cli.ts";
+import type { FetchLike } from "../src/providers/ingress/cloudflare-tunnel.ts";
+import { fakeFetch, type Call, type Route } from "./helpers/fake-fetch.ts";
+import { freshSpec, REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * `secrets.provider: aws-secrets-manager` against an in-memory Secrets Manager
@@ -122,33 +124,34 @@ describe("the aws-secrets-manager provider", () => {
       "hostSshPrivateKey",
       "hetznerToken",
     ]);
-    expect(got).toEqual({
+    assert.deepEqual(got, {
       hetznerToken: "tok-VALUE",
       // A multi-line value is stored as it is: no `b64:` wrapping.
       hostSshPrivateKey: "-----BEGIN\nline2\n-----END\n",
     });
-    expect(f.calls).toHaveLength(2);
+    assert.equal(f.calls.length, 2);
     const c = f.calls[0]!;
-    expect(c.url).toBe("https://secretsmanager.eu-west-1.amazonaws.com/");
-    expect(c.method).toBe("POST");
-    expect(c.headers["content-type"]).toBe("application/x-amz-json-1.1");
-    expect(c.headers["x-amz-security-token"]).toBe(CREDS.AWS_SESSION_TOKEN);
-    expect(c.headers["x-amz-date"]).toBe("20261203T100000Z");
-    expect(c.headers.authorization).toMatch(
+    assert.equal(c.url, "https://secretsmanager.eu-west-1.amazonaws.com/");
+    assert.equal(c.method, "POST");
+    assert.equal(c.headers["content-type"], "application/x-amz-json-1.1");
+    assert.equal(c.headers["x-amz-security-token"], CREDS.AWS_SESSION_TOKEN);
+    assert.equal(c.headers["x-amz-date"], "20261203T100000Z");
+    assert.match(
+      c.headers.authorization!,
       /^AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE0000000\/20261203\/eu-west-1\/secretsmanager\/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-amz-target, Signature=[0-9a-f]{64}$/,
     );
     // The key itself is never sent.
-    expect(JSON.stringify(c)).not.toContain(CREDS.AWS_SECRET_ACCESS_KEY);
+    assert.ok(!JSON.stringify(c).includes(CREDS.AWS_SECRET_ACCESS_KEY));
   });
 
   it("every missing name is ONE error naming all of them; any other refusal is the service's own", async () => {
     const store = new Map([["orchestrator/acme/a", "1"]]);
     const p = make(store, fakeFetch([secretsManager(store)]).fetch);
-    await expect(p.resolve(["a", "b", "c"])).rejects.toMatchObject({
+    await assert.rejects(p.resolve(["a", "b", "c"]), {
       name: "MissingSecretsError",
       missing: ["b", "c"],
     });
-    await expect(p.resolve(["b"])).rejects.toBeInstanceOf(MissingSecretsError);
+    await assert.rejects(p.resolve(["b"]), MissingSecretsError);
     const denied = make(
       store,
       fakeFetch([
@@ -161,16 +164,18 @@ describe("the aws-secrets-manager provider", () => {
         }),
       ]).fetch,
     );
-    await expect(denied.resolve(["a"])).rejects.toThrow(
-      "aws-secrets-manager GetSecretValue failed (AccessDeniedException: not authorized",
-    );
+    await assert.rejects(denied.resolve(["a"]), {
+      message:
+        /aws-secrets-manager GetSecretValue failed \(AccessDeniedException: not authorized/,
+    });
   });
 
   it("an empty value is a missing one, as in every other store", async () => {
     const store = new Map([["orchestrator/acme/a", ""]]);
-    await expect(
+    await assert.rejects(
       make(store, fakeFetch([secretsManager(store)]).fetch).resolve(["a"]),
-    ).rejects.toBeInstanceOf(MissingSecretsError);
+      MissingSecretsError,
+    );
   });
 
   it("set creates the secret and puts a new version on an existing one; the value is only in the request body", async () => {
@@ -178,21 +183,24 @@ describe("the aws-secrets-manager provider", () => {
     const f = fakeFetch([secretsManager(store)]);
     const p = make(store, f.fetch, { kmsKeyId: "alias/orchestrator" });
     await p.set("NAME__alice", "first");
-    expect(store.get("orchestrator/acme/NAME__alice")).toBe("first");
+    assert.equal(store.get("orchestrator/acme/NAME__alice"), "first");
     await p.set("NAME__alice", "second");
-    expect(store.get("orchestrator/acme/NAME__alice")).toBe("second");
-    expect(f.calls.map((c) => c.headers["x-amz-target"])).toEqual([
-      "secretsmanager.CreateSecret",
-      "secretsmanager.CreateSecret",
-      "secretsmanager.PutSecretValue",
-    ]);
-    expect(JSON.parse(f.calls[0]!.body!).KmsKeyId).toBe("alias/orchestrator");
-    expect(JSON.parse(f.calls[2]!.body!).KmsKeyId).toBeUndefined();
-    for (const c of f.calls)
-      expect(JSON.stringify({ ...c, body: undefined })).not.toContain("first");
-    await expect(p.set("has space", "x")).rejects.toThrow(
-      "cannot be stored in Secrets Manager",
+    assert.equal(store.get("orchestrator/acme/NAME__alice"), "second");
+    assert.deepEqual(
+      f.calls.map((c) => c.headers["x-amz-target"]),
+      [
+        "secretsmanager.CreateSecret",
+        "secretsmanager.CreateSecret",
+        "secretsmanager.PutSecretValue",
+      ],
     );
+    assert.equal(JSON.parse(f.calls[0]!.body!).KmsKeyId, "alias/orchestrator");
+    assert.equal(JSON.parse(f.calls[2]!.body!).KmsKeyId, undefined);
+    for (const c of f.calls)
+      assert.ok(!JSON.stringify({ ...c, body: undefined }).includes("first"));
+    await assert.rejects(p.set("has space", "x"), {
+      message: /cannot be stored in Secrets Manager/,
+    });
   });
 
   it("list pages to its end, shows names after the prefix only, and leaves out a deleted secret", async () => {
@@ -210,18 +218,19 @@ describe("the aws-secrets-manager provider", () => {
       }),
     ]);
     const names = await make(store, f.fetch).list();
-    expect(names).toEqual(["NAME__alice", "a", "b", "c", "d"]);
-    expect(f.calls.length).toBeGreaterThan(2);
+    assert.deepEqual(names, ["NAME__alice", "a", "b", "c", "d"]);
+    assert.ok(f.calls.length > 2);
     // No value is ever asked for.
-    expect(
+    assert.equal(
       f.calls.every((c) => c.headers["x-amz-target"]?.endsWith("ListSecrets")),
-    ).toBe(true);
+      true,
+    );
   });
 
   it("holds no credentials until a request needs them, and names what is missing", async () => {
     const p = make(new Map(), fakeFetch([]).fetch, { env: () => ({}) });
-    expect(p.describe()).toContain("orchestrator/acme/<NAME>");
-    await expect(p.list()).rejects.toThrow(/holds no AWS credentials/);
+    assert.ok(p.describe().includes("orchestrator/acme/<NAME>"));
+    await assert.rejects(p.list(), { message: /holds no AWS credentials/ });
   });
 
   it("goes to a stated endpoint (a mock, a private endpoint) and, without a session token, signs without one", async () => {
@@ -239,9 +248,9 @@ describe("the aws-secrets-manager provider", () => {
         AWS_ENDPOINT_URL: "https://mock.test/",
       }),
     });
-    await expect(p.resolve(["a"])).resolves.toEqual({ a: "1" });
-    expect(f.calls[0]!.url).toBe("https://mock.test/");
-    expect(f.calls[0]!.headers["x-amz-security-token"]).toBeUndefined();
+    assert.deepEqual(await p.resolve(["a"]), { a: "1" });
+    assert.equal(f.calls[0]!.url, "https://mock.test/");
+    assert.equal(f.calls[0]!.headers["x-amz-security-token"], undefined);
   });
 });
 
@@ -257,39 +266,43 @@ describe("the host spec", () => {
       provider: "aws-secrets-manager",
       awsSecretsManager: { region: "eu-west-1" },
     });
-    expect(r.success).toBe(true);
-    expect(defaultSecretsPrefix({ id: "acme-dev" })).toBe(
+    assert.equal(r.success, true);
+    assert.equal(
+      defaultSecretsPrefix({ id: "acme-dev" }),
       "orchestrator/acme-dev",
     );
   });
 
   it("refuses the provider without its block, the block on another provider, a bad region or prefix", () => {
-    expect(
-      messages(withSecrets({ provider: "aws-secrets-manager" })),
-    ).toContain("needs an `awsSecretsManager` block");
-    expect(
+    assert.ok(
+      messages(withSecrets({ provider: "aws-secrets-manager" })).includes(
+        "needs an `awsSecretsManager` block",
+      ),
+    );
+    assert.ok(
       messages(
         withSecrets({
           provider: "orchestrator",
           awsSecretsManager: { region: "eu-west-1" },
         }),
-      ),
-    ).toContain("belongs to `secrets.provider: aws-secrets-manager`");
-    expect(
+      ).includes("belongs to `secrets.provider: aws-secrets-manager`"),
+    );
+    assert.ok(
       messages(
         withSecrets({
           provider: "aws-secrets-manager",
           awsSecretsManager: { region: "nowhere" },
         }),
-      ),
-    ).toContain("an AWS region");
+      ).includes("an AWS region"),
+    );
     for (const prefix of ["/lead", "trail/", "has space", ""])
-      expect(
+      assert.equal(
         withSecrets({
           provider: "aws-secrets-manager",
           awsSecretsManager: { region: "eu-west-1", prefix },
         }).success,
-      ).toBe(false);
+        false,
+      );
   });
 
   it("`orchestrator validate` accepts the example host that holds no key", async () => {
@@ -304,10 +317,8 @@ describe("the host spec", () => {
       ],
       { out: (s) => out.push(s), err: (s) => out.push(s), env: {} },
     );
-    expect({ code, out: out.join("\n") }).toEqual({
-      code: 0,
-      out: expect.stringContaining("OK"),
-    });
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes("OK"), out.join("\n"));
   });
 });
 
@@ -374,13 +385,14 @@ describe("through the engine", () => {
     const store = new Map<string, string>();
     const { d, calls } = deps(store);
     await secretsSet(spec, "hetznerToken", "tok", d);
-    expect(store.get("acme/hosts/hetznerToken")).toBe("tok");
-    expect(await secretsList(spec, d)).toEqual(["hetznerToken"]);
+    assert.equal(store.get("acme/hosts/hetznerToken"), "tok");
+    assert.deepEqual(await secretsList(spec, d), ["hetznerToken"]);
     const smCall = calls.find((c) => c.url.includes("secretsmanager."))!;
-    expect(smCall.headers.authorization).toContain(
-      "Credential=ASIAROLESESSION000/",
+    assert.ok(
+      smCall.headers.authorization?.includes("Credential=ASIAROLESESSION000/"),
+      smCall.headers.authorization,
     );
-    expect(smCall.headers["x-amz-security-token"]).toBe("role-session-token");
+    assert.equal(smCall.headers["x-amz-security-token"], "role-session-token");
   });
 
   it("`secrets remove` deletes the secret at once", async () => {
@@ -390,7 +402,7 @@ describe("through the engine", () => {
     ]);
     const { d } = deps(store);
     await secretsRemove(spec, "OLD_KEY", "remove OLD_KEY", d);
-    expect([...store.keys()]).toEqual(["acme/hosts/x"]);
+    assert.deepEqual([...store.keys()], ["acme/hosts/x"]);
   });
 
   it("secretsProvider builds the provider the spec names", async () => {
@@ -398,7 +410,7 @@ describe("through the engine", () => {
     const { d } = deps(store);
     const state = await openState(spec, d);
     const p = secretsProvider(spec, d, state);
-    expect(p.kind).toBe("aws-secrets-manager");
-    await expect(p.resolve(["x"])).resolves.toEqual({ x: "1" });
+    assert.equal(p.kind, "aws-secrets-manager");
+    assert.deepEqual(await p.resolve(["x"]), { x: "1" });
   });
 });

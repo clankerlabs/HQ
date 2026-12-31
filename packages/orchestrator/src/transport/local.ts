@@ -1,6 +1,6 @@
 import * as os from "node:os";
-import { spawnScript, type SshRunner, type SshTarget } from "./ssh.js";
-import { withEngine } from "../runtime/compose/engine.js";
+import { spawnScript, type SshRunner, type SshTarget } from "./ssh.ts";
+import { withEngine } from "../runtime/compose/engine.ts";
 
 /**
  * The host transport for a host that IS this machine (transport `local`). It takes the same two calls

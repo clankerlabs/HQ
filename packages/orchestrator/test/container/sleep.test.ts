@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
-import { FleetSchema, type PodSleep } from "../../src/schema/fleet.js";
-import { podPaths } from "../../src/container/layout.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { FleetSchema, type PodSleep } from "../../src/schema/fleet.ts";
+import { podPaths } from "../../src/container/layout.ts";
 import {
   parseSleepReport,
   renderSleepReport,
@@ -17,10 +19,10 @@ import {
   sleepRefusal,
   sleepRemoveScript,
   wakeLine,
-} from "../../src/container/sleep.js";
-import { askPodSleep } from "../../src/container/verbs.js";
-import { freshSpec } from "../helpers/specs.js";
-import { containerFake, podInputFor } from "./helpers.js";
+} from "../../src/container/sleep.ts";
+import { askPodSleep } from "../../src/commands/container.ts";
+import { freshSpec } from "../helpers/specs.ts";
+import { containerFake, podInputFor } from "./helpers.ts";
 
 /**
  * `sync.sleep`: the host's own program (host/pod-sleep.sh) run for real, against a `docker` that answers from
@@ -28,7 +30,7 @@ import { containerFake, podInputFor } from "./helpers.js";
  * and not by the machine the test runs on.
  */
 
-const HOST_WAKE = path.resolve(__dirname, "../../host/pod-wake.py");
+const HOST_WAKE = path.resolve(import.meta.dirname, "../../host/pod-wake.py");
 
 const REPOS = [
   {
@@ -49,10 +51,11 @@ const problems = (over: Record<string, unknown>): string =>
 
 describe("sync.sleep in the fleet file", () => {
   it("is absent unless the fleet sets it, and then pods sleep, with no other setting", () => {
-    expect(
+    assert.equal(
       FleetSchema.parse({ version: 1, repos: REPOS }).sync.sleep,
-    ).toBeUndefined();
-    expect(sleepOf()).toEqual({
+      undefined,
+    );
+    assert.deepEqual(sleepOf(), {
       afterMinutes: 60,
       mode: "stop",
       wakeOnSsh: true,
@@ -63,16 +66,19 @@ describe("sync.sleep in the fleet file", () => {
   });
 
   it("refuses what could not work: a server that stops with nobody asleep, or before its own schedule", () => {
-    expect(problems({ stopServer: true, mode: "watch" })).toMatch(
+    assert.match(
+      problems({ stopServer: true, mode: "watch" }),
       /needs `mode: stop`/,
     );
-    expect(
+    assert.match(
       problems({ stopServer: true, mode: "stop", wake: { at: "08:30" } }),
-    ).toMatch(/a stopped one wakes nobody/);
-    expect(problems({ wake: { at: "8:30" } })).toMatch(/a time such as/);
-    expect(
+      /a stopped one wakes nobody/,
+    );
+    assert.match(problems({ wake: { at: "8:30" } }), /a time such as/);
+    assert.match(
       problems({ wake: { at: "08:30", timezone: "Mars/Base; rm" } }),
-    ).toMatch(/a time zone such as/);
+      /a time zone such as/,
+    );
   });
 });
 
@@ -95,33 +101,34 @@ describe("the scripts the engine sends", () => {
       wakeLine(paths, "dev-alice", "sync"),
     ]) {
       const r = spawnSync("sh", ["-n"], { input: script, encoding: "utf8" });
-      expect(r.stderr).toBe("");
-      expect(r.status).toBe(0);
+      assert.equal(r.stderr, "");
+      assert.equal(r.status, 0);
     }
     const text = sleepProgram(spec, sleep);
-    expect(text).toContain("SLEEP_AFTER=1800");
-    expect(text).toContain("SLEEP_MODE=stop");
-    expect(text).toContain("SLEEP_START='08:30'");
-    expect(text).toContain("SLEEP_SERVER=0");
+    assert.ok(text.includes("SLEEP_AFTER=1800"), text);
+    assert.ok(text.includes("SLEEP_MODE=stop"), text);
+    assert.ok(text.includes("SLEEP_START='08:30'"), text);
+    assert.ok(text.includes("SLEEP_SERVER=0"), text);
   });
 
   it("wakes every pod before the program goes", () => {
     const text = sleepRemoveScript(spec);
-    expect(text.indexOf(" off\n")).toBeGreaterThan(-1);
-    expect(text.indexOf(" off\n")).toBeLessThan(text.indexOf("rm -rf"));
+    assert.ok(text.indexOf(" off\n") > -1);
+    assert.ok(text.indexOf(" off\n") < text.indexOf("rm -rf"));
   });
 
   it("stops no server that is still billed when it is off", () => {
-    expect(
-      sleepRefusal(spec, sleepOf({ mode: "stop", stopServer: true })),
-    ).toMatch(/would not end its bill/);
-    expect(sleepRefusal(spec, sleepOf({ mode: "stop" }))).toBeUndefined();
+    assert.match(
+      sleepRefusal(spec, sleepOf({ mode: "stop", stopServer: true }))!,
+      /would not end its bill/,
+    );
+    assert.equal(sleepRefusal(spec, sleepOf({ mode: "stop" })), undefined);
   });
 
   it("reads the host's answer, and says why a pod did not move", () => {
     const line = (state: string) =>
       `${JSON.stringify({ pod: "dev-alice", user: "alice", state, now: 100, last: 40, why: "ssh", since: 0, keep: 0, log: ["t dev-alice: a verb is at work on it"] })}\n`;
-    expect(parseSleepReport(`noise\n${line("awake")}`)).toEqual([
+    assert.deepEqual(parseSleepReport(`noise\n${line("awake")}`), [
       {
         pod: "dev-alice",
         user: "alice",
@@ -133,15 +140,17 @@ describe("the scripts the engine sends", () => {
       },
     ]);
     const ask = { verb: "sleep" } as const;
-    expect(
+    assert.equal(
       podSleepAnswer(`pod-sleep=ok\n${line("asleep")}`, "dev-alice", ask).state,
-    ).toBe("asleep");
-    expect(() =>
-      podSleepAnswer(`pod-sleep=ok\n${line("awake")}`, "dev-alice", ask),
-    ).toThrow(/a verb is at work on it/);
-    expect(() => podSleepAnswer("pod-sleep=off\n", "dev-alice", ask)).toThrow(
-      /no `sync.sleep` in effect/,
+      "asleep",
     );
+    assert.throws(
+      () => podSleepAnswer(`pod-sleep=ok\n${line("awake")}`, "dev-alice", ask),
+      { message: /a verb is at work on it/ },
+    );
+    assert.throws(() => podSleepAnswer("pod-sleep=off\n", "dev-alice", ask), {
+      message: /no `sync.sleep` in effect/,
+    });
   });
 
   it("asks the pod's host without naming a repository: the pod sleeps as a whole", async () => {
@@ -149,9 +158,10 @@ describe("the scripts the engine sends", () => {
       sshHook: (script) =>
         script.includes("pod-sleep=ok") ? "pod-sleep=off\n" : undefined,
     });
-    await expect(
+    await assert.rejects(
       askPodSleep(podInputFor(f), f.deps, { verb: "sleep" }),
-    ).rejects.toThrow(/no `sync.sleep` in effect/);
+      { message: /no `sync.sleep` in effect/ },
+    );
   });
 });
 
@@ -187,7 +197,7 @@ onLinux("host/pod-sleep.sh", () => {
         SLEEP_SYS: at("sys"),
       },
     });
-    expect(r.stderr).toBe("");
+    assert.equal(r.stderr, "");
     return r;
   };
   const top = (rows: string[]) =>
@@ -221,7 +231,7 @@ onLinux("host/pod-sleep.sh", () => {
   const why = () => read(`sleep/state/${POD}.last`).trim().replace(/^\d+ /, "");
 
   beforeEach(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), "pod-sleep-"));
+    base = tempDir("pod-sleep-");
     write(
       `containers/${POD}/container.json`,
       JSON.stringify({
@@ -264,12 +274,10 @@ esac
 
   it("puts an idle pod to sleep: every container but `net` is stopped, none is removed", () => {
     run(["tick"]);
-    expect(asleep()).toBe(true);
-    expect(running()).toEqual([`${NET} net`]);
-    expect(read("calls")).not.toMatch(/ (rm|down|kill) /);
-    expect(read("sleep/log")).toMatch(
-      /dev-alice: asleep \(idle for 120 minutes/,
-    );
+    assert.equal(asleep(), true);
+    assert.deepEqual(running(), [`${NET} net`]);
+    assert.doesNotMatch(read("calls"), / (rm|down|kill) /);
+    assert.match(read("sleep/log"), /dev-alice: asleep \(idle for 120 minutes/);
   });
 
   it("the pod's own windows do not keep it awake: they look again every few seconds, for ever", () => {
@@ -289,7 +297,7 @@ esac
       "4451 4450 4451 6 node /opt/factory/coordinator agent run --harness codex --cwd /workspaces",
     ]);
     run(["tick"]);
-    expect(asleep()).toBe(true);
+    assert.equal(asleep(), true);
   });
 
   it("idle development servers, the pod's own checks and a port open to anybody do not keep it awake", () => {
@@ -304,16 +312,17 @@ esac
       "050012AC:0BB8 020012AC:D436 06",
     ]);
     run(["tick"]);
-    expect(asleep()).toBe(true);
+    assert.equal(asleep(), true);
   });
 
   it("only writes it down while it watches, and later says when the pod was next used", () => {
     run(["tick"], { mode: "watch" });
-    expect(running()).toHaveLength(2);
-    expect(read("sleep/log")).toMatch(/would sleep now \(watching only\)/);
+    assert.equal(running().length, 2);
+    assert.match(read("sleep/log"), /would sleep now \(watching only\)/);
     top(["4300 4242 -1 5 sshd-session: dev@pts/0"]);
     run(["tick"], { mode: "watch" });
-    expect(read("sleep/log")).toMatch(
+    assert.match(
+      read("sleep/log"),
       /in use again 0 minutes after it would have slept \(ssh\)/,
     );
   });
@@ -402,13 +411,14 @@ esac
       /^started$/,
     ],
   ];
-  it.each(busy)("stays awake while %s", (_name, make, reason) => {
-    make();
-    run(["tick"]);
-    expect(asleep()).toBe(false);
-    expect(running()).toHaveLength(2);
-    expect(why()).toMatch(reason);
-  });
+  for (const [name, make, reason] of busy)
+    it(`stays awake while ${name}`, () => {
+      make();
+      run(["tick"]);
+      assert.equal(asleep(), false);
+      assert.equal(running().length, 2);
+      assert.match(why(), reason);
+    });
 
   it("is not held for good by a prompt left open, or by a server started days ago", () => {
     top([
@@ -417,18 +427,18 @@ esac
       "4500 4401 4500 80000 node server.js",
     ]);
     run(["tick"]);
-    expect(asleep()).toBe(true);
+    assert.equal(asleep(), true);
   });
 
   it("does not sleep before its time, nor while its owner keeps it awake", () => {
     seen(60, 1_000_000, 5_000, 3500);
     run(["tick"]);
-    expect(asleep()).toBe(false);
+    assert.equal(asleep(), false);
     seen(60, 1_000_000, 5_000, 7200);
     run(["keep", POD, "3600"]);
     run(["tick"]);
-    expect(asleep()).toBe(false);
-    expect(why()).toMatch(/^kept awake until/);
+    assert.equal(asleep(), false);
+    assert.match(why(), /^kept awake until/);
   });
 
   it("does not touch a pod a verb is working on", () => {
@@ -446,33 +456,31 @@ esac
         },
       },
     );
-    expect(r.error).toBeUndefined();
-    expect(asleep()).toBe(false);
-    expect(read("sleep/log")).toMatch(/a verb is at work on it/);
+    assert.equal(r.error, undefined);
+    assert.equal(asleep(), false);
+    assert.match(read("sleep/log"), /a verb is at work on it/);
   });
 
   it("wakes with what it had, and a pod that was closed is never woken", () => {
     run(["sleep", POD]);
-    expect(running()).toHaveLength(1);
+    assert.equal(running().length, 1);
     run(["wake", POD, "sync"]);
-    expect(running()).toHaveLength(2);
-    expect(asleep()).toBe(false);
+    assert.equal(running().length, 2);
+    assert.equal(asleep(), false);
     // `offboard: close`: the close releases the sleep and stops `net` too.
     run(["sleep", POD]);
     run(["release", POD]);
     write("up", "");
     run(["tick"]);
     run(["wake", POD, "schedule"]);
-    expect(running()).toEqual([]);
+    assert.deepEqual(running(), []);
   });
 
   it("keeps a pod awake that could not be stopped whole", () => {
     write("stop-fails", "1");
     run(["tick"]);
-    expect(asleep()).toBe(false);
-    expect(read("sleep/log")).toMatch(
-      /could not be stopped, so it stays awake/,
-    );
+    assert.equal(asleep(), false);
+    assert.match(read("sleep/log"), /could not be stopped, so it stays awake/);
   });
 
   it("says when an awake pod goes to sleep, kept awake or not, and not where it only watches", () => {
@@ -482,10 +490,10 @@ esac
       Date.parse(
         parseSleepReport(run(["report"], over).stdout)[0]!.sleepsAt ?? "",
       ) / 1000;
-    expect(Math.abs(at_() - (now - 600 + 3600))).toBeLessThan(5);
+    assert.ok(Math.abs(at_() - (now - 600 + 3600)) < 5);
     run(["keep", POD, "14400"]);
-    expect(Math.abs(at_() - (now + 14400))).toBeLessThan(5);
-    expect(at_({ mode: "watch" })).toBeNaN();
+    assert.ok(Math.abs(at_() - (now + 14400)) < 5);
+    assert.equal(at_({ mode: "watch" }), NaN);
   });
 
   it("says what held an awake pod lately, by kind, and forgets what is older than the idle time", () => {
@@ -502,15 +510,14 @@ esac
     top(["4300 4242 -1 5000 sshd: dev@pts/0"]);
     run(["tick"]);
     const pods = parseSleepReport(run(["report"]).stdout);
-    expect(pods[0]!.uses).toEqual([
+    assert.deepEqual(pods[0]!.uses, [
       { looks: 2, why: "cpu: 9% of one processor" },
       { looks: 1, why: "job: pnpm" },
       { looks: 1, why: "ssh" },
     ]);
-    expect(read(`sleep/state/${POD}.uses`).trim().split("\n")).toHaveLength(4);
-    expect(
+    assert.equal(read(`sleep/state/${POD}.uses`).trim().split("\n").length, 4);
+    assert.match(
       renderSleepReport({ host: "dev-host", installed: true, pods }),
-    ).toMatch(
       /in use lately, by the minute: 2 × cpu: 9% of one processor; 1 × job/,
     );
   });
@@ -542,17 +549,18 @@ esac
     ] as const) {
       answers(body, code);
       run(["tick"]);
-      expect(asleep()).toBe(true);
+      assert.equal(asleep(), true);
     }
     answers('{"ago_s":30}');
     run(["tick"], { wakeOnMessage: false });
-    expect(asleep()).toBe(true);
+    assert.equal(asleep(), true);
     run(["tick"]);
-    expect(asleep()).toBe(false);
-    expect(why()).toBe("woken: a message to its agent");
-    expect(read("curl-args")).toContain("https://gw.example/broker/asked");
-    expect(read("curl-args")).not.toContain("c4p");
-    expect(read("curl-config")).toBe(
+    assert.equal(asleep(), false);
+    assert.equal(why(), "woken: a message to its agent");
+    assert.ok(read("curl-args").includes("https://gw.example/broker/asked"));
+    assert.ok(!read("curl-args").includes("c4p"));
+    assert.equal(
+      read("curl-config"),
       'header = "authorization: Bearer c4p"\nheader = "x-factory-subject: github:7"\nheader = "x-factory-repos: acme/web"\nheader = "x-factory-expiry: 99.ab"\n',
     );
   });
@@ -561,17 +569,17 @@ esac
     seen(60, 1_000_000, 5_000, 3000);
     const before = read(`sleep/state/${POD}.last`);
     run(["release", POD]);
-    expect(read(`sleep/state/${POD}.last`)).toBe(before);
+    assert.equal(read(`sleep/state/${POD}.last`), before);
     run(["sleep", POD]);
     run(["release", POD]);
-    expect(asleep()).toBe(false);
-    expect(why()).toBe("started");
+    assert.equal(asleep(), false);
+    assert.equal(why(), "started");
   });
 
   it("wakes every pod when the fleet stops asking for sleep", () => {
     run(["sleep", POD]);
     run(["off"]);
-    expect(running()).toHaveLength(2);
+    assert.equal(running().length, 2);
   });
 
   it("wakes on the schedule once a day, and only on its days", () => {
@@ -583,12 +591,12 @@ esac
     run(["tick"], {
       wake: { at: hhmm, days: days.filter((d) => d !== today) },
     });
-    expect(asleep()).toBe(true);
+    assert.equal(asleep(), true);
     run(["tick"], { wake: { at: hhmm, days: [today] } });
-    expect(asleep()).toBe(false);
+    assert.equal(asleep(), false);
     run(["sleep", POD]);
     run(["tick"], { wake: { at: hhmm, days: [today] } });
-    expect(asleep()).toBe(true);
+    assert.equal(asleep(), true);
   });
 });
 
@@ -624,7 +632,7 @@ describe("host/pod-wake.py", () => {
   const PAGE = { accept: "text/html,*/*", "sec-fetch-mode": "navigate" };
 
   beforeEach(async () => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), "pod-wake-"));
+    base = tempDir("pod-wake-");
     const probe = net.createServer();
     port = await new Promise<number>((r) =>
       probe.listen(0, "127.0.0.1", () =>
@@ -671,8 +679,8 @@ describe("host/pod-wake.py", () => {
   it("a page a person opens wakes the pod, and is served by it", async () => {
     await listen("web");
     const r = await get("/docs?a=1", { ...PAGE, "sec-fetch-user": "?1" });
-    expect(r.body).toBe("app /docs?a=1");
-    expect(woken()).toBe("wake dev-alice web");
+    assert.equal(r.body, "app /docs?a=1");
+    assert.equal(woken(), "wake dev-alice web");
   });
 
   it("a tab left open does not: it says the pod is asleep, and its link wakes it and leaves no trace in the address", async () => {
@@ -681,21 +689,21 @@ describe("host/pod-wake.py", () => {
       accept: "*/*",
       "sec-fetch-mode": "no-cors",
     });
-    expect([asset.status, asset.body]).toEqual([503, ""]);
+    assert.deepEqual([asset.status, asset.body], [503, ""]);
     const page = await get('/docs?a=1&b="><script>', PAGE);
-    expect(page.status).toBe(503);
-    expect(page.body).toContain("This workspace is asleep");
-    expect(page.body).not.toContain("<script>");
-    expect(woken()).toBe("");
+    assert.equal(page.status, 503);
+    assert.ok(page.body.includes("This workspace is asleep"), page.body);
+    assert.ok(!page.body.includes("<script>"), page.body);
+    assert.equal(woken(), "");
     const link = await get("/docs?a=1&hq-wake", PAGE);
-    expect([link.status, link.headers.location]).toEqual([303, "/docs?a=1"]);
-    expect(woken()).toBe("wake dev-alice web");
-    expect((await get("/docs?a=1", PAGE)).body).toBe("app /docs?a=1");
+    assert.deepEqual([link.status, link.headers.location], [303, "/docs?a=1"]);
+    assert.equal(woken(), "wake dev-alice web");
+    assert.equal((await get("/docs?a=1", PAGE)).body, "app /docs?a=1");
   });
 
   it("any connection to an ssh port does, whatever it says", async () => {
     await listen("ssh");
-    expect((await get("/", {})).body).toBe("app /");
-    expect(woken()).toBe("wake dev-alice ssh");
+    assert.equal((await get("/", {})).body, "app /");
+    assert.equal(woken(), "wake dev-alice ssh");
   });
 });

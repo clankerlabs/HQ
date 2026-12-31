@@ -1,12 +1,12 @@
-import { OrchestratorSecrets } from "./secrets.js";
-import type { StateBackend } from "../providers/state/types.js";
-import { InfraDriver, type InfraIo } from "./driver.js";
-import { prepareInert, workdirFor } from "./workdir.js";
+import { OrchestratorSecrets } from "./secrets.ts";
+import type { StateBackend } from "../providers/state/types.ts";
+import { InfraDriver, type InfraIo } from "./driver.ts";
+import { prepareInert, workdirFor } from "./workdir.ts";
 
-export { assertStateOutlivesRun, stateFor } from "./state.js";
-export { OrchestratorSecrets } from "./secrets.js";
-export { orchestratorAutomation, rootOutputs } from "./automation.js";
-export { InfraDriver } from "./driver.js";
+export { assertStateOutlivesRun, stateFor } from "./state.ts";
+export { OrchestratorSecrets } from "./secrets.ts";
+export { orchestratorAutomation, rootOutputs } from "./automation.ts";
+export { InfraDriver } from "./driver.ts";
 export interface InfraHandleOptions {
   io?: InfraIo;
   fetch?: typeof fetch;

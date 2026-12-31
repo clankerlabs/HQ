@@ -1,12 +1,12 @@
-import type { HostSpec } from "../../schema/host.js";
-import { shellQuote } from "../../host/shell.js";
+import type { HostSpec } from "../../schema/host.ts";
+import { shellQuote } from "../../host/shell.ts";
 import {
   CADDY_CONTAINER,
   CADDY_FLAGS,
   CADDY_IMAGE_PINNED,
   hostUserns,
-} from "../../host/layout.js";
-import { TRAEFIK_CONTAINER } from "../../container/front-network.js";
+} from "../../host/layout.ts";
+import { TRAEFIK_CONTAINER } from "../../container/front-network.ts";
 
 /**
  * `ingress.provider: caddy-direct` — the host terminates TLS itself, with Caddy

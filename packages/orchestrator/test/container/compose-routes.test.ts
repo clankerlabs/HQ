@@ -1,17 +1,20 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as yaml from "yaml";
-import { planContainer } from "../../src/plan.js";
-import { VOLUME_KEYS } from "../../src/pod/names.js";
+import { planContainer } from "../../src/plan/plan.ts";
+import { VOLUME_KEYS } from "../../src/pod/names.ts";
 import {
   composeDocument,
   podComposeDocument,
   renderCompose,
   renderPodCompose,
-} from "../helpers/compose.js";
-import { podLockMountPath, POD_NET_IMAGE } from "../../src/pod/build.js";
-import { portAuth } from "../../src/pod/routes.js";
-import { containerName } from "../../src/runtime/compose/render.js";
+} from "../helpers/compose.ts";
+import { podLockMountPath, POD_NET_IMAGE } from "../../src/pod/build.ts";
+import { portAuth } from "../../src/pod/routes.ts";
+import { containerName } from "../../src/runtime/compose/render.ts";
 import {
   AUTH_ROUTER_PRIORITY,
   pathRule,
@@ -22,17 +25,17 @@ import {
   renderRoutes,
   routesDocument,
   type TraefikDocument,
-} from "../../src/container/routes.js";
+} from "../../src/container/routes.ts";
 import {
   containerPaths,
   concurrencyKey,
   podPaths,
-} from "../../src/container/layout.js";
-import { RESERVED_ENV } from "../../src/schema/container-config.js";
-import { alicePod } from "../helpers/alice-pod.js";
-import { loadInput } from "./helpers.js";
+} from "../../src/container/layout.ts";
+import { RESERVED_ENV } from "../../src/schema/container-config.ts";
+import { alicePod } from "../helpers/alice-pod.ts";
+import { loadInput } from "./helpers.ts";
 
-const GOLDEN_DIR = path.join(__dirname, "..", "fixtures", "golden");
+const GOLDEN_DIR = path.join(import.meta.dirname, "..", "fixtures", "golden");
 
 type Service = Record<string, unknown> & {
   volumes?: string[];
@@ -78,19 +81,19 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
       >;
       volumes: Record<string, unknown>;
     };
-    expect(doc.name).toBe("dev-alice");
-    expect(Object.keys(doc.services)).toEqual(["app"]);
-    expect(containerName(plan.project)).toBe("dev-alice-app-1");
-    expect(Object.keys(doc.volumes)).toEqual([
+    assert.equal(doc.name, "dev-alice");
+    assert.deepEqual(Object.keys(doc.services), ["app"]);
+    assert.equal(containerName(plan.project), "dev-alice-app-1");
+    assert.deepEqual(Object.keys(doc.volumes), [
       "repo-data",
       "postgres-data",
       "tailscale-state",
       "ssh-keys",
       "docker-data",
     ]);
-    expect(Object.keys(doc.volumes)).toEqual([...VOLUME_KEYS]);
+    assert.deepEqual(Object.keys(doc.volumes), [...VOLUME_KEYS]);
     // Mounted where the legacy compose mounted them (repo.path, PGDATA parent, tailscale state, ~/.ssh, inner docker).
-    expect(doc.services.app!.volumes).toEqual([
+    assert.deepEqual(doc.services.app!.volumes, [
       "repo-data:/home/developer/acme-app",
       "postgres-data:/var/lib/postgresql",
       "tailscale-state:/var/lib/tailscale",
@@ -99,14 +102,14 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
       "/opt/factory/containers/dev-alice/manifest.json:/opt/factory/manifest.json:ro",
       "/opt/factory/containers/dev-alice/env:/opt/factory/env:ro",
     ]);
-    expect(doc.services.app!.networks).toEqual(["front"]);
+    assert.deepEqual(doc.services.app!.networks, ["front"]);
   });
 
   it("{user}-{repo} project for the multi-repo default", async () => {
     const input = await loadInput("minimal", "bob");
     const plan = planContainer(input.manifest, input.spec, "bob", input.zone);
-    expect(plan.project).toBe("bob-widgets");
-    expect(containerName(plan.project)).toBe("bob-widgets-app-1");
+    assert.equal(plan.project, "bob-widgets");
+    assert.equal(containerName(plan.project), "bob-widgets-app-1");
   });
 
   it("environment is FACTORY_MANIFEST + FACTORY_ENV_FILE + `${NAME:-}` for each reserved name — nothing from env.*", async () => {
@@ -122,7 +125,7 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
         "FACTORY_BROKER_SECRET",
       ],
     }) as { services: { app: { environment: Record<string, string> } } };
-    expect(doc.services.app.environment).toEqual({
+    assert.deepEqual(doc.services.app.environment, {
       FACTORY_MANIFEST: "/opt/factory/manifest.json",
       FACTORY_ENV_FILE: "/opt/factory/env",
       FACTORY_SUDO: "setup",
@@ -130,14 +133,16 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
       TAILSCALE_AUTH_KEY: "${TAILSCALE_AUTH_KEY:-}",
       FACTORY_BROKER_SECRET: "${FACTORY_BROKER_SECRET:-}",
     });
-    expect(() =>
-      composeDocument({
-        manifest: input.manifest,
-        plan,
-        containerDir: "/x",
-        reservedNames: ["APP_SECRET"],
-      }),
-    ).toThrow("`APP_SECRET` is not a reserved name");
+    assert.throws(
+      () =>
+        composeDocument({
+          manifest: input.manifest,
+          plan,
+          containerDir: "/x",
+          reservedNames: ["APP_SECRET"],
+        }),
+      { message: /`APP_SECRET` is not a reserved name/ },
+    );
   });
 
   it("image.ref wins over image.base; runtime only when given; the YAML round-trips and interpolation survives quoting", async () => {
@@ -150,20 +155,24 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
       runtime: "sysbox-runc",
       reservedNames: ["FACTORY_USER"],
     });
-    expect(text.startsWith("# docker-compose.dev-alice.yml — GENERATED")).toBe(
+    assert.equal(
+      text.startsWith("# docker-compose.dev-alice.yml — GENERATED"),
       true,
     );
     const doc = yaml.parse(text);
-    expect(doc.services.app.image).toBe("ghcr.io/acme/acme-app:factory");
-    expect(doc.services.app.runtime).toBe("sysbox-runc");
-    expect(doc.services.app.pull_policy).toBe("always");
-    expect(doc.services.app.restart).toBe("unless-stopped");
-    expect(doc.services.app.cap_add).toEqual(["NET_ADMIN"]);
-    expect(doc.services.app.devices).toEqual(["/dev/net/tun:/dev/net/tun"]);
-    expect(doc.services.app.environment.FACTORY_USER).toBe("${FACTORY_USER:-}");
+    assert.equal(doc.services.app.image, "ghcr.io/acme/acme-app:factory");
+    assert.equal(doc.services.app.runtime, "sysbox-runc");
+    assert.equal(doc.services.app.pull_policy, "always");
+    assert.equal(doc.services.app.restart, "unless-stopped");
+    assert.deepEqual(doc.services.app.cap_add, ["NET_ADMIN"]);
+    assert.deepEqual(doc.services.app.devices, ["/dev/net/tun:/dev/net/tun"]);
+    assert.equal(
+      doc.services.app.environment.FACTORY_USER,
+      "${FACTORY_USER:-}",
+    );
     // The container's OWN network, labelled so a converge finds it; never the
     // shared bridge the proxy and the gateway are on.
-    expect(doc.networks).toEqual({
+    assert.deepEqual(doc.networks, {
       front: {
         name: "dev-alice-front",
         labels: { "replicator.front": "1" },
@@ -185,8 +194,8 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
         reservedNames: [],
       }),
     );
-    expect(mdoc.services.app.image).toBe("ghcr.io/clankerlabs/factory-base:4");
-    expect(mdoc.services.app.runtime).toBeUndefined();
+    assert.equal(mdoc.services.app.image, "ghcr.io/clankerlabs/factory-base:5");
+    assert.equal(mdoc.services.app.runtime, undefined);
   });
 });
 
@@ -195,30 +204,31 @@ describe("generated Traefik routes", () => {
     const input = await loadInput("engineer", "alice");
     const plan = planContainer(input.manifest, input.spec, "alice", input.zone);
     const doc = routesDocument(input.manifest, plan);
-    expect(Object.keys(doc.http.routers)).toEqual([
+    assert.deepEqual(Object.keys(doc.http.routers), [
       "dev-alice",
       "dev-alice-cn-auth",
       "dev-alice-expo-paths",
       "dev-alice-marketplace",
       "dev-alice-marketplace-cn-auth",
     ]);
-    expect(doc.http.routers["dev-alice"]).toEqual({
+    assert.deepEqual(doc.http.routers["dev-alice"], {
       rule: "Host(`dev-alice.acme.example`)",
       entryPoints: ["web"],
       middlewares: ["pod-auth@file"],
       service: "dev-alice-svc",
     });
-    expect(doc.http.routers["dev-alice-expo-paths"]).toEqual({
+    assert.deepEqual(doc.http.routers["dev-alice-expo-paths"], {
       rule: "Host(`dev-alice.acme.example`) && (PathPrefix(`/_expo`) || PathPrefix(`/assets`) || PathPrefix(`/hot`) || PathRegexp(`\\.(bundle|map)$`))",
       priority: 100,
       entryPoints: ["web"],
       middlewares: ["pod-auth@file"],
       service: "dev-alice-expo-paths-svc",
     });
-    expect(doc.http.routers["dev-alice-marketplace"]!.rule).toBe(
+    assert.equal(
+      doc.http.routers["dev-alice-marketplace"]!.rule,
       "Host(`marketplace-dev-alice.acme.example`)",
     );
-    expect(doc.http.services).toEqual({
+    assert.deepEqual(doc.http.services, {
       "dev-alice-svc": {
         loadBalancer: { servers: [{ url: "http://dev-alice-app-1:5000" }] },
       },
@@ -230,35 +240,41 @@ describe("generated Traefik routes", () => {
       },
     });
     // The private executor port (3000) is nowhere.
-    expect(JSON.stringify(doc)).not.toContain(":3000");
-    expect(JSON.stringify(doc)).not.toContain("executor");
+    assert.ok(!JSON.stringify(doc).includes(":3000"));
+    assert.ok(!JSON.stringify(doc).includes("executor"));
     // No TLS anywhere: the tunnel terminates it (web entrypoint only).
-    expect(JSON.stringify(doc)).not.toMatch(/tls|certresolver|websecure/);
+    assert.doesNotMatch(JSON.stringify(doc), /tls|certresolver|websecure/);
   });
 
   it("the rendered YAML parses back to the same document, and the rule keeps its backslash", async () => {
     const input = await loadInput("engineer", "alice");
     const plan = planContainer(input.manifest, input.spec, "alice", input.zone);
     const text = renderRoutes(input.manifest, plan);
-    expect(text.startsWith("# dev-alice.yml — Traefik routes for alice")).toBe(
+    assert.equal(
+      text.startsWith("# dev-alice.yml — Traefik routes for alice"),
       true,
     );
-    expect(yaml.parse(text)).toEqual(routesDocument(input.manifest, plan));
-    expect(
-      yaml.parse(text).http.routers["dev-alice-expo-paths"].rule,
-    ).toContain("PathRegexp(`\\.(bundle|map)$`)");
+    assert.deepEqual(yaml.parse(text), routesDocument(input.manifest, plan));
+    assert.ok(
+      yaml
+        .parse(text)
+        .http.routers[
+          "dev-alice-expo-paths"
+        ].rule.includes("PathRegexp(`\\.(bundle|map)$`)"),
+    );
   });
 
   it("pathRule composes prefixes then regexps", () => {
-    expect(
+    assert.equal(
       pathRule("h.example", { pathPrefixes: ["/a"], pathRegexps: ["x$"] }),
-    ).toBe("Host(`h.example`) && (PathPrefix(`/a`) || PathRegexp(`x$`))");
+      "Host(`h.example`) && (PathPrefix(`/a`) || PathRegexp(`x$`))",
+    );
   });
 
   it("publicHostnames is the DNS record set: default + each public subdomain, once, no private, no path duplicate", async () => {
     const input = await loadInput("engineer", "alice");
     const plan = planContainer(input.manifest, input.spec, "alice", input.zone);
-    expect(publicHostnames(plan)).toEqual([
+    assert.deepEqual(publicHostnames(plan), [
       "dev-alice.acme.example",
       "marketplace-dev-alice.acme.example",
     ]);
@@ -268,7 +284,7 @@ describe("generated Traefik routes", () => {
 describe("host layout for a container", () => {
   it("every file under ${hostDir}/containers/<project>, the route in dynamic/, the lock beside them; the concurrency key is container:{host}:{user}:{repo}", async () => {
     const input = await loadInput("engineer", "alice");
-    expect(containerPaths(input.spec, "dev-alice")).toEqual({
+    assert.deepEqual(containerPaths(input.spec, "dev-alice"), {
       dir: "/opt/factory/containers/dev-alice",
       compose: "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml",
       manifest: "/opt/factory/containers/dev-alice/manifest.json",
@@ -279,7 +295,8 @@ describe("host layout for a container", () => {
       routes: "/opt/factory/dynamic/dev-alice.yml",
       lock: "/opt/factory/containers/.dev-alice.lock",
     });
-    expect(concurrencyKey("acme-hel1", "alice", "acme-app")).toBe(
+    assert.equal(
+      concurrencyKey("acme-hel1", "alice", "acme-app"),
       "container:acme-hel1:alice:acme-app",
     );
   });
@@ -287,43 +304,53 @@ describe("host layout for a container", () => {
   it("a POD's files: the legacy project dir + lock, net.env, routes/<svc>.yml per member, <svc>/{manifest.json,env,compose.env,redis.env}, the .tmp beside the ONE loaded file; the pod mutex has no repo", async () => {
     const input = await loadInput("engineer", "alice");
     const p = podPaths(input.spec, "dev-alice");
-    expect({ ...p, member: undefined, egress: undefined }).toEqual({
-      dir: "/opt/factory/containers/dev-alice",
-      compose: "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml",
-      record: "/opt/factory/containers/dev-alice/container.json",
-      egressSlots: "/opt/factory/egress-slots",
-      lock: "/opt/factory/containers/.dev-alice.lock",
-      netEnv: "/opt/factory/containers/dev-alice/net.env",
-      routesDir: "/opt/factory/containers/dev-alice/routes",
-      sleep: {
-        script: "/opt/factory/sleep/pod-sleep.sh",
-        asleep: "/opt/factory/sleep/state/dev-alice.asleep",
+    assert.deepEqual(
+      { ...p, member: undefined, egress: undefined },
+      {
+        dir: "/opt/factory/containers/dev-alice",
+        compose:
+          "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml",
+        record: "/opt/factory/containers/dev-alice/container.json",
+        egressSlots: "/opt/factory/egress-slots",
+        lock: "/opt/factory/containers/.dev-alice.lock",
+        netEnv: "/opt/factory/containers/dev-alice/net.env",
+        routesDir: "/opt/factory/containers/dev-alice/routes",
+        sleep: {
+          script: "/opt/factory/sleep/pod-sleep.sh",
+          asleep: "/opt/factory/sleep/state/dev-alice.asleep",
+        },
+        dynamicDir: "/opt/factory/dynamic",
+        routesTmp: "/opt/factory/dynamic/.dev-alice.yml.tmp",
+        routes: "/opt/factory/dynamic/dev-alice.yml",
+        member: undefined,
+        egress: undefined,
       },
-      dynamicDir: "/opt/factory/dynamic",
-      routesTmp: "/opt/factory/dynamic/.dev-alice.yml.tmp",
-      routes: "/opt/factory/dynamic/dev-alice.yml",
-      member: undefined,
-      egress: undefined,
-    });
-    expect({ ...p.egress, secret: undefined, fallback: undefined }).toEqual({
-      dir: "/opt/factory/containers/dev-alice/_egress",
-      config: "/opt/factory/containers/dev-alice/_egress/proxy.yaml",
-      caCert: "/opt/factory/containers/dev-alice/_egress/ca.crt",
-      caKey: "/opt/factory/containers/dev-alice/_egress/ca.key",
-      secretsDir: "/opt/factory/containers/dev-alice/_egress/secrets",
-      secret: undefined,
-      managementEnv: "/opt/factory/containers/dev-alice/_egress/management.env",
-      connectMap: "/opt/factory/containers/dev-alice/_egress/connect.json",
-      fallbackDir: "/opt/factory/containers/dev-alice/_egress/fallback",
-      fallback: undefined,
-    });
-    expect(p.egress.secret("NPM_TOKEN")).toBe(
+    );
+    assert.deepEqual(
+      { ...p.egress, secret: undefined, fallback: undefined },
+      {
+        dir: "/opt/factory/containers/dev-alice/_egress",
+        config: "/opt/factory/containers/dev-alice/_egress/proxy.yaml",
+        caCert: "/opt/factory/containers/dev-alice/_egress/ca.crt",
+        caKey: "/opt/factory/containers/dev-alice/_egress/ca.key",
+        secretsDir: "/opt/factory/containers/dev-alice/_egress/secrets",
+        secret: undefined,
+        managementEnv:
+          "/opt/factory/containers/dev-alice/_egress/management.env",
+        connectMap: "/opt/factory/containers/dev-alice/_egress/connect.json",
+        fallbackDir: "/opt/factory/containers/dev-alice/_egress/fallback",
+        fallback: undefined,
+      },
+    );
+    assert.equal(
+      p.egress.secret("NPM_TOKEN"),
       "/opt/factory/containers/dev-alice/_egress/secrets/NPM_TOKEN",
     );
-    expect(p.egress.fallback("NPM_TOKEN")).toBe(
+    assert.equal(
+      p.egress.fallback("NPM_TOKEN"),
       "/opt/factory/containers/dev-alice/_egress/fallback/NPM_TOKEN",
     );
-    expect(p.member("web")).toEqual({
+    assert.deepEqual(p.member("web"), {
       dir: "/opt/factory/containers/dev-alice/web",
       manifest: "/opt/factory/containers/dev-alice/web/manifest.json",
       envFile: "/opt/factory/containers/dev-alice/web/env",
@@ -335,18 +362,17 @@ describe("host layout for a container", () => {
     });
     // The pod takes the v1 project's dir, compose path, record and lock.
     const v1 = containerPaths(input.spec, "dev-alice");
-    expect([p.dir, p.compose, p.record, p.lock, p.routes]).toEqual([
-      v1.dir,
-      v1.compose,
-      v1.record,
-      v1.lock,
-      v1.routes,
-    ]);
-    expect(concurrencyKey("acme-hel1", "alice")).toBe(
+    assert.deepEqual(
+      [p.dir, p.compose, p.record, p.lock, p.routes],
+      [v1.dir, v1.compose, v1.record, v1.lock, v1.routes],
+    );
+    assert.equal(
+      concurrencyKey("acme-hel1", "alice"),
       "container:acme-hel1:alice",
     );
     // What factory-pod-select opens inside net: dirname(host dir)/.<project>.lock.
-    expect(podLockMountPath("dev-alice")).toBe(
+    assert.equal(
+      podLockMountPath("dev-alice"),
       "/opt/factory/pod/.dev-alice.lock",
     );
   });
@@ -358,18 +384,18 @@ describe("the pod compose", () => {
     const file = path.join(GOLDEN_DIR, "pod-dev-alice.compose.yml");
     const text = renderPodCompose(input);
     if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, text);
-    expect(text).toBe(fs.readFileSync(file, "utf8"));
-    expect(yaml.parse(text)).toEqual(podComposeDocument(input));
+    assert.equal(text, fs.readFileSync(file, "utf8"));
+    assert.deepEqual(yaml.parse(text), podComposeDocument(input));
   });
 
   it("never pulls an image built on the host's machine (localhost/), and pulls every other one", () => {
     const { input } = alicePod();
     const doc = podComposeDocument({
       ...input,
-      netImage: "localhost/hq/factory-base:4",
+      netImage: "localhost/hq/factory-base:5",
     }) as { services: Record<string, Service> };
-    expect(doc.services.net!.pull_policy).toBe("never");
-    expect(doc.services.hello!.pull_policy).toBe("always");
+    assert.equal(doc.services.net!.pull_policy, "never");
+    assert.equal(doc.services.hello!.pull_policy, "always");
   });
 
   it("net owns the namespace: base image, NET_ADMIN + tun, traefik-public, the healthcheck on the shared host keys + front door, net.env, and the rw pod/dynamic/LOCK mounts", () => {
@@ -380,8 +406,8 @@ describe("the pod compose", () => {
       networks: Record<string, unknown>;
       volumes: Record<string, unknown>;
     };
-    expect(doc.name).toBe("dev-alice");
-    expect(Object.keys(doc.services)).toEqual([
+    assert.equal(doc.name, "dev-alice");
+    assert.deepEqual(Object.keys(doc.services), [
       "net",
       "hello",
       "hello-redis",
@@ -389,8 +415,8 @@ describe("the pod compose", () => {
       "other",
     ]);
     const net = doc.services.net!;
-    expect(net).toMatchObject({
-      image: "ghcr.io/clankerlabs/factory-base:4",
+    assertParts(net, {
+      image: "ghcr.io/clankerlabs/factory-base:5",
       pull_policy: "always",
       restart: "unless-stopped",
       environment: {
@@ -400,15 +426,12 @@ describe("the pod compose", () => {
         FACTORY_TAILNET: "deny",
       },
       env_file: ["/opt/factory/containers/dev-alice/net.env"],
-      // The one container that holds NET_ADMIN (and NET_RAW, for iptables).
       cap_drop: ["ALL"],
-      cap_add: expect.arrayContaining(["NET_ADMIN", "NET_RAW"]),
       security_opt: ["no-new-privileges:true"],
       pids_limit: 512,
       mem_limit: "256m",
       memswap_limit: "256m",
       devices: ["/dev/net/tun:/dev/net/tun"],
-      // The pod's OWN network: Traefik joins it; no other pod is on it.
       networks: ["front"],
       healthcheck: {
         test: [
@@ -419,8 +442,16 @@ describe("the pod compose", () => {
         retries: 36,
       },
     });
-    expect(POD_NET_IMAGE).toBe("ghcr.io/clankerlabs/factory-base:4");
-    expect(net.volumes).toEqual([
+    assert.equal(net.env_file!.length, 1);
+    assert.equal((net.cap_drop as unknown[]).length, 1);
+    assert.equal((net.security_opt as unknown[]).length, 1);
+    assert.equal((net.devices as unknown[]).length, 1);
+    assert.equal((net.networks as unknown[]).length, 1);
+    assert.equal((net.healthcheck as { test: string[] }).test.length, 2);
+    assert.ok((net.cap_add as unknown[]).includes("NET_ADMIN"));
+    assert.ok((net.cap_add as unknown[]).includes("NET_RAW"));
+    assert.equal(POD_NET_IMAGE, "ghcr.io/clankerlabs/factory-base:5");
+    assert.deepEqual(net.volumes, [
       "tailscale-state:/var/lib/tailscale",
       "pod-state:/opt/factory/pod/state",
       "pod-requests:/opt/factory/pod/requests",
@@ -431,18 +462,18 @@ describe("the pod compose", () => {
       "/opt/factory/containers/.dev-alice.lock:/opt/factory/pod/.dev-alice.lock",
       "/opt/factory/containers/dev-alice/container.json:/opt/factory/pod.json:ro",
     ]);
-    expect(net.network_mode).toBeUndefined();
-    expect(net.depends_on).toBeUndefined();
-    expect(doc.networks).toEqual({
+    assert.equal(net.network_mode, undefined);
+    assert.equal(net.depends_on, undefined);
+    assert.deepEqual(doc.networks, {
       front: {
         name: "dev-alice-front",
         labels: { "replicator.front": "1" },
       },
     });
     // Never the host-wide bridge every pod and the gateway share.
-    expect(JSON.stringify(doc)).not.toContain("traefik-public");
-    expect(Object.keys(doc.volumes)).toEqual(pod.volumes);
-    expect(Object.keys(doc.volumes)).toEqual([
+    assert.ok(!JSON.stringify(doc).includes("traefik-public"));
+    assert.deepEqual(Object.keys(doc.volumes), pod.volumes);
+    assert.deepEqual(Object.keys(doc.volumes), [
       "tailscale-state",
       "pod-state",
       "pod-requests",
@@ -460,10 +491,11 @@ describe("the pod compose", () => {
     // A mirrored base image is an explicit override, per pod.
     const mirrored = podComposeDocument({
       ...input,
-      netImage: "registry.acme.example/factory-base:4",
+      netImage: "registry.acme.example/factory-base:5",
     }) as { services: Record<string, Service> };
-    expect(mirrored.services.net!.image).toBe(
-      "registry.acme.example/factory-base:4",
+    assert.equal(
+      mirrored.services.net!.image,
+      "registry.acme.example/factory-base:5",
     );
   });
 
@@ -474,11 +506,11 @@ describe("the pod compose", () => {
     };
     for (const m of pod.members) {
       const s = doc.services[m.service]!;
-      expect(s.network_mode).toBe("service:net");
-      expect(s.depends_on).toEqual({ net: { condition: "service_healthy" } });
-      expect(s.pull_policy).toBe("always");
-      expect(s.restart).toBe("unless-stopped");
-      expect(s.environment).toEqual({
+      assert.equal(s.network_mode, "service:net");
+      assert.deepEqual(s.depends_on, { net: { condition: "service_healthy" } });
+      assert.equal(s.pull_policy, "always");
+      assert.equal(s.restart, "unless-stopped");
+      assert.deepEqual(s.environment, {
         FACTORY_MANIFEST: "/opt/factory/manifest.json",
         FACTORY_ENV_FILE: "/opt/factory/env",
         FACTORY_POD_ROLE: "repo",
@@ -488,31 +520,34 @@ describe("the pod compose", () => {
         FACTORY_SUDO: "setup",
         FACTORY_TAILNET: "deny",
       });
-      expect(s.env_file).toEqual([
+      assert.deepEqual(s.env_file, [
         `/opt/factory/containers/dev-alice/${m.service}/compose.env`,
       ]);
       for (const k of ["networks", "devices", "runtime"])
-        expect(s[k]).toBeUndefined();
+        assert.equal(s[k], undefined);
       // Every capability dropped, the few a root entrypoint needs added back,
       // and never the network ones (net's alone).
-      expect(s.cap_drop).toEqual(["ALL"]);
-      expect(s.cap_add).not.toContain("NET_ADMIN");
-      expect(s.cap_add).not.toContain("NET_RAW");
-      expect(s.cap_add).not.toContain("SETPCAP");
-      expect(s.cap_add).toEqual(
-        expect.arrayContaining(["CHOWN", "SETUID", "SETGID", "SYS_CHROOT"]),
+      assert.deepEqual(s.cap_drop, ["ALL"]);
+      assert.ok(!(s.cap_add as unknown[] | undefined)?.includes("NET_ADMIN"));
+      assert.ok(!(s.cap_add as unknown[] | undefined)?.includes("NET_RAW"));
+      assert.ok(!(s.cap_add as unknown[] | undefined)?.includes("SETPCAP"));
+      assert.deepEqual(
+        ["CHOWN", "SETUID", "SETGID", "SYS_CHROOT"].filter(
+          (x) => !(s.cap_add as unknown[]).includes(x),
+        ),
+        [],
       );
       // pod.sudo is setup by default: no process may gain privileges.
-      expect(s.security_opt).toEqual(["no-new-privileges:true"]);
+      assert.deepEqual(s.security_opt, ["no-new-privileges:true"]);
       // A process cap always; memory and cpu only when the fleet names them.
-      expect(s.pids_limit).toBe(4096);
+      assert.equal(s.pids_limit, 4096);
       for (const k of ["mem_limit", "memswap_limit", "cpus"])
-        expect(s[k]).toBeUndefined();
+        assert.equal(s[k], undefined);
     }
-    expect(doc.services.hello!.environment!.FACTORY_SSH_PORT).toBe("2201");
-    expect(doc.services.other!.environment!.FACTORY_SSH_PORT).toBe("2202");
-    expect(doc.services.hello!.image).toBe("ghcr.io/acme/web:factory");
-    expect(doc.services.hello!.volumes).toEqual([
+    assert.equal(doc.services.hello!.environment!.FACTORY_SSH_PORT, "2201");
+    assert.equal(doc.services.other!.environment!.FACTORY_SSH_PORT, "2202");
+    assert.equal(doc.services.hello!.image, "ghcr.io/acme/web:factory");
+    assert.deepEqual(doc.services.hello!.volumes, [
       "hello-repo-data:/home/developer/hello",
       "hello-postgres-data:/var/lib/postgresql",
       "hello-ssh-keys:/home/developer/.ssh",
@@ -533,76 +568,89 @@ describe("the pod compose", () => {
     // No member mounts the pod dir, the dynamic dir or the lock (net's alone).
     for (const m of pod.members)
       for (const v of doc.services[m.service]!.volumes!)
-        expect(v).not.toMatch(/pod\/host|pod\/dynamic|\.lock/);
+        assert.doesNotMatch(v, /pod\/host|pod\/dynamic|\.lock/);
     const text = renderPodCompose(input);
-    expect(text).not.toContain("TAILSCALE_AUTH_KEY");
-    expect(text).not.toContain("${");
-    expect(text).not.toContain("runtime:");
-    expect(text).not.toContain("--env-file");
-    expect(text.startsWith("# docker-compose.dev-alice.yml — GENERATED")).toBe(
+    assert.ok(!text.includes("TAILSCALE_AUTH_KEY"), text);
+    assert.ok(!text.includes("${"), text);
+    assert.ok(!text.includes("runtime:"), text);
+    assert.ok(!text.includes("--env-file"), text);
+    assert.equal(
+      text.startsWith("# docker-compose.dev-alice.yml — GENERATED"),
       true,
     );
-    expect(text).toContain("alice's pod (hello, other)");
+    assert.ok(text.includes("alice's pod (hello, other)"), text);
   });
 
   it("workspace-data is ALWAYS mounted and declared (the shared root), workspace entry or not; every member's repo volume is a sibling in every member", () => {
     const { input, pod } = alicePod({ workspace: false });
-    expect(pod.workspaces).toEqual([]);
+    assert.deepEqual(pod.workspaces, []);
     const doc = podComposeDocument(input) as {
       services: Record<string, Service>;
       volumes: Record<string, unknown>;
     };
-    expect(Object.keys(doc.volumes)).toContain("workspace-data");
+    assert.ok(Object.keys(doc.volumes).includes("workspace-data"));
     for (const m of pod.members) {
       const v = doc.services[m.service]!.volumes!;
-      expect(v).toContain("workspace-data:/workspace");
-      expect(v).toContain("hello-repo-data:/workspace/hello");
-      expect(v).toContain("other-repo-data:/workspace/other");
+      assert.ok(v.includes("workspace-data:/workspace"));
+      assert.ok(v.includes("hello-repo-data:/workspace/hello"));
+      assert.ok(v.includes("other-repo-data:/workspace/other"));
       // The own repo is the SAME volume at two paths — never a symlink.
-      expect(
-        v.filter((x) => x.startsWith(`${m.service}-repo-data:`)),
-      ).toHaveLength(2);
-      expect(
+      assert.equal(
+        v.filter((x) => x.startsWith(`${m.service}-repo-data:`)).length,
+        2,
+      );
+      assert.equal(
         v.some((x) => x.includes(":/workspace/") && x.endsWith(":ro")),
-      ).toBe(false);
+        false,
+      );
     }
-    expect(pod.members.map((m) => [m.path, m.sibling])).toEqual([
-      ["/workspace/hello", true],
-      ["/workspace/other", true],
-    ]);
-    expect(pod.siblings).toBe(true);
+    assert.deepEqual(
+      pod.members.map((m) => [m.path, m.sibling]),
+      [
+        ["/workspace/hello", true],
+        ["/workspace/other", true],
+      ],
+    );
+    assert.equal(pod.siblings, true);
   });
 
   it("`pod.siblings: false` renders no sibling mount at all (each tree inside its own member); `repos[].pod.sibling: false` keeps that one tree out of the others", () => {
     const off = alicePod({ siblings: false });
-    expect(off.pod.siblings).toBe(false);
+    assert.equal(off.pod.siblings, false);
     const offDoc = podComposeDocument(off.input) as {
       services: Record<string, Service>;
     };
     for (const m of off.pod.members) {
       const v = offDoc.services[m.service]!.volumes!;
-      expect(v).toContain("workspace-data:/workspace");
-      expect(v.some((x) => x.includes(":/workspace/"))).toBe(false);
-      expect(
-        v.filter((x) => x.startsWith(`${m.service}-repo-data:`)),
-      ).toHaveLength(1);
+      assert.ok(v.includes("workspace-data:/workspace"));
+      assert.equal(
+        v.some((x) => x.includes(":/workspace/")),
+        false,
+      );
+      assert.equal(
+        v.filter((x) => x.startsWith(`${m.service}-repo-data:`)).length,
+        1,
+      );
     }
     const one = alicePod({ otherSibling: false });
-    expect(one.pod.members.map((m) => [m.service, m.sibling])).toEqual([
-      ["hello", true],
-      ["other", false],
-    ]);
+    assert.deepEqual(
+      one.pod.members.map((m) => [m.service, m.sibling]),
+      [
+        ["hello", true],
+        ["other", false],
+      ],
+    );
     const oneDoc = podComposeDocument(one.input) as {
       services: Record<string, Service>;
     };
     for (const m of one.pod.members) {
       const v = oneDoc.services[m.service]!.volumes!;
-      expect(v).toContain("hello-repo-data:/workspace/hello");
-      expect(v).not.toContain("other-repo-data:/workspace/other");
+      assert.ok(v.includes("hello-repo-data:/workspace/hello"));
+      assert.ok(!v.includes("other-repo-data:/workspace/other"));
     }
     // Volume KEYS never change with the policy (the upgrade copy, teardown and
     // fleet-sync key by name).
-    expect(one.pod.volumes).toEqual(off.pod.volumes);
+    assert.deepEqual(one.pod.volumes, off.pod.volumes);
   });
 
   it("a services.redis member gets <svc>-redis and <svc>-redis-rest on net's namespace; redis.env (SRH_TOKEN) is the REST sidecar's env_file and nobody else's; a member without redis gets no sidecar", () => {
@@ -610,8 +658,7 @@ describe("the pod compose", () => {
     const doc = podComposeDocument(input) as {
       services: Record<string, Service>;
     };
-    expect(doc.services["hello-redis"]).toEqual({
-      image: expect.stringMatching(/^redis:7-alpine@sha256:/),
+    assert.deepEqual(doc.services["hello-redis"], {
       restart: "unless-stopped",
       network_mode: "service:net",
       command: [
@@ -628,9 +675,13 @@ describe("the pod compose", () => {
       volumes: ["hello-redis-data:/data"],
       ...SIDECAR,
       ...mem("256m"),
+      image: doc.services["hello-redis"]!.image,
     });
-    expect(doc.services["hello-redis-rest"]).toEqual({
-      image: expect.stringMatching(/^hiett\/serverless-redis-http@sha256:/),
+    assert.match(
+      String(doc.services["hello-redis"]!.image),
+      /^redis:7-alpine@sha256:/,
+    );
+    assert.deepEqual(doc.services["hello-redis-rest"], {
       restart: "unless-stopped",
       network_mode: "service:net",
       depends_on: ["hello-redis"],
@@ -642,31 +693,39 @@ describe("the pod compose", () => {
       env_file: ["/opt/factory/containers/dev-alice/hello/redis.env"],
       ...SIDECAR,
       ...mem("128m"),
+      image: doc.services["hello-redis-rest"]!.image,
     });
-    expect(doc.services["other-redis"]).toBeUndefined();
-    expect(doc.services["other-redis-rest"]).toBeUndefined();
+    assert.match(
+      String(doc.services["hello-redis-rest"]!.image),
+      /^hiett\/serverless-redis-http@sha256:/,
+    );
+    assert.equal(doc.services["other-redis"], undefined);
+    assert.equal(doc.services["other-redis-rest"], undefined);
     const withRedisEnv = Object.entries(doc.services).filter(([, s]) =>
       (s.env_file ?? []).some((f) => f.endsWith("/redis.env")),
     );
-    expect(withRedisEnv.map(([n]) => n)).toEqual(["hello-redis-rest"]);
-    expect(JSON.stringify(doc)).not.toContain("SRH_TOKEN");
+    assert.deepEqual(
+      withRedisEnv.map(([n]) => n),
+      ["hello-redis-rest"],
+    );
+    assert.ok(!JSON.stringify(doc).includes("SRH_TOKEN"));
   });
 
   it("pod.limits: a process cap on every service, memory (and swap) and cpus on the members only when named", () => {
     const { input, pod } = alicePod({
       pod: { limits: { pids: 2048, memory: "6g", cpus: 1.5 } },
     });
-    expect(pod.limits).toEqual({ pids: 2048, memory: "6g", cpus: 1.5 });
+    assert.deepEqual(pod.limits, { pids: 2048, memory: "6g", cpus: 1.5 });
     const doc = podComposeDocument(input) as {
       services: Record<string, Service>;
     };
     for (const m of pod.members) {
       const s = doc.services[m.service]!;
-      expect(s.pids_limit).toBe(2048);
-      expect(s.mem_limit).toBe("6g");
+      assert.equal(s.pids_limit, 2048);
+      assert.equal(s.mem_limit, "6g");
       // Swap is capped at the same figure: no borrowing beyond the limit.
-      expect(s.memswap_limit).toBe("6g");
-      expect(s.cpus).toBe(1.5);
+      assert.equal(s.memswap_limit, "6g");
+      assert.equal(s.cpus, 1.5);
     }
     // net and the sidecars never run a build: their caps are fixed and small,
     // whatever the fleet says about members, and memory is the swap ceiling too.
@@ -675,9 +734,9 @@ describe("the pod compose", () => {
       ["hello-redis", "256m"],
       ["hello-redis-rest", "128m"],
     ] as const) {
-      expect(doc.services[n]!.pids_limit).toBe(512);
-      expect(doc.services[n]!.mem_limit).toBe(mem);
-      expect(doc.services[n]!.memswap_limit).toBe(mem);
+      assert.equal(doc.services[n]!.pids_limit, 512);
+      assert.equal(doc.services[n]!.mem_limit, mem);
+      assert.equal(doc.services[n]!.memswap_limit, mem);
     }
   });
 
@@ -687,15 +746,15 @@ describe("the pod compose", () => {
       services: Record<string, Service>;
     };
     for (const m of none.pod.members) {
-      expect(doc.services[m.service]!.security_opt).toEqual([
+      assert.deepEqual(doc.services[m.service]!.security_opt, [
         "no-new-privileges:true",
       ]);
-      expect(doc.services[m.service]!.environment).toMatchObject({
+      assertParts(doc.services[m.service]!.environment, {
         FACTORY_SUDO: "none",
         FACTORY_TAILNET: "allow",
       });
     }
-    expect(doc.services.net!.environment).toMatchObject({
+    assertParts(doc.services.net!.environment, {
       FACTORY_SUDO: "none",
       FACTORY_TAILNET: "allow",
     });
@@ -703,8 +762,8 @@ describe("the pod compose", () => {
       const d = podComposeDocument(alicePod({ pod: { sudo } }).input) as {
         services: Record<string, Service>;
       };
-      expect(d.services.hello!.security_opt).toBeUndefined();
-      expect(d.services.hello!.environment!.FACTORY_SUDO).toBe(sudo);
+      assert.equal(d.services.hello!.security_opt, undefined);
+      assert.equal(d.services.hello!.environment!.FACTORY_SUDO, sudo);
     }
   });
 
@@ -716,18 +775,19 @@ describe("the pod compose", () => {
         i === 0 ? { ...m, reservedNames: ["APP_SECRET"] } : m,
       ),
     };
-    expect(() => podComposeDocument(bad)).toThrow(
-      "`APP_SECRET` is not a reserved name",
+    assert.throws(() => podComposeDocument(bad), {
+      message: /`APP_SECRET` is not a reserved name/,
+    });
+    assert.throws(
+      () => podComposeDocument({ ...input, members: input.members.slice(1) }),
+      { message: /no input for member `hello`/ },
     );
-    expect(() =>
-      podComposeDocument({ ...input, members: input.members.slice(1) }),
-    ).toThrow("no input for member `hello`");
     for (const n of [
       "FACTORY_POD_ROLE",
       "FACTORY_POD_FILE",
       "FACTORY_SSH_PORT",
     ])
-      expect(RESERVED_ENV).toContain(n);
+      assert.ok((RESERVED_ENV as readonly string[]).includes(n));
   });
 });
 
@@ -737,31 +797,33 @@ describe("the pod's routes (the public switch)", () => {
     const [hello, other] = pod.members;
     const helloDoc = routesDocument(input.members[0]!.manifest, hello!.plan);
     // `planContainer` gave the member's plan the pod's target; no option needed.
-    expect(helloDoc.http.services).toEqual({
+    assert.deepEqual(helloDoc.http.services, {
       "dev-alice-svc": {
         loadBalancer: { servers: [{ url: "http://dev-alice-net-1:3000" }] },
       },
     });
-    expect(Object.keys(helloDoc.http.routers)).toEqual([
+    assert.deepEqual(Object.keys(helloDoc.http.routers), [
       "dev-alice",
       "dev-alice-cn-auth",
     ]);
-    expect(helloDoc.http.routers["dev-alice"]!.rule).toBe(
+    assert.equal(
+      helloDoc.http.routers["dev-alice"]!.rule,
       "Host(`dev-alice.acme.example`)",
     );
     // The private inspector port renders nothing.
-    expect(JSON.stringify(helloDoc)).not.toContain("9229");
+    assert.ok(!JSON.stringify(helloDoc).includes("9229"));
 
     const otherText = renderMemberRoutes(
       pod,
       other!,
       input.members[1]!.manifest,
     );
-    expect(otherText.split("\n")[0]).toBe(
+    assert.equal(
+      otherText.split("\n")[0],
       "# dev-alice.yml — Traefik routes for alice's pod, GENERATED by the orchestrator container engine: member acme/other (other) is SELECTED.",
     );
     const otherDoc = yaml.parse(otherText);
-    expect(otherDoc.http.services).toEqual({
+    assert.deepEqual(otherDoc.http.services, {
       "dev-alice-svc": {
         loadBalancer: { servers: [{ url: "http://dev-alice-net-1:4321" }] },
       },
@@ -769,17 +831,19 @@ describe("the pod's routes (the public switch)", () => {
         loadBalancer: { servers: [{ url: "http://dev-alice-net-1:4400" }] },
       },
     });
-    expect(Object.keys(otherDoc.http.routers)).toEqual([
+    assert.deepEqual(Object.keys(otherDoc.http.routers), [
       "dev-alice",
       "dev-alice-cn-auth",
       "dev-alice-docs",
       "dev-alice-docs-cn-auth",
     ]);
-    expect(otherDoc.http.routers["dev-alice-docs"].rule).toBe(
+    assert.equal(
+      otherDoc.http.routers["dev-alice-docs"].rule,
       "Host(`docs-dev-alice.acme.example`)",
     );
     // Both files claim the apex under the SAME router name: only one can be loaded.
-    expect(Object.keys(helloDoc.http.routers)[0]).toBe(
+    assert.equal(
+      Object.keys(helloDoc.http.routers)[0],
       Object.keys(otherDoc.http.routers)[0],
     );
 
@@ -794,60 +858,65 @@ describe("the pod's routes (the public switch)", () => {
     const helloFile = yaml.parse(
       renderMemberRoutes(pod, hello!, input.members[0]!.manifest, all),
     );
-    expect(Object.keys(helloFile.http.routers)).toEqual([
+    assert.deepEqual(Object.keys(helloFile.http.routers), [
       "dev-alice",
       "dev-alice-cn-auth",
       "dev-alice-docs",
       "dev-alice-docs-cn-auth",
     ]);
-    expect(helloFile.http.routers["dev-alice"].rule).toBe(
+    assert.equal(
+      helloFile.http.routers["dev-alice"].rule,
       "Host(`dev-alice.acme.example`)",
     );
-    expect(
+    assert.deepEqual(
       helloFile.http.services["dev-alice-svc"].loadBalancer.servers,
-    ).toEqual([{ url: "http://dev-alice-net-1:3000" }]);
-    expect(helloFile.http.routers["dev-alice-docs"].rule).toBe(
+      [{ url: "http://dev-alice-net-1:3000" }],
+    );
+    assert.equal(
+      helloFile.http.routers["dev-alice-docs"].rule,
       "Host(`docs-dev-alice.acme.example`)",
     );
-    expect(
+    assert.deepEqual(
       helloFile.http.services["dev-alice-docs-svc"].loadBalancer.servers,
-    ).toEqual([{ url: "http://dev-alice-net-1:4400" }]);
+      [{ url: "http://dev-alice-net-1:4400" }],
+    );
     const otherFile = yaml.parse(
       renderMemberRoutes(pod, other!, input.members[1]!.manifest, all),
     );
     // other's own file is unchanged by the rule (hello has no public port name).
-    expect(otherFile.http).toEqual(otherDoc.http);
-    expect(
+    assert.deepEqual(otherFile.http, otherDoc.http);
+    assert.equal(
       renderMemberRoutes(pod, hello!, input.members[0]!.manifest, all).split(
         "\n",
       )[1],
-    ).toBe(
       "# The apex is the selected member's; every member's public port hostnames route in every file.",
     );
     // An explicit target wins over the plan's (phase 2: an isolated member).
     const isolated = routesDocument(input.members[0]!.manifest, hello!.plan, {
       target: "dev-alice-hello-1",
     });
-    expect(
+    assert.deepEqual(
       isolated.http.services["dev-alice-svc"]!.loadBalancer.servers,
-    ).toEqual([{ url: "http://dev-alice-hello-1:3000" }]);
+      [{ url: "http://dev-alice-hello-1:3000" }],
+    );
   });
 
   it("podPublicHostnames is the union of the members' public names in member order, once; the v1 header and target are unchanged", async () => {
     const { pod } = alicePod();
-    expect(podPublicHostnames(pod)).toEqual([
+    assert.deepEqual(podPublicHostnames(pod), [
       "dev-alice.acme.example",
       "docs-dev-alice.acme.example",
     ]);
-    expect(podPublicHostnames(pod)).toEqual(pod.hostnames);
+    assert.deepEqual(podPublicHostnames(pod), pod.hostnames);
     const input = await loadInput("engineer", "alice");
     const plan = planContainer(input.manifest, input.spec, "alice", input.zone);
     const text = renderRoutes(input.manifest, plan);
-    expect(text.split("\n")[0]).toBe(
+    assert.equal(
+      text.split("\n")[0],
       "# dev-alice.yml — Traefik routes for alice, GENERATED by the orchestrator container engine.",
     );
-    expect(text).toContain("http://dev-alice-app-1:5000");
-    expect(renderRoutes(input.manifest, plan, {})).toBe(text);
+    assert.ok(text.includes("http://dev-alice-app-1:5000"), text);
+    assert.equal(renderRoutes(input.manifest, plan, {}), text);
   });
 });
 
@@ -862,38 +931,38 @@ describe("the sign-in gate on every pod route (2026-11: Cloudflare-Access-shaped
     }));
     for (const [i, m] of pod.members.entries()) {
       const text = renderMemberRoutes(pod, m, input.members[i]!.manifest, all);
-      expect(text).not.toMatch(/frame-ancestors|X-Frame/);
+      assert.doesNotMatch(text, /frame-ancestors|X-Frame/);
       const doc = yaml.parse(text) as TraefikDocument;
-      expect(doc.http).not.toHaveProperty("middlewares");
+      assert.ok(!("middlewares" in doc.http));
       const routers = Object.entries(doc.http.routers);
-      expect(routers.length).toBeGreaterThan(0);
+      assert.ok(routers.length > 0);
       for (const [name, r] of routers) {
         if (isAuthRouter(name)) {
           const owner = doc.http.routers[name.slice(0, -"-cn-auth".length)]!;
           const host = /^Host\(`[^`]+`\)/.exec(owner.rule)![0];
-          expect(r).toEqual({
+          assert.deepEqual(r, {
             rule: `${host} && PathPrefix(\`/.cn/auth/\`)`,
             priority: AUTH_ROUTER_PRIORITY,
             entryPoints: ["web"],
             service: "gateway-svc@file",
           });
         } else {
-          expect(r.middlewares).toEqual([POD_AUTH_MIDDLEWARE]);
-          expect(r.service).toBe(`${name}-svc`);
+          assert.deepEqual(r.middlewares, [POD_AUTH_MIDDLEWARE]);
+          assert.equal(r.service, `${name}-svc`);
         }
       }
       // No service of gateway's is DECLARED here: dynamic/gateway.yml holds the one.
-      expect(Object.keys(doc.http.services)).not.toContain("gateway-svc");
+      assert.ok(!Object.keys(doc.http.services).includes("gateway-svc"));
       // One callback router per hostname the file routes.
       const hosts = new Set(
         routers
           .filter(([n]) => !isAuthRouter(n))
           .map(([, r]) => /^Host\(`([^`]+)`\)/.exec(r.rule)![1]),
       );
-      expect(routers.filter(([n]) => isAuthRouter(n))).toHaveLength(hosts.size);
+      assert.equal(routers.filter(([n]) => isAuthRouter(n)).length, hosts.size);
     }
-    expect(POD_AUTH_MIDDLEWARE).toBe("pod-auth@file");
-    expect(AUTH_ROUTER_PRIORITY).toBeGreaterThan(100);
+    assert.equal(POD_AUTH_MIDDLEWARE, "pod-auth@file");
+    assert.ok(AUTH_ROUTER_PRIORITY > 100);
   });
 
   it("a host with NO gateway block (`gated: false`): no middleware, no /.cn/auth/ router — open routes Traefik can load, never routers naming an undeclared middleware", () => {
@@ -907,17 +976,18 @@ describe("the sign-in gate on every pod route (2026-11: Cloudflare-Access-shaped
         gated: false,
       });
       const doc = yaml.parse(text) as TraefikDocument;
-      expect(text).not.toContain("pod-auth@file");
-      expect(text).not.toContain("gateway-svc@file");
+      assert.ok(!text.includes("pod-auth@file"), text);
+      assert.ok(!text.includes("gateway-svc@file"), text);
       for (const [name, r] of Object.entries(doc.http.routers)) {
-        expect(isAuthRouter(name)).toBe(false);
-        expect(r).not.toHaveProperty("middlewares");
+        assert.equal(isAuthRouter(name), false);
+        assert.ok(!("middlewares" in r));
       }
       // The same routers as the gated file, minus the callback ones.
       const gated = yaml.parse(
         renderMemberRoutes(pod, m, input.members[i]!.manifest, all),
       ) as TraefikDocument;
-      expect(Object.keys(doc.http.routers).sort()).toEqual(
+      assert.deepEqual(
+        Object.keys(doc.http.routers).sort(),
         Object.keys(gated.http.routers)
           .filter((n) => !isAuthRouter(n))
           .sort(),
@@ -929,24 +999,26 @@ describe("the sign-in gate on every pod route (2026-11: Cloudflare-Access-shaped
     const input = await loadInput("engineer", "alice");
     const plan = planContainer(input.manifest, input.spec, "alice", input.zone);
     const doc = routesDocument(input.manifest, plan);
-    expect(doc.http).not.toHaveProperty("middlewares");
+    assert.ok(!("middlewares" in doc.http));
     for (const [name, r] of Object.entries(doc.http.routers)) {
-      if (isAuthRouter(name)) expect(r).not.toHaveProperty("middlewares");
-      else expect(r.middlewares).toEqual(["pod-auth@file"]);
+      if (isAuthRouter(name)) assert.ok(!("middlewares" in r));
+      else assert.deepEqual(r.middlewares, ["pod-auth@file"]);
     }
-    expect(doc.http.routers["dev-alice-cn-auth"]).toEqual({
+    assert.deepEqual(doc.http.routers["dev-alice-cn-auth"], {
       rule: "Host(`dev-alice.acme.example`) && PathPrefix(`/.cn/auth/`)",
       priority: 1000,
       entryPoints: ["web"],
       service: "gateway-svc@file",
     });
-    expect(doc.http.routers["dev-alice-marketplace-cn-auth"]!.rule).toBe(
+    assert.equal(
+      doc.http.routers["dev-alice-marketplace-cn-auth"]!.rule,
       "Host(`marketplace-dev-alice.acme.example`) && PathPrefix(`/.cn/auth/`)",
     );
     // The callback router is ABOVE the path-routed one, so a `PathRegexp`
     // on the apex never swallows the callback.
-    expect(doc.http.routers["dev-alice-cn-auth"]!.priority).toBeGreaterThan(
-      doc.http.routers["dev-alice-expo-paths"]!.priority!,
+    assert.ok(
+      doc.http.routers["dev-alice-cn-auth"]!.priority >
+        doc.http.routers["dev-alice-expo-paths"]!.priority!,
     );
   });
 
@@ -956,18 +1028,21 @@ describe("the sign-in gate on every pod route (2026-11: Cloudflare-Access-shaped
     open.ports.find((p) => p.name === "marketplace")!.auth = "none";
     const plan = planContainer(open, input.spec, "alice", input.zone);
     const doc = routesDocument(open, plan);
-    expect(doc.http.routers["dev-alice-marketplace"]).toEqual({
+    assert.deepEqual(doc.http.routers["dev-alice-marketplace"], {
       rule: "Host(`marketplace-dev-alice.acme.example`)",
       entryPoints: ["web"],
       service: "dev-alice-marketplace-svc",
     });
-    expect(doc.http.routers["dev-alice"]!.middlewares).toEqual([
+    assert.deepEqual(doc.http.routers["dev-alice"]!.middlewares, [
       "pod-auth@file",
     ]);
-    expect(doc.http.routers["dev-alice-expo-paths"]!.middlewares).toEqual([
+    assert.deepEqual(doc.http.routers["dev-alice-expo-paths"]!.middlewares, [
       "pod-auth@file",
     ]);
-    expect(doc.http.routers["dev-alice-marketplace-cn-auth"]).toBeDefined();
+    assert.notEqual(
+      doc.http.routers["dev-alice-marketplace-cn-auth"],
+      undefined,
+    );
     // The decision itself.
     const s3 = structuredClone(input.manifest);
     s3.ports.push({
@@ -983,20 +1058,20 @@ describe("the sign-in gate on every pod route (2026-11: Cloudflare-Access-shaped
       public: "s3",
       exports: { buckets: {} },
     };
-    expect(portAuth(s3, s3.ports.find((p) => p.name === "s3")!)).toBe("none");
-    expect(portAuth(s3, s3.ports.find((p) => p.name === "server")!)).toBe(
+    assert.equal(portAuth(s3, s3.ports.find((p) => p.name === "s3")!), "none");
+    assert.equal(
+      portAuth(s3, s3.ports.find((p) => p.name === "server")!),
       "github",
     );
-    expect(portAuth(s3, { name: "s3", auth: "github" })).toBe("github");
-    expect(portAuth(input.manifest, { name: "server", auth: "none" })).toBe(
+    assert.equal(portAuth(s3, { name: "s3", auth: "github" }), "github");
+    assert.equal(
+      portAuth(input.manifest, { name: "server", auth: "none" }),
       "none",
     );
     const s3Plan = planContainer(s3, input.spec, "alice", input.zone);
     const s3Doc = routesDocument(s3, s3Plan);
-    expect(s3Doc.http.routers["dev-alice-s3"]).not.toHaveProperty(
-      "middlewares",
-    );
-    expect(s3Doc.http.routers["dev-alice-s3-cn-auth"]).toBeDefined();
+    assert.ok(!("middlewares" in s3Doc.http.routers["dev-alice-s3"]!));
+    assert.notEqual(s3Doc.http.routers["dev-alice-s3-cn-auth"], undefined);
   });
 
   it("a member's routes file renders byte-identically to its golden (the gate on every router, the callback routers, the other member's port hostname)", () => {
@@ -1014,6 +1089,6 @@ describe("the sign-in gate on every pod route (2026-11: Cloudflare-Access-shaped
       all,
     );
     if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, text);
-    expect(text).toBe(fs.readFileSync(file, "utf8"));
+    assert.equal(text, fs.readFileSync(file, "utf8"));
   });
 });

@@ -122,14 +122,11 @@ screen, the top bar and the browser tab all show it.
 | `/manage/<integration>/apps/<app>`, `.../code` | [Managing a connector](integrations.md#manage-the-connectors)                    |
 | `/manage/<integration>/activity`, `/groups`    | What was used there, and the groups of people                                    |
 
-Addresses of earlier versions (`/settings`, `/agents`, `/work`, the Inbox and the ones before them) open the place that
-holds the same thing now.
-
 ## What a screen can be in
 
 Every state the app keeps is a table: the states, the events, and what each event does in each state. A test
 decides every pair, so no screen can show two states at once or stay in one for ever. The files are
-`apps/client/src/*-lifecycle.ts`. The ones that every screen shares:
+`apps/client/src/*/*-lifecycle.ts`. The ones that every screen shares:
 
 | Table           | What it is                     | States                                                       |
 | --------------- | ------------------------------ | ------------------------------------------------------------ |

@@ -1,6 +1,6 @@
 /**
  * A fake of the GitHub endpoints the fleet reader calls, shaped as the
- * `fetchText(url, headers)` seam `hostref.ts` exposes:
+ * `fetchText(url, headers)` seam `host-ref.ts` exposes:
  *
  *   GET /repos/{o}/{r}/commits/{ref}            Accept: application/vnd.github.sha  → the sha, as text
  *   GET /repos/{o}/{r}/contents/{path}?ref={sha} Accept: application/vnd.github.raw+json → the file

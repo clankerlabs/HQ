@@ -1,11 +1,15 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import { localHostDir } from "../src/providers/machine/this-machine.js";
-import { manualDnsRecords } from "../src/init-host.js";
-import { accessProvider } from "../src/providers/access/index.js";
-import { experimentalHostNotes } from "../src/experimental.js";
+import { assertParts } from "@clankerlabs/common/testing";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
+import { localHostDir } from "../src/providers/machine/this-machine.ts";
+import { manualDnsRecords } from "../src/init/init-host.ts";
+import { accessProvider } from "../src/providers/access/index.ts";
+import { experimentalHostNotes } from "../src/validate/experimental.ts";
+import { hostIssues } from "./helpers/specs.ts";
 
 /**
  * `transport.provider: local`: a host that is the machine the engine runs on (`machine: existing`,
@@ -22,33 +26,30 @@ const thisMachine = (over: Record<string, unknown> = {}): HostSpecInput =>
     transport: { provider: "local" },
     ingress: { provider: "none" },
     access: { provider: "none" },
+    image: { namespace: "localhost/hq" },
     secrets: { provider: "orchestrator" },
     state: { backend: "file" },
     ...over,
   }) as HostSpecInput;
 
-const issues = (input: HostSpecInput) =>
-  (HostSpecSchema.safeParse(input).error?.issues ?? []).map(
-    (i) => `${i.path.join(".")}: ${i.message}`,
-  );
-
 describe("a host that is this machine", () => {
   it("validates with no dns block, no address, no key and no account", () => {
     const r = HostSpecSchema.safeParse(thisMachine());
-    expect(r.error?.issues ?? []).toEqual([]);
+    assert.deepEqual(r.error?.issues ?? [], []);
     const spec = r.data!;
-    expect(spec.dns).toMatchObject({ provider: "manual", zones: [] });
-    expect(spec.transport.local).toBeUndefined();
-    expect(spec.transport.provider).toBe("local");
+    assertParts(spec.dns, { provider: "manual", zones: [] });
+    assert.equal(spec.dns.zones.length, 0);
+    assert.equal(spec.transport.local, undefined);
+    assert.equal(spec.transport.provider, "local");
     const machine = machineProvider(spec);
-    expect(machine.createsServer).toBe(false);
-    expect(machine.ownsFirewall).toBe(false);
-    expect(machine.ownsMachine).toBe(false);
-    expect(machine.staticAddress(spec)).toBe("127.0.0.1");
-    expect(machine.preflightSecrets(spec)).toEqual([]);
-    expect(machine.sshUser(spec)).toBe(os.userInfo().username);
-    expect(accessProvider(spec).privateNetwork).toBe(false);
-    expect(accessProvider(spec).preflightSecrets(spec)).toEqual([]);
+    assert.equal(machine.createsServer, false);
+    assert.equal(machine.ownsFirewall, false);
+    assert.equal(machine.ownsMachine, false);
+    assert.equal(machine.staticAddress(spec), "127.0.0.1");
+    assert.deepEqual(machine.preflightSecrets(spec), []);
+    assert.equal(machine.sshUser(spec), os.userInfo().username);
+    assert.equal(accessProvider(spec).privateNetwork, false);
+    assert.deepEqual(accessProvider(spec).preflightSecrets(spec), []);
   });
 
   it("runs its scripts as root only when the spec says so", () => {
@@ -57,14 +58,14 @@ describe("a host that is this machine", () => {
         transport: { provider: "local", local: { runAs: "root" } },
       }),
     );
-    expect(machineProvider(spec).sshUser(spec)).toBe("root");
+    assert.equal(machineProvider(spec).sshUser(spec), "root");
   });
 
   it("knows what the machine holds without being told", () => {
     const spec = HostSpecSchema.parse(thisMachine());
     const cap = machineProvider(spec).capacity(spec);
-    expect(cap?.label).toBe("this machine");
-    expect(cap?.size.cpus).toBe(os.cpus().length);
+    assert.equal(cap?.label, "this machine");
+    assert.equal(cap?.size.cpus, os.cpus().length);
   });
 
   it("refuses every key that would open a port or change a firewall, naming the rule", () => {
@@ -74,38 +75,36 @@ describe("a host that is this machine", () => {
       ["host", true],
       ["mosh", true],
     ] as const) {
-      const found = issues(
+      const found = hostIssues(
         thisMachine({
           machine: { provider: "existing", firewall: { [key]: value } },
         }),
       );
-      expect(found).toContainEqual(
-        expect.stringMatching(
+      assert.ok(
+        found.some((x) =>
           new RegExp(
             `^machine\\.firewall\\.${key}: .*the engine owns none and leaves this machine's own alone`,
-          ),
+          ).test(x),
         ),
       );
     }
   });
 
   it("refuses an ingress that serves the web from this machine's own ports", () => {
-    expect(
-      issues(
+    assert.ok(
+      hostIssues(
         thisMachine({
           ingress: { provider: "direct", tls: { email: "a@b.example" } },
           dns: { provider: "manual", zones: ["acme.example"] },
           machine: { provider: "existing", firewall: { web: true } },
         }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(/^ingress\.provider: .*opens no port/),
+      ).some((x) => /^ingress\.provider: .*opens no port/.test(x)),
     );
   });
 
   it("does not join someone's own machine to a tailnet", () => {
-    expect(
-      issues(
+    assert.ok(
+      hostIssues(
         thisMachine({
           access: {
             provider: "tailscale",
@@ -118,10 +117,8 @@ describe("a host that is this machine", () => {
             },
           },
         }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(
-        /^access\.provider: .*does not join it to a tailnet/,
+      ).some((x) =>
+        /^access\.provider: .*does not join it to a tailnet/.test(x),
       ),
     );
   });
@@ -129,35 +126,38 @@ describe("a host that is this machine", () => {
   it("keeps the host's files in one folder of the user's, or /opt/factory as root", () => {
     const spec = HostSpecSchema.parse(thisMachine());
     const dir = machineProvider(spec).hostDir(spec);
-    expect(dir.endsWith("/hq/hosts/local")).toBe(true);
-    expect(
+    assert.equal(dir.endsWith("/hq/hosts/local"), true);
+    assert.equal(
       localHostDir(spec, { XDG_DATA_HOME: "/data/me" }, () => "/home/me"),
-    ).toBe("/data/me/hq/hosts/local");
-    expect(localHostDir(spec, {}, () => "/home/me")).toBe(
+      "/data/me/hq/hosts/local",
+    );
+    assert.equal(
+      localHostDir(spec, {}, () => "/home/me"),
       path.join("/home/me", ".local", "share", "hq", "hosts", "local"),
     );
-    expect(() => localHostDir(spec, {}, () => "/home/my name")).toThrow(
-      /set XDG_DATA_HOME to such a folder, or transport\.local\.runAs: root/,
-    );
+    assert.throws(() => localHostDir(spec, {}, () => "/home/my name"), {
+      message:
+        /set XDG_DATA_HOME to such a folder, or transport\.local\.runAs: root/,
+    });
     const root = HostSpecSchema.parse(
       thisMachine({
         transport: { provider: "local", local: { runAs: "root" } },
       }),
     );
-    expect(machineProvider(root).hostDir(root)).toBe("/opt/factory");
+    assert.equal(machineProvider(root).hostDir(root), "/opt/factory");
   });
 
   it("leaves the container engine's settings alone", () => {
-    expect(
-      issues(thisMachine({ security: { userns: "remap" } })),
-    ).toContainEqual(
-      expect.stringMatching(/^security\.userns: .*the machine owner's/),
+    assert.ok(
+      hostIssues(thisMachine({ security: { userns: "remap" } })).some((x) =>
+        /^security\.userns: .*the machine owner's/.test(x),
+      ),
     );
   });
 
   it("`transport.local` belongs to the local transport, and this machine is never created", () => {
-    expect(
-      issues(
+    assert.ok(
+      hostIssues(
         thisMachine({
           transport: {
             provider: "ssh",
@@ -165,24 +165,22 @@ describe("a host that is this machine", () => {
             local: { runAs: "root" },
           },
         }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(
-        /^transport\.local: .*belongs to `transport\.provider: local`/,
+      ).some((x) =>
+        /^transport\.local: .*belongs to `transport\.provider: local`/.test(x),
       ),
     );
-    expect(
-      issues(thisMachine({ machine: { provider: "hetzner" } })),
-    ).toContainEqual(
-      expect.stringMatching(
-        /^machine\.provider: `transport\.provider: local` is the machine the engine runs on/,
+    assert.ok(
+      hostIssues(thisMachine({ machine: { provider: "hetzner" } })).some((x) =>
+        /^machine\.provider: `transport\.provider: local` is the machine the engine runs on/.test(
+          x,
+        ),
       ),
     );
   });
 
   it("a zone is needed exactly when the ingress publishes names", () => {
-    expect(
-      issues(
+    assert.ok(
+      hostIssues(
         thisMachine({
           ingress: {
             provider: "cloudflare-tunnel",
@@ -190,14 +188,14 @@ describe("a host that is this machine", () => {
           },
           dns: { provider: "cloudflare" },
         }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(
-        /^dns\.zones: `ingress\.provider: cloudflare-tunnel` publishes names/,
+      ).some((x) =>
+        /^dns\.zones: `ingress\.provider: cloudflare-tunnel` publishes names/.test(
+          x,
+        ),
       ),
     );
-    expect(
-      issues(
+    assert.deepEqual(
+      hostIssues(
         thisMachine({
           ingress: {
             provider: "cloudflare-tunnel",
@@ -206,56 +204,50 @@ describe("a host that is this machine", () => {
           dns: { provider: "cloudflare", zones: ["acme.example"] },
         }),
       ),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("names its pods under `localhost`, which needs no record, and nobody else may", () => {
     const named = HostSpecSchema.safeParse(
       thisMachine({ dns: { provider: "manual", zones: ["localhost"] } }),
     );
-    expect(named.error?.issues ?? []).toEqual([]);
-    expect(manualDnsRecords(named.data!, "127.0.0.1")).toEqual([]);
-    expect(
-      issues(
+    assert.deepEqual(named.error?.issues ?? [], []);
+    assert.deepEqual(manualDnsRecords(named.data!, "127.0.0.1"), []);
+    assert.ok(
+      hostIssues(
         thisMachine({
           transport: { provider: "ssh", ssh: { address: "203.0.113.7" } },
           machine: { provider: "existing", firewall: { ssh: true } },
           dns: { provider: "manual", zones: ["localhost"] },
         }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(/^dns\.zones: .*only a host that is this machine/),
+      ).some((x) => /^dns\.zones: .*only a host that is this machine/.test(x)),
     );
-    expect(
-      issues(
-        thisMachine({
-          ingress: {
-            provider: "cloudflare-tunnel",
-            accountId: "0123456789abcdef0123456789abcdef",
-          },
-          dns: { provider: "cloudflare", zones: ["localhost"] },
-        }),
-      ),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.stringMatching(/^ingress\.provider: .*would publish its names/),
-        expect.stringMatching(/^dns\.provider: .*no record to write/),
-      ]),
+    const got = hostIssues(
+      thisMachine({
+        ingress: {
+          provider: "cloudflare-tunnel",
+          accountId: "0123456789abcdef0123456789abcdef",
+        },
+        dns: { provider: "cloudflare", zones: ["localhost"] },
+      }),
     );
-    expect(
-      issues(
+    assert.ok(
+      got.some((x) => /^ingress\.provider: .*would publish its names/.test(x)),
+    );
+    assert.ok(got.some((x) => /^dns\.provider: .*no record to write/.test(x)));
+    assert.ok(
+      hostIssues(
         thisMachine({
           dns: { provider: "manual", zones: ["localhost", "acme.example"] },
         }),
-      ),
-    ).toContainEqual(
-      expect.stringMatching(/^dns\.zones: .*the host's only zone/),
+      ).some((x) => /^dns\.zones: .*the host's only zone/.test(x)),
     );
   });
 
   it("`validate` notes that the profile has not run live", () => {
     const notes = experimentalHostNotes(HostSpecSchema.parse(thisMachine()));
-    expect(notes.join("\n")).toContain("`machine.provider: existing`");
-    expect(notes.join("\n")).toContain("`transport.provider: local`");
+    assert.ok(notes.join("\n").includes("`machine.provider: existing`"));
+    assert.ok(notes.join("\n").includes("`transport.provider: local`"));
   });
 });

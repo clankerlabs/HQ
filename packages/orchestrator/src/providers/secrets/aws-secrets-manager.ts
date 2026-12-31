@@ -1,11 +1,11 @@
-import type { HostSpec } from "../../schema/host.js";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
-import { signV4, type SigV4Credentials } from "./aws-sigv4.js";
+import type { HostSpec } from "../../schema/host.ts";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
+import { signV4, type SigV4Credentials } from "./aws-sigv4.ts";
 import {
   MissingSecretsError,
   maskInCi,
   type SecretsProvider,
-} from "./types.js";
+} from "./types.ts";
 
 /**
  * `secrets.provider: aws-secrets-manager` — each `secret:NAME` is ONE secret of
@@ -57,7 +57,11 @@ export class AwsSecretsManager implements SecretsProvider {
   readonly kind = "aws-secrets-manager" as const;
   private readonly now: () => Date;
 
-  constructor(private readonly o: AwsSecretsManagerOptions) {
+  private readonly o: AwsSecretsManagerOptions;
+
+  constructor(o: AwsSecretsManagerOptions) {
+    this.o = o;
+
     this.now = o.now ?? (() => new Date());
   }
 

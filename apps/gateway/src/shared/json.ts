@@ -1,9 +1,7 @@
 // Reading JSON that somebody else wrote: it is `unknown` until each value was looked at.
 
+import { isObject } from "@clankerlabs/common/core/values";
 export type JsonObject = Record<string, unknown>;
-
-export const isObject = (value: unknown): value is JsonObject =>
-  !!value && typeof value === "object" && !Array.isArray(value);
 
 /** The value at `path` inside `value`, or undefined where there is none: `at(body, "app", "id")`. */
 export function at(
@@ -52,3 +50,7 @@ export async function readObject(
   const value = await readJson(from);
   return isObject(value) ? value : {};
 }
+
+/** Nothing was given: no value, null or an empty text. */
+export const isEmpty = (value: unknown): value is undefined | null | "" =>
+  value === undefined || value === null || value === "";

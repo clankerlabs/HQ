@@ -1,5 +1,5 @@
 // The sign-in settings, read from the Worker's bindings.
-import type { Settings } from "../env.ts";
+import type { Settings } from "../shared/env.ts";
 import {
   type BoardTeam,
   gateMode,

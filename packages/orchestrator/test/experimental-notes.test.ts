@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { fleetJsonSchemaText } from "../src/json-schema.js";
-import { validateFile } from "../src/validate.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { fleetJsonSchemaText } from "../src/schema/json-schema.ts";
+import { validateFile } from "../src/validate/validate.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * A key that has never run on real infrastructure is labelled experimental: in the published schema's
@@ -13,14 +15,14 @@ import { REPO_ROOT } from "./helpers/specs.js";
 const EXAMPLES = path.join(REPO_ROOT, "examples", ".hq", "hosts");
 
 let dir: string;
-beforeAll(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "experimental-"));
+before(() => {
+  dir = tempDir("experimental-");
   // A fleet names its host as `./hosts/<name>.yml`, next to the fleet file.
   fs.mkdirSync(path.join(dir, "hosts"));
   for (const f of fs.readdirSync(EXAMPLES))
     fs.copyFileSync(path.join(EXAMPLES, f), path.join(dir, "hosts", f));
 });
-afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 function fleetFile(head: string, extraRepo = ""): string {
   const file = path.join(
@@ -71,7 +73,7 @@ describe("the schema's descriptions", () => {
       "oidc",
       "backend",
     ])
-      expect(flat).toMatch(new RegExp(`(^|[.\\n])${key}($|[.\\n])`));
+      assert.match(flat, new RegExp(`(^|[.\\n])${key}($|[.\\n])`));
     // The providers carry it in the description of the provider key.
     for (const text of [
       "`existing` is experimental",
@@ -79,12 +81,12 @@ describe("the schema's descriptions", () => {
       "`caddy-direct` is experimental",
       "`aws-secrets-manager` is experimental",
     ])
-      expect(schema).toContain(text);
+      assert.ok(schema.includes(text), schema);
   });
 
   it("does not label a key that has run live", () => {
-    expect(schema).not.toMatch(/`hetzner` is experimental/);
-    expect(schema).not.toMatch(/`cloudflare-tunnel` is experimental/);
+    assert.doesNotMatch(schema, /`hetzner` is experimental/);
+    assert.doesNotMatch(schema, /`cloudflare-tunnel` is experimental/);
   });
 });
 
@@ -96,27 +98,31 @@ describe("orchestrator validate", () => {
     const r = await validateFile(fleetFile(`host: ./hosts/acme.yml`), {
       offline: true,
     });
-    expect(r.ok).toBe(true);
-    expect(r.notes).toEqual([]);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.notes, []);
   });
 
-  it.each([
+  for (const [example, key] of [
     ["ssh.yml", "machine.provider: existing"],
     ["caddy-direct.yml", "ingress.provider: caddy-direct"],
     ["aws-oidc.yml", "secrets.provider: aws-secrets-manager"],
     ["aws-oidc.yml", "state.backend: s3"],
-  ])(
-    "a note when %s uses %s, and it is not a warning",
-    async (example, key) => {
+  ] as [string, string][])
+    it(`a note when ${example} uses ${key}, and it is not a warning`, async () => {
       const file = fleetFile(`host: ./hosts/${example}`);
       const r = await validateFile(file, { offline: true });
-      expect(r.ok).toBe(true);
-      expect((r.notes ?? []).some((n) => n.includes(key))).toBe(true);
-      expect(r.warnings.some((w) => /experimental/.test(w))).toBe(false);
+      assert.equal(r.ok, true);
+      assert.equal(
+        (r.notes ?? []).some((n) => n.includes(key)),
+        true,
+      );
+      assert.equal(
+        r.warnings.some((w) => /experimental/.test(w)),
+        false,
+      );
       for (const n of r.notes ?? [])
-        expect(n).toContain("docs/known-limits.md");
-    },
-  );
+        assert.ok(n.includes("docs/known-limits.md"), n);
+    });
 
   it("a note for `hosts` and `place` and one for `pod.isolated`", async () => {
     const acme = "./hosts/acme.yml";
@@ -125,13 +131,19 @@ describe("orchestrator validate", () => {
         `hosts:\n  eu: ${acme}\n  us: ${acme}\nplace:\n  - host: eu\n    users: [alice]\n  - host: us`,
       ),
     );
-    expect(several.some((n) => n.includes("`hosts` and `place`"))).toBe(true);
+    assert.equal(
+      several.some((n) => n.includes("`hosts` and `place`")),
+      true,
+    );
     const isolated = await note(
       fleetFile(
         `host: ${acme}`,
         "  - url: acme/lab\n    ref: main\n    access: { github: { users: [alice] } }\n    pod: { isolated: true }\n",
       ),
     );
-    expect(isolated.some((n) => n.includes("`pod.isolated`"))).toBe(true);
+    assert.equal(
+      isolated.some((n) => n.includes("`pod.isolated`")),
+      true,
+    );
   });
 });

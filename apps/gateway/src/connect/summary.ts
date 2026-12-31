@@ -1,6 +1,7 @@
 // What a service says beside the key it mints: no secret, kept with the sealed key and shown in Settings.
+import { isObject } from "@clankerlabs/common/core/values";
 import { hasControls } from "../shared/text.ts";
-import { isObject, list, parseJson } from "../shared/json.ts";
+import { list, parseJson } from "../shared/json.ts";
 import { type ConnectServer, discoveredUrl, httpsUrl } from "./servers.ts";
 
 interface Named {

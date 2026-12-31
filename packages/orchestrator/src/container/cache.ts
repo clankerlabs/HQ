@@ -1,17 +1,14 @@
-import { createHash } from "node:crypto";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import type { ResolvedCache } from "../schema/cache.js";
-import { normaliseRepoUrl } from "../schema/fleet.js";
-import { shellQuote } from "../host/shell.js";
-import { CACHE_VOLUME_PREFIX } from "../runtime/compose/names.js";
-import type { PodMemberCache } from "../pod/build.js";
-import type { HostSpec } from "../schema/host.js";
-import {
-  openHostStack,
-  resolveSshTarget,
-  targetFromOutputs,
-} from "../host/engine.js";
-import type { ContainerDeps } from "./deps.js";
+import { sha256 } from "../shared/values.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import type { ResolvedCache } from "../schema/cache.ts";
+import { normaliseRepoUrl } from "../schema/fleet.ts";
+import { shellQuote } from "../host/shell.ts";
+import { CACHE_VOLUME_PREFIX } from "../runtime/compose/names.ts";
+import type { PodMemberCache } from "../pod/build.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { openHostStack, targetFromOutputs } from "../host/stack.ts";
+import { resolveSshTarget } from "../host/ssh-target.ts";
+import type { ContainerDeps } from "./deps.ts";
 
 /**
  * CACHE VOLUMES (schema/cache.ts): where a pod member's package-manager cache lives on the
@@ -72,18 +69,15 @@ export function cacheVolumeName(k: CacheKey): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
-  const id = createHash("sha256")
-    .update(
-      JSON.stringify([
-        k.slug.toLowerCase(),
-        k.manager,
-        k.arch,
-        k.lockfile,
-        k.lockSha256,
-      ]),
-    )
-    .digest("hex")
-    .slice(0, 16);
+  const id = sha256(
+    JSON.stringify([
+      k.slug.toLowerCase(),
+      k.manager,
+      k.arch,
+      k.lockfile,
+      k.lockSha256,
+    ]),
+  ).slice(0, 16);
   return `${CACHE_VOLUME_PREFIX}${repo || "repo"}-${k.manager}-${k.arch}-${id}`;
 }
 
@@ -156,7 +150,7 @@ export async function memberCacheVolumes(
       manager: c.manager,
       arch,
       lockfile: c.lockfile,
-      lockSha256: createHash("sha256").update(file.text).digest("hex"),
+      lockSha256: sha256(file.text),
     };
     const volume = cacheVolumeName(key);
     deps.log(

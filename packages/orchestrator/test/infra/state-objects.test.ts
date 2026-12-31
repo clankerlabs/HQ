@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   cloudflareObjects,
   s3Objects,
   type StateObjects,
-} from "../../src/providers/state/objects.js";
+} from "../../src/providers/state/objects.ts";
 
 /** A bucket behind a fetch: absent until a request makes it, as both services answer. */
 function bucketService(kind: "r2" | "s3") {
@@ -81,56 +83,65 @@ const homes: Record<"r2" | "s3", (f: typeof fetch) => StateObjects> = {
     }),
 };
 
-describe.each(["r2", "s3"] as const)("a bucket home (%s)", (kind) => {
-  it("is empty before its first write, which makes the bucket; then holds what it was given", async () => {
-    const service = bucketService(kind);
-    const objects = homes[kind](service.fetch);
-    expect(await objects.list("secret/")).toEqual([]);
-    expect(await objects.get("secret/a/b")).toBeUndefined();
-    const bytes = Buffer.from([0, 255, 10, 13]);
-    await objects.put("secret/a/b", bytes);
-    await objects.put(".pulumi/stacks/a/b.json", Buffer.from("{}"));
-    // Made once.
-    expect(
-      service.seen.filter((c) =>
-        kind === "r2"
-          ? c.method === "POST"
-          : new URL(c.url).pathname === "/" && c.method === "PUT",
-      ),
-    ).toHaveLength(1);
-    expect((await objects.get(".pulumi/stacks/a/b.json"))!.toString()).toBe(
-      "{}",
-    );
-    expect(await objects.list("secret/")).toEqual([
-      { key: "secret/a/b", lastModified: new Date(WRITTEN) },
-    ]);
-    await objects.delete("secret/a/b");
-    expect(await objects.list("secret/")).toEqual([]);
-    expect(service.seen.every((c) => !/CANARY/.test(c.url + c.body))).toBe(
-      true,
-    );
-  });
+for (const kind of ["r2", "s3"] as const)
+  describe(`a bucket home (${kind})`, () => {
+    it("is empty before its first write, which makes the bucket; then holds what it was given", async () => {
+      const service = bucketService(kind);
+      const objects = homes[kind](service.fetch);
+      assert.deepEqual(await objects.list("secret/"), []);
+      assert.equal(await objects.get("secret/a/b"), undefined);
+      const bytes = Buffer.from([0, 255, 10, 13]);
+      await objects.put("secret/a/b", bytes);
+      await objects.put(".pulumi/stacks/a/b.json", Buffer.from("{}"));
+      // Made once.
+      assert.equal(
+        service.seen.filter((c) =>
+          kind === "r2"
+            ? c.method === "POST"
+            : new URL(c.url).pathname === "/" && c.method === "PUT",
+        ).length,
+        1,
+      );
+      assert.equal(
+        (await objects.get(".pulumi/stacks/a/b.json"))!.toString(),
+        "{}",
+      );
+      assert.deepEqual(await objects.list("secret/"), [
+        { key: "secret/a/b", lastModified: new Date(WRITTEN) },
+      ]);
+      await objects.delete("secret/a/b");
+      assert.deepEqual(await objects.list("secret/"), []);
+      assert.equal(
+        service.seen.every((c) => !/CANARY/.test(c.url + c.body)),
+        true,
+      );
+    });
 
-  it("refuses a key that leaves the home", async () => {
-    const objects = homes[kind](bucketService(kind).fetch);
-    for (const key of ["../etc/passwd", "secret/../x", "secret", ".git/x"])
-      await expect(objects.get(key)).rejects.toThrow(/not a state object key/);
+    it("refuses a key that leaves the home", async () => {
+      const objects = homes[kind](bucketService(kind).fetch);
+      for (const key of ["../etc/passwd", "secret/../x", "secret", ".git/x"])
+        await assert.rejects(objects.get(key), {
+          message: /not a state object key/,
+        });
+    });
   });
-});
 
 describe("the S3 home", () => {
   it("signs each request with the session and names the region it makes the bucket in", async () => {
     const service = bucketService("s3");
     await homes.s3(service.fetch).put("secret/a/b", Buffer.from("x"));
     for (const c of service.seen) {
-      expect(c.url).toMatch(/^https:\/\/acme-state\.s3\.eu-west-1\.amazonaws/);
-      expect(c.headers.get("authorization")).toMatch(
+      assert.match(c.url, /^https:\/\/acme-state\.s3\.eu-west-1\.amazonaws/);
+      assert.match(
+        c.headers.get("authorization")!,
         /Credential=KEYID\/20261217\/eu-west-1\/s3\/aws4_request/,
       );
-      expect(c.headers.get("x-amz-security-token")).toBe("SESSION");
+      assert.equal(c.headers.get("x-amz-security-token"), "SESSION");
     }
-    expect(service.seen[1]!.body).toContain(
-      "<LocationConstraint>eu-west-1</LocationConstraint>",
+    assert.ok(
+      service.seen[1]!.body.includes(
+        "<LocationConstraint>eu-west-1</LocationConstraint>",
+      ),
     );
   });
 
@@ -143,8 +154,8 @@ describe("the S3 home", () => {
       (o: StateObjects) => o.list("secret/"),
       (o: StateObjects) => o.get("secret/a/b"),
     ])
-      await expect(ask(homes.s3(refuse))).rejects.toThrow(
-        /failed: S3 answered HTTP 403: Access Denied/,
-      );
+      await assert.rejects(ask(homes.s3(refuse)), {
+        message: /failed: S3 answered HTTP 403: Access Denied/,
+      });
   });
 });

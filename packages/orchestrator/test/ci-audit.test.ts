@@ -1,6 +1,9 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
 import * as path from "node:path";
-import { run } from "../src/cli";
-import { percentile } from "../src/ci/audit";
+import { assertParts } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
+import { percentile } from "../src/ci/audit.ts";
 
 /**
  * `orchestrator ci audit` (docs/ci-speed.md), driven through the CLI over a
@@ -14,7 +17,7 @@ import { percentile } from "../src/ci/audit";
  */
 
 const FIXTURE = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "fixtures",
   "ci-audit",
   "example-run.json",
@@ -56,75 +59,83 @@ async function audit(
 describe("ci audit", () => {
   let result: Result;
   const job = (name: string) => result.jobs.find((j) => j.name === name)!;
-  beforeAll(async () => {
+  before(async () => {
     const r = await audit(["--fixture", FIXTURE, "--json"]);
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
     result = JSON.parse(r.out) as Result;
   });
 
   it("splits the validate job into waiting, setup, running and teardown", () => {
     const v = job("validate");
-    expect(v.waiting.p50).toBe(1);
-    expect(v.setup.p50).toBe(98);
-    expect(v.teardown.p50).toBe(9);
-    expect(v.running.p50).toBe(497);
-    expect(v.total.p50).toBe(604);
-    expect(v.waiting.p50 + v.setup.p50 + v.running.p50 + v.teardown.p50).toBe(
+    assert.equal(v.waiting.p50, 1);
+    assert.equal(v.setup.p50, 98);
+    assert.equal(v.teardown.p50, 9);
+    assert.equal(v.running.p50, 497);
+    assert.equal(v.total.p50, 604);
+    assert.equal(
+      v.waiting.p50 + v.setup.p50 + v.running.p50 + v.teardown.p50,
       v.total.p50 + v.waiting.p50,
     );
-    expect(v.biggest).toBe("running");
+    assert.equal(v.biggest, "running");
   });
 
   it("counts container start-up as setup and leaves skipped steps out", () => {
     const a = job("api-e2e");
-    expect(a.setup.p50).toBe(91);
-    expect(a.teardown.p50).toBe(15);
-    expect(a.running.p50).toBe(78);
-    expect(a.biggest).toBe("setup");
-    expect(
+    assert.equal(a.setup.p50, 91);
+    assert.equal(a.teardown.p50, 15);
+    assert.equal(a.running.p50, 78);
+    assert.equal(a.biggest, "setup");
+    assert.equal(
       result.steps.some(
         (s) => s.name === "Upload Playwright report on failure",
       ),
-    ).toBe(false);
+      false,
+    );
   });
 
   it("ignores a job that never ran", () => {
-    expect(result.jobs.map((j) => j.name).sort()).toEqual([
+    assert.deepEqual(result.jobs.map((j) => j.name).sort(), [
       "api-e2e",
       "validate",
     ]);
   });
 
   it("names the slowest step of the slowest job first", () => {
-    expect(result.steps[0]).toMatchObject({
+    assertParts(result.steps[0], {
       job: "validate",
       name: "Unit tests",
       p50: 261,
     });
-    expect(result.biggest).toBe("running");
+    assert.equal(result.biggest, "running");
   });
 
   it("prints a table an operator can paste", async () => {
     const { code, out } = await audit(["--fixture", FIXTURE]);
-    expect(code).toBe(0);
-    expect(out).toContain(
-      "| validate | 1 | 1s / 1s | 1m38s / 1m38s | 8m17s / 8m17s |",
+    assert.equal(code, 0);
+    assert.ok(
+      out.includes(
+        "| validate | 1 | 1s / 1s | 1m38s / 1m38s | 8m17s / 8m17s |",
+      ),
+      out,
     );
-    expect(out).toContain("| validate | Unit tests | 1 | 4m21s / 4m21s |");
+    assert.ok(
+      out.includes("| validate | Unit tests | 1 | 4m21s / 4m21s |"),
+      out,
+    );
   });
 
   it("refuses an unknown flag and a bad run count", async () => {
     const flag = await audit(["--nope"]);
-    expect(flag.code).toBe(2);
-    expect(flag.err).toContain("ci audit takes no --nope");
+    assert.equal(flag.code, 2);
+    assert.ok(flag.err.includes("ci audit takes no --nope"), flag.err);
     const runs = await audit(["--runs", "zero"]);
-    expect(runs.code).toBe(2);
+    assert.equal(runs.code, 2);
   });
 
   it("needs a token and a repository unless it reads a fixture", async () => {
     const r = await audit([], {});
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("GITHUB_TOKEN");
+    assert.equal(r.code, 2);
+    assert.ok(r.err.includes("GITHUB_TOKEN"), r.err);
   });
 
   it("reads the runs and their jobs from the REST API with the token", async () => {
@@ -169,15 +180,23 @@ describe("ci audit", () => {
       { GITHUB_TOKEN: "t0ken", GITHUB_REPOSITORY: "acme/app" },
       fake,
     );
-    expect(r.code).toBe(0);
-    expect(urls[0]).toContain(
-      "/repos/acme/app/actions/workflows/ci.yml/runs?status=completed&per_page=100&page=1&branch=main",
+    assert.equal(r.code, 0);
+    assert.ok(
+      urls[0]?.includes(
+        "/repos/acme/app/actions/workflows/ci.yml/runs?status=completed&per_page=100&page=1&branch=main",
+      ),
     );
-    expect(urls.some((u) => u.includes("/actions/runs/7/jobs"))).toBe(true);
-    expect(auth.every((a) => a === "Bearer t0ken")).toBe(true);
+    assert.equal(
+      urls.some((u) => u.includes("/actions/runs/7/jobs")),
+      true,
+    );
+    assert.equal(
+      auth.every((a) => a === "Bearer t0ken"),
+      true,
+    );
     const parsed = JSON.parse(r.out) as Result;
-    expect(parsed.jobs[0]).toMatchObject({ name: "validate", n: 1 });
-    expect(parsed.jobs[0]!.setup.p50).toBe(10);
+    assertParts(parsed.jobs[0], { name: "validate", n: 1 });
+    assert.equal(parsed.jobs[0]!.setup.p50, 10);
   });
 
   it("names the status when the API refuses", async () => {
@@ -188,20 +207,23 @@ describe("ci audit", () => {
       { GITHUB_TOKEN: "t", GITHUB_REPOSITORY: "a/b" },
       fake,
     );
-    expect(r.code).toBe(1);
-    expect(r.err).toContain("answered 403");
+    assert.equal(r.code, 1);
+    assert.ok(r.err.includes("answered 403"), r.err);
   });
 });
 
 describe("ci audit percentile", () => {
   it("is nearest-rank", () => {
     const hundred = Array.from({ length: 100 }, (_, i) => i + 1);
-    expect([
-      percentile([], 50),
-      percentile([5], 95),
-      percentile(hundred, 50),
-      percentile(hundred, 95),
-      percentile([30, 10, 20], 50),
-    ]).toEqual([null, 5, 50, 95, 20]);
+    assert.deepEqual(
+      [
+        percentile([], 50),
+        percentile([5], 95),
+        percentile(hundred, 50),
+        percentile(hundred, 95),
+        percentile([30, 10, 20], 50),
+      ],
+      [null, 5, 50, 95, 20],
+    );
   });
 });

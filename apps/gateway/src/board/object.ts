@@ -7,11 +7,12 @@
 // Who reaches it: the gateway Worker and the registry through their bindings, and nothing else. A Durable Object has no
 // network address, so there is no socket to guard and no second credential: the Worker resolves the caller from the
 // gateway token and states it in one header (src/board/caller.ts), and what it states is the verified caller.
+import { isObject, messageOf } from "@clankerlabs/common/core/values";
 import { DurableObject } from "cloudflare:workers";
 import { type Board, board, HttpError } from "@vercel/board";
 import type { Can, Known, Permission } from "@vercel/board/access";
 import { authStore } from "../auth/client.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import {
   labelledNews,
   type News,
@@ -19,16 +20,9 @@ import {
   postedNews,
   type Told,
 } from "../push/news.ts";
-import {
-  envelope,
-  json,
-  messageOf,
-  noContent,
-  Refused,
-} from "../shared/http.ts";
+import { envelope, json, noContent, Refused } from "../shared/http.ts";
 import {
   at,
-  isObject,
   type JsonObject,
   parseJson,
   readJson,
@@ -102,7 +96,7 @@ function storageSeam({ storage }: DurableObjectState): StorageSeam {
 const PERSON = /^gateway:user:([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
 /**
  * Whose agent a new message is for, when its own person (or another agent or hook of theirs) wrote it: the login, or null.
- * The rule a pod's runner starts a turn by (packages/coordinator/src/agent.mjs, `addressedTo`), without the agent's
+ * The rule a pod's runner starts a turn by (packages/coordinator/src/agent/addressing.ts, `addressedTo`), without the agent's
  * name: a pod may hold several. A board's page signed in as the person (`web-<host>`) sets no agent off, so it wakes none.
  */
 function agentAskedBy({ channel, text, by }: Told): string | null {

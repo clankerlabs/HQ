@@ -46,15 +46,20 @@ export function firstHostKeyLine(
   return undefined;
 }
 
-/** OpenSSH's own fingerprint spelling: `SHA256:` + unpadded base64 of the SHA-256 of the key blob. */
-export function hostKeyFingerprint(line: string): string {
-  const p = parseHostKeyLine(line);
-  if (!p) throw new Error("not a host key line");
+/** OpenSSH's own spelling of a key's fingerprint: `SHA256:` + unpadded base64 of the SHA-256 of the key blob. */
+export function keyFingerprint(key: string): string {
   const digest = createHash("sha256")
-    .update(Buffer.from(p.key, "base64"))
+    .update(Buffer.from(key, "base64"))
     .digest("base64")
     .replace(/=+$/, "");
   return `SHA256:${digest}`;
+}
+
+/** The fingerprint of a host key line (`alias type key`). */
+export function hostKeyFingerprint(line: string): string {
+  const p = parseHostKeyLine(line);
+  if (!p) throw new Error("not a host key line");
+  return keyFingerprint(p.key);
 }
 
 /** Does ssh's own output say the host key was refused (as opposed to the host not answering)? */
@@ -66,30 +71,38 @@ export function isHostKeyRefusal(output: string): boolean {
 
 /** The host answered with a key other than the recorded one. Never retried: waiting does not fix it. */
 export class HostKeyError extends Error {
-  constructor(
-    readonly alias: string,
-    readonly address: string,
-    readonly recorded: string | undefined,
-  ) {
+  readonly alias: string;
+  readonly address: string;
+  readonly recorded: string | undefined;
+
+  constructor(alias: string, address: string, recorded: string | undefined) {
     super(
       `ssh ${address}: the host key does not match the one recorded for host \`${alias}\`${
         recorded ? ` (${hostKeyFingerprint(recorded)})` : ""
       }. Either this is not your host (a machine in the middle, or an address another machine now holds) or the host was rebuilt. Nothing was sent. If you rebuilt it on purpose, check the new key on the host (\`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\`) and record it with \`hq host trust --host ${alias} [--fingerprint SHA256:…]\`.`,
     );
+    this.alias = alias;
+    this.address = address;
+    this.recorded = recorded;
+
     this.name = "HostKeyError";
   }
 }
 
 /** `host trust --fingerprint` was given and the host answered with another key: nothing is recorded. */
 export class HostKeyMismatch extends Error {
-  constructor(
-    readonly alias: string,
-    readonly got: string,
-    readonly expected: string,
-  ) {
+  readonly alias: string;
+  readonly got: string;
+  readonly expected: string;
+
+  constructor(alias: string, got: string, expected: string) {
     super(
       `host ${alias}: the host answered with key ${got}, not the ${expected} you gave — nothing was recorded`,
     );
+    this.alias = alias;
+    this.got = got;
+    this.expected = expected;
+
     this.name = "HostKeyMismatch";
   }
 }

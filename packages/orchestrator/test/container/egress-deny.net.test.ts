@@ -1,14 +1,16 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   EGRESS_CONFIG_MOUNT,
   EGRESS_IMAGE,
   EGRESS_MANAGEMENT_KEY_ENV,
   podEgress,
   renderProxyConfig,
-} from "../../src/container/egress.js";
+} from "../../src/container/egress.ts";
 
 /**
  * The pod's proxy, the real image, refusing what a pod must never reach: cloud metadata and the
@@ -66,10 +68,10 @@ function image(ref: string): string {
 describe("the pod's proxy refuses metadata and private addresses (iron-proxy, Docker)", () => {
   const tag = `hq-egress-deny-${process.pid}`;
   const net = tag;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "egress-deny-"));
+  const dir = tempDir("egress-deny-");
   const started: string[] = [];
 
-  beforeAll(() => {
+  before(() => {
     if (!haveDocker) return;
     const ca = spawnSync(
       "openssl",
@@ -124,7 +126,7 @@ describe("the pod's proxy refuses metadata and private addresses (iron-proxy, Do
     started.push(`${tag}-web`);
   });
 
-  afterAll(() => {
+  after(() => {
     if (!haveDocker) return;
     for (const c of started) docker(["rm", "-f", c]);
     docker(["network", "rm", net]);
@@ -262,18 +264,27 @@ ready(50).then(() => { for (const h of ${JSON.stringify(tls.map((h) => h.slice(6
         "169.254.169.254",
         "10.9.8.7",
       ])
-        expect(r[h]).not.toContain("reached");
-      expect(r.__logs).toContain(
-        "dial tcp 169.254.169.254:80: denied by upstream_deny_cidrs",
+        assert.ok(!r[h]?.includes("reached"));
+      assert.ok(
+        r.__logs?.includes(
+          "dial tcp 169.254.169.254:80: denied by upstream_deny_cidrs",
+        ),
+        r.__logs,
       );
-      expect(r.__logs).toContain(
-        "dial tcp 10.9.8.7:80: denied by upstream_deny_cidrs",
+      assert.ok(
+        r.__logs?.includes(
+          "dial tcp 10.9.8.7:80: denied by upstream_deny_cidrs",
+        ),
+        r.__logs,
       );
-      expect(r.__logs).toContain(
-        `dial tcp ${WEB_IP}:80: denied by upstream_deny_cidrs`,
+      assert.ok(
+        r.__logs?.includes(
+          `dial tcp ${WEB_IP}:80: denied by upstream_deny_cidrs`,
+        ),
+        r.__logs,
       );
-      expect(r["169.254.169.254"]).toContain("403");
-      expect(r["10.9.8.7"]).toContain("403");
+      assert.ok(r["169.254.169.254"]?.includes("403"));
+      assert.ok(r["10.9.8.7"]?.includes("403"));
     },
   );
 
@@ -282,12 +293,18 @@ ready(50).then(() => { for (const h of ${JSON.stringify(tls.map((h) => h.slice(6
     () => {
       const literals = ["169.254.169.254", "10.9.8.7"];
       const r = run("literal", {}, literals, literals);
-      for (const h of literals) expect(r[h]).not.toContain("reached");
-      expect(r.__logs).toContain(
-        "dial tcp 169.254.169.254:80: denied by upstream_deny_cidrs",
+      for (const h of literals) assert.ok(!r[h]?.includes("reached"));
+      assert.ok(
+        r.__logs?.includes(
+          "dial tcp 169.254.169.254:80: denied by upstream_deny_cidrs",
+        ),
+        r.__logs,
       );
-      expect(r.__logs).toContain(
-        "dial tcp 10.9.8.7:80: denied by upstream_deny_cidrs",
+      assert.ok(
+        r.__logs?.includes(
+          "dial tcp 10.9.8.7:80: denied by upstream_deny_cidrs",
+        ),
+        r.__logs,
       );
     },
   );
@@ -305,14 +322,20 @@ ready(50).then(() => { for (const h of ${JSON.stringify(tls.map((h) => h.slice(6
         "meta.test",
         "internal.test",
       ]);
-      expect(r["web.test"]).toContain("reached");
-      expect(r["meta.test"]).not.toContain("reached");
-      expect(r["internal.test"]).not.toContain("reached");
-      expect(r.__logs).toContain(
-        "dial tcp 169.254.169.254:80: denied by upstream_deny_cidrs",
+      assert.ok(r["web.test"]?.includes("reached"));
+      assert.ok(!r["meta.test"]?.includes("reached"));
+      assert.ok(!r["internal.test"]?.includes("reached"));
+      assert.ok(
+        r.__logs?.includes(
+          "dial tcp 169.254.169.254:80: denied by upstream_deny_cidrs",
+        ),
+        r.__logs,
       );
-      expect(r.__logs).toContain(
-        "dial tcp 10.9.8.7:80: denied by upstream_deny_cidrs",
+      assert.ok(
+        r.__logs?.includes(
+          "dial tcp 10.9.8.7:80: denied by upstream_deny_cidrs",
+        ),
+        r.__logs,
       );
     },
   );
@@ -345,10 +368,10 @@ ready(50).then(() => { for (const h of ${JSON.stringify(tls.map((h) => h.slice(6
         { HTTPS_PROXY: url, https_proxy: url },
       );
       const seen = docker(["logs", `${tag}-upstream`]).stdout;
-      expect(seen).toContain("got CONNECT chain.test:443 HTTP/1.1");
+      assert.ok(seen.includes("got CONNECT chain.test:443 HTTP/1.1"), seen);
       // The machine's proxy answered 502, and the pod's proxy passed that on: it did not go around.
-      expect(r["https:chain.test"]).toBe("502");
-      expect(r.__logs).not.toContain("denied by upstream_deny_cidrs");
+      assert.equal(r["https:chain.test"], "502");
+      assert.ok(!r.__logs?.includes("denied by upstream_deny_cidrs"), r.__logs);
     },
   );
 });

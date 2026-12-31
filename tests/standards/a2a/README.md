@@ -12,7 +12,7 @@ A tag does not change once it is published.
 Licence: Apache-2.0 (the project's `LICENSE`). The terms are recorded in `NOTICE`.
 
 Use: the definition says which fields of an Agent Card are required (`field_behavior = REQUIRED`), and the
-specification says a required list holds at least one entry. `apps/gateway/test/a2a-spec.mjs` reads the required
-fields of `AgentCard` and the messages inside it straight from this file, and `apps/gateway/test/card.test.mjs`
+specification says a required list holds at least one entry. `apps/gateway/test/a2a-spec.ts` reads the required
+fields of `AgentCard` and the messages inside it straight from this file, and `apps/gateway/test/card.test.ts`
 holds the description gateway serves for an agent against them: the description claims no interface and no
 capability, so the check refuses it, and the test says that is so.

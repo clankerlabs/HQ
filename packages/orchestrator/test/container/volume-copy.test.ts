@@ -1,7 +1,10 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as os from "node:os";
-import { localRunner } from "../../src/transport/local.js";
-import type { SshRunner, SshTarget } from "../../src/transport/ssh.js";
+import { assertParts } from "@clankerlabs/common/testing";
+import { localRunner } from "../../src/transport/local.ts";
+import type { SshRunner, SshTarget } from "../../src/transport/ssh.ts";
 import {
   VolumeInTheWay,
   exportScript,
@@ -23,7 +26,7 @@ import {
   stopContainers,
   stopScript,
   volumeFate,
-} from "../../src/container/volume-copy.js";
+} from "../../src/container/volume-copy.ts";
 
 /**
  * VOLUMES COPIED BETWEEN HOSTS (container/volume-copy.ts), for `hq host move`. The scripts are pinned
@@ -48,14 +51,14 @@ describe("what a move does with each volume", () => {
       "web-redis-data",
       "web-s3-data",
     ])
-      expect(volumeFate(key, false)).toBe("copy");
+      assert.equal(volumeFate(key, false), "copy");
     for (const key of ["tailscale-state", "ssh-keys", "web-tailscale-state"])
-      expect(volumeFate(key, false)).toBe("identity");
-    expect(volumeFate("docker-data", false)).toBe("copy");
-    expect(volumeFate("docker-data", true)).toBe("cache");
-    expect(volumeFate("web-docker-data", true)).toBe("cache");
-    expect(isDockerData("docker-data")).toBe(true);
-    expect(isDockerData("repo-data")).toBe(false);
+      assert.equal(volumeFate(key, false), "identity");
+    assert.equal(volumeFate("docker-data", false), "copy");
+    assert.equal(volumeFate("docker-data", true), "cache");
+    assert.equal(volumeFate("web-docker-data", true), "cache");
+    assert.equal(isDockerData("docker-data"), true);
+    assert.equal(isDockerData("repo-data"), false);
   });
 });
 
@@ -68,19 +71,20 @@ describe("the scripts", () => {
       }),
       exportScript({ volume: "ada-pod_repo-data", image: "img:1" }),
     ]) {
-      expect(s).not.toMatch(/docker (rm|volume rm|volume create|kill)/);
-      expect(s).toContain("--network none");
+      assert.doesNotMatch(s, /docker (rm|volume rm|volume create|kill)/);
+      assert.ok(s.includes("--network none"), s);
     }
-    expect(exportScript({ volume: "v", image: "img:1" })).toContain(":ro");
+    assert.ok(exportScript({ volume: "v", image: "img:1" }).includes(":ro"));
   });
 
   it("stop with a grace, start in passes, and answer what happened", () => {
-    expect(stopScript(["a", "b"])).toContain("docker stop -t 60");
-    expect(startScript(["a", "b"])).toContain("for pass in 1 2 3");
-    expect(parseStopped("@@HQ-STOPPED@@ a\nnoise\n@@HQ-STOPPED@@ b\n")).toEqual(
+    assert.ok(stopScript(["a", "b"]).includes("docker stop -t 60"));
+    assert.ok(startScript(["a", "b"]).includes("for pass in 1 2 3"));
+    assert.deepEqual(
+      parseStopped("@@HQ-STOPPED@@ a\nnoise\n@@HQ-STOPPED@@ b\n"),
       ["a", "b"],
     );
-    expect(parseStarted("@@HQ-STARTED@@ a\n@@HQ-NOT-STARTED@@ b\n")).toEqual({
+    assert.deepEqual(parseStarted("@@HQ-STARTED@@ a\n@@HQ-NOT-STARTED@@ b\n"), {
       started: ["a"],
       notStarted: ["b"],
     });
@@ -95,27 +99,25 @@ describe("the scripts", () => {
       moveId: "0123456789ab",
       archive: Buffer.from("x"),
     });
-    expect(s.indexOf("@@HQ-EXISTS@@")).toBeLessThan(
-      s.indexOf("docker volume create"),
-    );
-    expect(s).toContain("hq.move=0123456789ab");
-    expect(s).toContain("com.docker.compose.project=p");
+    assert.ok(s.indexOf("@@HQ-EXISTS@@") < s.indexOf("docker volume create"));
+    assert.ok(s.includes("hq.move=0123456789ab"), s);
+    assert.ok(s.includes("com.docker.compose.project=p"), s);
     // The only volume it ever removes is one this move made: by label, or on its own failure.
-    expect(s.match(/docker volume rm/g)).toHaveLength(2);
-    expect(s).toContain("hq-keep-checkout");
+    assert.equal(s.match(/docker volume rm/g)?.length, 2);
+    assert.ok(s.includes("hq-keep-checkout"), s);
     // The image is put there before anything is stopped (`readerImageScript`): the import never pulls.
-    expect(s).not.toContain("docker pull");
-    expect(s).toContain("@@HQ-NO-IMAGE@@");
-    expect(
-      importScript({
+    assert.ok(!s.includes("docker pull"), s);
+    assert.ok(s.includes("@@HQ-NO-IMAGE@@"), s);
+    assert.ok(
+      !importScript({
         volume: "p_postgres-data",
         project: "p",
         key: "postgres-data",
         image: "i",
         moveId: "0123456789ab",
         archive: Buffer.from("x"),
-      }),
-    ).not.toContain("hq-keep-checkout");
+      }).includes("hq-keep-checkout"),
+    );
   });
 
   it("an observation reads into pods, volumes with sizes, and the gateway", () => {
@@ -130,23 +132,24 @@ describe("the scripts", () => {
         "docker noise",
       ].join("\n"),
     );
-    expect(o.pods).toHaveLength(1);
-    expect(o.pods[0]!.image).toBe("img:1");
-    expect(o.pods[0]!.containers).toEqual([
+    assert.equal(o.pods.length, 1);
+    assert.equal(o.pods[0]!.image, "img:1");
+    assert.deepEqual(o.pods[0]!.containers, [
       { name: "ada-pod-app-1", running: true, image: "img:1" },
       { name: "ada-pod-redis-1", running: false, image: "redis:7" },
     ]);
-    expect(o.pods[0]!.volumes[0]).toEqual({
+    assert.deepEqual(o.pods[0]!.volumes[0], {
       name: "ada-pod_repo-data",
       key: "repo-data",
       bytes: 1024,
     });
-    expect(Number.isNaN(o.pods[0]!.volumes[1]!.bytes)).toBe(true);
+    assert.equal(Number.isNaN(o.pods[0]!.volumes[1]!.bytes), true);
     // `none`: the host runs no tools server.
-    expect(
+    assert.equal(
       parseObserved("@@HQ-GATEWAY@@ true gw:1 2048 none").gateway!.tools,
-    ).toBeUndefined();
-    expect(o.gateway).toEqual({
+      undefined,
+    );
+    assert.deepEqual(o.gateway, {
       running: true,
       image: "gw:1",
       bytes: 2048,
@@ -159,34 +162,41 @@ describe("the image that reads the volumes", () => {
   const registry = { host: "ghcr.io", user: "ada", token: "tok-123" };
   it("is pulled after the provision's own login, and only to the registry it belongs to", () => {
     const priv = readerImageScript({ image: "ghcr.io/acme/dev:1", registry });
-    expect(priv.indexOf("docker login")).toBeLessThan(
-      priv.indexOf("docker pull"),
-    );
-    expect(priv).toContain("--password-stdin");
+    assert.ok(priv.indexOf("docker login") < priv.indexOf("docker pull"));
+    assert.ok(priv.includes("--password-stdin"), priv);
     // The token is read over stdin, never an argument.
-    expect(priv.match(/tok-123/g)).toHaveLength(1);
-    expect(priv).toContain("printf '%s' 'tok-123' | docker login");
+    assert.equal(priv.match(/tok-123/g)?.length, 1);
+    assert.ok(priv.includes("printf '%s' 'tok-123' | docker login"), priv);
     // Another registry's image gets no login.
-    expect(
-      readerImageScript({ image: "docker.io/library/debian:12", registry }),
-    ).not.toContain("docker login");
-    expect(readerImageScript({ image: "localhost/hq/pod:1" })).not.toContain(
-      "docker login",
+    assert.ok(
+      !readerImageScript({
+        image: "docker.io/library/debian:12",
+        registry,
+      }).includes("docker login"),
+    );
+    assert.ok(
+      !readerImageScript({ image: "localhost/hq/pod:1" }).includes(
+        "docker login",
+      ),
     );
   });
 
   it("is checked for the tools the copy runs, on both hosts", () => {
-    expect(readerImageScript({ image: "i" })).toContain("@@HQ-NO-TOOLS@@");
-    expect(readerImageScript({ image: "i" })).toContain("grep -q GNU");
-    expect(observeScript({ projects: ["p"] })).toContain("@@HQ-NO-TOOLS@@ $p");
-    expect(
+    assert.ok(readerImageScript({ image: "i" }).includes("@@HQ-NO-TOOLS@@"));
+    assert.ok(readerImageScript({ image: "i" }).includes("grep -q GNU"));
+    assert.ok(
+      observeScript({ projects: ["p"] }).includes("@@HQ-NO-TOOLS@@ $p"),
+    );
+    assertParts(
       parseObserved(
         "@@HQ-IMAGE@@ p img:1\n@@HQ-NO-TOOLS@@ p\n@@HQ-VOLUME@@ p p_repo-data repo-data 5\n",
       ).pods[0],
-    ).toMatchObject({ project: "p", image: "img:1", lacksTools: true });
-    expect(
+      { project: "p", image: "img:1", lacksTools: true },
+    );
+    assert.equal(
       parseObserved("@@HQ-IMAGE@@ p img:1\n").pods[0]!.lacksTools,
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
   const runner = (answer: (script: string) => string): SshRunner => ({
@@ -203,16 +213,14 @@ describe("the image that reads the volumes", () => {
         host: "b",
         image,
       });
-    await expect(ask("@@HQ-NO-IMAGE@@\n")).rejects.toThrow("pull token");
-    await expect(ask("@@HQ-NO-IMAGE@@\n")).rejects.toBeInstanceOf(
-      ReaderImageMissing,
-    );
-    await expect(
-      ask("@@HQ-NO-IMAGE@@\n", "localhost/hq/pod:1"),
-    ).rejects.toThrow("hq host images --host b");
-    await expect(ask("@@HQ-NO-TOOLS@@\n")).rejects.toThrow("GNU tar");
-    await expect(ask("")).rejects.toThrow("did not report");
-    await expect(ask("@@HQ-READY@@\n")).resolves.toBeUndefined();
+    await assert.rejects(ask("@@HQ-NO-IMAGE@@\n"), { message: /pull token/ });
+    await assert.rejects(ask("@@HQ-NO-IMAGE@@\n"), ReaderImageMissing);
+    await assert.rejects(ask("@@HQ-NO-IMAGE@@\n", "localhost/hq/pod:1"), {
+      message: /hq host images --host b/,
+    });
+    await assert.rejects(ask("@@HQ-NO-TOOLS@@\n"), { message: /GNU tar/ });
+    await assert.rejects(ask(""), { message: /did not report/ });
+    assert.equal(await ask("@@HQ-READY@@\n"), undefined);
   });
 
   it("is looked for without being pulled", async () => {
@@ -229,10 +237,10 @@ describe("the image that reads the volumes", () => {
         target,
         "img:1",
       );
-    expect(await has("@@HQ-HAS-IMAGE@@\n")).toBe(true);
-    expect(await has("")).toBe(false);
-    expect(seen[0]).not.toContain("docker pull");
-    expect(seen[0]).toContain("docker image inspect");
+    assert.equal(await has("@@HQ-HAS-IMAGE@@\n"), true);
+    assert.equal(await has(""), false);
+    assert.ok(!seen[0]?.includes("docker pull"));
+    assert.ok(seen[0]?.includes("docker image inspect"));
   });
 });
 
@@ -246,27 +254,30 @@ describe("the wrappers", () => {
   const log = () => {};
 
   it("refuse an archive that did not arrive intact, a volume that is gone, and one that is in the way", async () => {
-    await expect(
+    await assert.rejects(
       exportVolume({ ssh: runner(() => "@@HQ-NO-VOLUME@@\n"), log }, target, {
         host: "a",
         volume: "v",
         image: "i",
       }),
-    ).rejects.toThrow("has no volume v any more");
-    await expect(
+      { message: /has no volume v any more/ },
+    );
+    await assert.rejects(
       exportVolume(
         { ssh: runner(() => "@@HQ-TOO-BIG@@ 999999999999\n"), log },
         target,
         { host: "a", volume: "v", image: "i" },
       ),
-    ).rejects.toThrow("more than one copy carries");
-    await expect(
+      { message: /more than one copy carries/ },
+    );
+    await assert.rejects(
       exportVolume({ ssh: runner(() => "@@HQ-DIGEST@@ abc\n"), log }, target, {
         host: "a",
         volume: "v",
         image: "i",
       }),
-    ).rejects.toThrow("sent no archive");
+      { message: /sent no archive/ },
+    );
     const gz = spawnSync("gzip", ["-c"], { input: "hello" }).stdout;
     const base = {
       host: "b",
@@ -277,48 +288,53 @@ describe("the wrappers", () => {
       moveId: "0123456789ab",
       archive: gz,
     };
-    await expect(
+    await assert.rejects(
       importVolume(
         { ssh: runner(() => "@@HQ-EXISTS@@ a container of p\n"), log },
         target,
         base,
       ),
-    ).rejects.toBeInstanceOf(VolumeInTheWay);
-    await expect(
+      VolumeInTheWay,
+    );
+    await assert.rejects(
       importVolume(
         { ssh: runner(() => "@@HQ-NO-IMAGE@@\n"), log },
         target,
         base,
       ),
-    ).rejects.toThrow("does not have the image");
-    await expect(
+      { message: /does not have the image/ },
+    );
+    await assert.rejects(
       importVolume(
         { ssh: runner(() => "@@HQ-DAMAGED@@\n"), log },
         target,
         base,
       ),
-    ).rejects.toThrow("did not reach host b intact");
-    await expect(
-      importVolume(
+      { message: /did not reach host b intact/ },
+    );
+    assert.deepEqual(
+      await importVolume(
         { ssh: runner(() => "@@HQ-IMPORTED@@\n@@HQ-DIGEST@@ d1\n"), log },
         target,
         base,
       ),
-    ).resolves.toEqual({ digest: "d1" });
-    await expect(
+      { digest: "d1" },
+    );
+    await assert.rejects(
       importVolume({ ssh: runner(() => ""), log }, target, {
         ...base,
         archive: Buffer.from("not gzip"),
       }),
-    ).rejects.toThrow("not one this engine wrote");
+      { message: /not one this engine wrote/ },
+    );
   });
 
   it("stop and start nothing when given nothing", async () => {
     const never = runner(() => {
       throw new Error("ran");
     });
-    expect(await stopContainers({ ssh: never, log }, target, [])).toEqual([]);
-    expect(await startContainers({ ssh: never, log }, target, [])).toEqual({
+    assert.deepEqual(await stopContainers({ ssh: never, log }, target, []), []);
+    assert.deepEqual(await startContainers({ ssh: never, log }, target, []), {
       started: [],
       notStarted: [],
     });
@@ -364,7 +380,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         script,
       );
 
-    afterAll(() => {
+    after(() => {
       quiet("rm", "-f", `${src}-app-1`, `${dst}-app-1`);
       for (const p of [src, dst])
         for (const k of ["repo-data", "postgres-data", "tailscale-state"])
@@ -408,26 +424,30 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
       );
 
       const seen = await observeHost(deps, local, { projects: [src] });
-      expect(seen.pods).toHaveLength(1);
-      expect(seen.pods[0]!.image).toBe(image);
+      assert.equal(seen.pods.length, 1);
+      assert.equal(seen.pods[0]!.image, image);
       // The pod's own (Debian) image has the tools the copy runs, on this host as on the target's.
-      expect(seen.pods[0]!.lacksTools).toBeUndefined();
+      assert.equal(seen.pods[0]!.lacksTools, undefined);
       await ensureReaderImage(deps, local, { host: "dst", image });
-      expect(await hostHasImage(deps, local, image)).toBe(true);
-      expect(seen.pods[0]!.containers).toEqual([
+      assert.equal(await hostHasImage(deps, local, image), true);
+      assert.deepEqual(seen.pods[0]!.containers, [
         { name: `${src}-app-1`, running: true, image },
       ]);
       const keys = seen.pods[0]!.volumes.map((v) => v.key).sort();
-      expect(keys).toEqual(["postgres-data", "repo-data", "tailscale-state"]);
-      expect(seen.pods[0]!.volumes.every((v) => v.bytes > 0)).toBe(true);
+      assert.deepEqual(keys, ["postgres-data", "repo-data", "tailscale-state"]);
+      assert.equal(
+        seen.pods[0]!.volumes.every((v) => v.bytes > 0),
+        true,
+      );
 
-      expect(await stopContainers(deps, local, [`${src}-app-1`])).toEqual([
+      assert.deepEqual(await stopContainers(deps, local, [`${src}-app-1`]), [
         `${src}-app-1`,
       ]);
-      expect(
+      assert.equal(
         (await observeHost(deps, local, { projects: [src] })).pods[0]!
           .containers[0]!.running,
-      ).toBe(false);
+        false,
+      );
 
       for (const k of ["repo-data", "postgres-data"]) {
         const exported = await exportVolume(deps, local, {
@@ -444,30 +464,35 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
           moveId,
           archive: exported.archive,
         });
-        expect(imported.digest).toBe(exported.digest);
+        assert.equal(imported.digest, exported.digest);
       }
       // What the target holds: the files, the owners as numbers, the mode, the link, the labels.
-      expect(
+      assert.equal(
         read(
           `${dst}_repo-data`,
           "cat /v/src/main.c /v/.git/HEAD; readlink /v/link",
         ),
-      ).toBe("clone\nref\nsrc/main.c\n");
-      expect(
+        "clone\nref\nsrc/main.c\n",
+      );
+      assert.equal(
         read(
           `${dst}_postgres-data`,
           "stat -c '%u:%g %a' /v/16/main; cat /v/16/main/table",
         ),
-      ).toBe("999:998 700\nrow1\n");
+        "999:998 700\nrow1\n",
+      );
       // The clone's checkout is kept once by the next boot; the database volume carries no such mark.
-      expect(
+      assert.equal(
         read(
           `${dst}_repo-data`,
           "test -f /v/.git/hq-keep-checkout && echo kept",
         ),
-      ).toBe("kept\n");
-      expect(read(`${dst}_postgres-data`, "ls -a /v/16")).not.toContain(
-        "hq-keep-checkout",
+        "kept\n",
+      );
+      assert.ok(
+        !read(`${dst}_postgres-data`, "ls -a /v/16").includes(
+          "hq-keep-checkout",
+        ),
       );
       const labels = docker(
         "volume",
@@ -476,13 +501,14 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         '{{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}} {{index .Labels "hq.move"}}',
         `${dst}_repo-data`,
       ).trim();
-      expect(labels).toBe(`${dst} repo-data ${moveId}`);
+      assert.equal(labels, `${dst} repo-data ${moveId}`);
       // The identity volume was not copied, and the source's own volume is as it was (no mark written there).
-      expect(
+      assert.notEqual(
         quiet("volume", "inspect", `${dst}_tailscale-state`).status,
-      ).not.toBe(0);
-      expect(read(`${src}_repo-data`, "ls -a /v/.git")).not.toContain(
-        "hq-keep-checkout",
+        0,
+      );
+      assert.ok(
+        !read(`${src}_repo-data`, "ls -a /v/.git").includes("hq-keep-checkout"),
       );
 
       // A retry of the same move makes the volume again (it is this move's own).
@@ -501,7 +527,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         archive: again.archive,
       });
       // Another move's, or a person's, is never written over.
-      await expect(
+      await assert.rejects(
         importVolume(deps, local, {
           host: "dst",
           volume: `${dst}_repo-data`,
@@ -511,7 +537,8 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
           moveId: "000000000000",
           archive: again.archive,
         }),
-      ).rejects.toBeInstanceOf(VolumeInTheWay);
+        VolumeInTheWay,
+      );
       // Nor under a container that exists.
       docker(
         "run",
@@ -524,7 +551,7 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
         "sleep",
         "600",
       );
-      await expect(
+      await assert.rejects(
         importVolume(deps, local, {
           host: "dst",
           volume: `${dst}_postgres-data`,
@@ -534,16 +561,18 @@ const live = process.env.HQ_LIVE_DOCKER === "1";
           moveId,
           archive: again.archive,
         }),
-      ).rejects.toBeInstanceOf(VolumeInTheWay);
+        VolumeInTheWay,
+      );
 
       // Going back: the source starts again with its data as it was.
-      expect(await startContainers(deps, local, [`${src}-app-1`])).toEqual({
+      assert.deepEqual(await startContainers(deps, local, [`${src}-app-1`]), {
         started: [`${src}-app-1`],
         notStarted: [],
       });
-      expect(
+      assert.equal(
         docker("exec", `${src}-app-1`, "cat", "/home/dev/repo/src/main.c"),
-      ).toBe("clone\n");
-    }, 240_000);
+        "clone\n",
+      );
+    });
   },
 );

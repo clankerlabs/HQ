@@ -1,13 +1,16 @@
-import { afterEach, describe, expect, it } from "@jest/globals";
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 
 // The pod member's broker (images/bin/factory-brokerd): the one process that holds the gateway
 // capability. These tests run the real program's server on a real unix socket against a fake broker.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const brokerd = require("../../../../images/bin/factory-brokerd") as {
+const brokerd = createRequire(import.meta.filename)(
+  "../../../../images/bin/factory-brokerd",
+) as {
   readCapability(text: string): Record<string, string>;
   brokerFrom(cap: Record<string, string>): {
     repos: string[];
@@ -66,7 +69,7 @@ async function pod(
   opts: { extra?: string; upstream?: Parameters<typeof fakeBroker>[0] } = {},
 ) {
   const up = await fakeBroker(opts.upstream);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brokerd-"));
+  const dir = tempDir("brokerd-");
   const socket = path.join(dir, "broker.sock");
   const broker = brokerd.brokerFrom(
     brokerd.readCapability(
@@ -102,16 +105,16 @@ describe("factory-brokerd: what it sends the gateway", () => {
   it("adds the capability to the git route and relays the broker's answer", async () => {
     const p = await pod();
     const r = await p.ask("POST", "/git-credential?repo=o/a");
-    expect(r).toEqual({
+    assert.deepEqual(r, {
       status: 200,
       body: "username=x-access-token\npassword=fake-token\n",
     });
-    expect(p.seen).toHaveLength(1);
-    expect(p.seen[0]).toMatchObject({
+    assert.equal(p.seen.length, 1);
+    assertParts(p.seen[0], {
       method: "POST",
       url: "/broker/git-credential?repo=o/a",
     });
-    expect(p.seen[0]!.headers).toMatchObject({
+    assertParts(p.seen[0]!.headers, {
       authorization: `Bearer ${SECRET}`,
       "x-factory-subject": "github:42",
       "x-factory-repos": "o/a,o/b",
@@ -124,7 +127,7 @@ describe("factory-brokerd: what it sends the gateway", () => {
       extra: `FACTORY_BROKER_EXPIRY='${proof}'\nFACTORY_BROKER_ACCESS_ID='acc-id.access'\nFACTORY_BROKER_ACCESS_SECRET='acc-secret-0123'\n`,
     });
     await full.ask("POST", "/git-credential?repo=o/a");
-    expect(full.seen[0]!.headers).toMatchObject({
+    assertParts(full.seen[0]!.headers, {
       "x-factory-expiry": proof,
       "cf-access-client-id": "acc-id.access",
       "cf-access-client-secret": "acc-secret-0123",
@@ -133,9 +136,9 @@ describe("factory-brokerd: what it sends the gateway", () => {
       extra: `FACTORY_BROKER_EXPIRY='1.x"; header = "evil: 1'\nFACTORY_BROKER_ACCESS_ID='only-half'\n`,
     });
     await bad.ask("POST", "/git-credential?repo=o/a");
-    expect(Object.keys(bad.seen[0]!.headers)).not.toContain("x-factory-expiry");
-    expect(Object.keys(bad.seen[0]!.headers)).not.toContain(
-      "cf-access-client-id",
+    assert.ok(!Object.keys(bad.seen[0]!.headers).includes("x-factory-expiry"));
+    assert.ok(
+      !Object.keys(bad.seen[0]!.headers).includes("cf-access-client-id"),
     );
   });
 
@@ -146,24 +149,29 @@ describe("factory-brokerd: what it sends the gateway", () => {
         body: JSON.stringify({ token: "t", url }),
       }),
     });
-    expect((await p.ask("POST", "/agent-token?name=claude-2")).status).toBe(
+    assert.equal(
+      (await p.ask("POST", "/agent-token?name=claude-2")).status,
       200,
     );
-    expect(
+    assert.equal(
       (await p.ask("POST", "/github-token?repo=o/b&scope=actions")).status,
-    ).toBe(200);
-    expect(p.seen.map((s) => s.url)).toEqual([
-      "/broker/agent-token?name=claude-2",
-      "/broker/github-token?repo=o/b&scope=actions",
-    ]);
+      200,
+    );
+    assert.deepEqual(
+      p.seen.map((s) => s.url),
+      [
+        "/broker/agent-token?name=claude-2",
+        "/broker/github-token?repo=o/b&scope=actions",
+      ],
+    );
   });
 
   it("lists the pod's repositories, which is not a secret, and nothing else about the capability", async () => {
     const p = await pod();
     const r = await p.ask("GET", "/repos");
-    expect(r).toEqual({ status: 200, body: "o/a\no/b\n" });
-    expect(r.body).not.toContain(SECRET);
-    expect(p.seen).toHaveLength(0);
+    assert.deepEqual(r, { status: 200, body: "o/a\no/b\n" });
+    assert.ok(!r.body.includes(SECRET), r.body);
+    assert.equal(p.seen.length, 0);
   });
 });
 
@@ -180,17 +188,17 @@ describe("factory-brokerd: what it refuses before the gateway hears of it", () =
       "/agent-token?name=a%20b",
       "/agent-token?name=",
     ]) {
-      expect(await p.ask("POST", url)).toMatchObject({ status: 400 });
+      assertParts(await p.ask("POST", url), { status: 400 });
     }
-    expect(p.seen).toHaveLength(0);
+    assert.equal(p.seen.length, 0);
   });
 
   it("answers 404 for a route it does not have and 405 for the wrong method", async () => {
     const p = await pod();
-    expect((await p.ask("POST", "/secret")).status).toBe(404);
-    expect((await p.ask("GET", "/git-credential?repo=o/a")).status).toBe(405);
-    expect((await p.ask("POST", "/repos")).status).toBe(405);
-    expect(p.seen).toHaveLength(0);
+    assert.equal((await p.ask("POST", "/secret")).status, 404);
+    assert.equal((await p.ask("GET", "/git-credential?repo=o/a")).status, 405);
+    assert.equal((await p.ask("POST", "/repos")).status, 405);
+    assert.equal(p.seen.length, 0);
   });
 
   it("never lets a request choose a header: the capability's are the only ones sent", async () => {
@@ -214,8 +222,8 @@ describe("factory-brokerd: what it refuses before the gateway hears of it", () =
       req.on("error", fail);
       req.end();
     });
-    expect(p.seen[0]!.headers.authorization).toBe(`Bearer ${SECRET}`);
-    expect(p.seen[0]!.headers["x-factory-repos"]).toBe("o/a,o/b");
+    assert.equal(p.seen[0]!.headers.authorization, `Bearer ${SECRET}`);
+    assert.equal(p.seen[0]!.headers["x-factory-repos"], "o/a,o/b");
   });
 });
 
@@ -224,7 +232,7 @@ describe("factory-brokerd: the gateway's answers", () => {
     const p = await pod({
       upstream: () => ({ status: 403, body: "no push access" }),
     });
-    expect(await p.ask("POST", "/git-credential?repo=o/a")).toEqual({
+    assert.deepEqual(await p.ask("POST", "/git-credential?repo=o/a"), {
       status: 403,
       body: "no push access",
     });
@@ -232,29 +240,30 @@ describe("factory-brokerd: the gateway's answers", () => {
 
   it("answers 504 when the gateway cannot be reached, so a caller can tell offline from refused", async () => {
     const p = await pod({ upstream: () => "drop" });
-    expect(await p.ask("POST", "/git-credential?repo=o/a")).toMatchObject({
+    assertParts(await p.ask("POST", "/git-credential?repo=o/a"), {
       status: 504,
     });
   });
 
   it("opens the socket to every user of the pod and nothing else", async () => {
     const p = await pod();
-    expect(fs.statSync(p.socket).mode & 0o777).toBe(0o666);
+    assert.equal(fs.statSync(p.socket).mode & 0o777, 0o666);
   });
 });
 
 describe("factory-brokerd: the capability file", () => {
   it("reads KEY='value' lines and ignores the rest", () => {
-    expect(
+    assert.deepEqual(
       brokerd.readCapability(
         "FACTORY_BROKER_URL='https://x/git-credential'\nHOME='/root'\nFACTORY_BROKER_SECRET=bare\n",
       ),
-    ).toEqual({ FACTORY_BROKER_URL: "https://x/git-credential" });
+      { FACTORY_BROKER_URL: "https://x/git-credential" },
+    );
   });
 
   it("refuses a capability it could not send safely: no route, a bad list, a bad subject, a secret with a line break", () => {
     const ok = brokerd.readCapability(CAPABILITY().replace("__PORT__", "1"));
-    expect(() => brokerd.brokerFrom(ok)).not.toThrow();
+    assert.doesNotThrow(() => brokerd.brokerFrom(ok));
     const patches: Record<string, string>[] = [
       { FACTORY_BROKER_URL: "https://x/other" },
       { FACTORY_BROKER_REPOS: "o/a,,o/b" },
@@ -263,7 +272,7 @@ describe("factory-brokerd: the capability file", () => {
       { FACTORY_BROKER_SECRET: "x\ny" },
     ];
     for (const patch of patches) {
-      expect(() => brokerd.brokerFrom({ ...ok, ...patch })).toThrow();
+      assert.throws(() => brokerd.brokerFrom({ ...ok, ...patch }));
     }
   });
 });

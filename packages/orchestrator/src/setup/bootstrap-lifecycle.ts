@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * `orchestrator bootstrap`: how far a team is from a running host, as one lifecycle.
@@ -20,7 +20,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  *   A changed plan (a different digest) or a credential that went missing withdraws the approval.
  * - `up`: the host exists. The end.
  */
-export const bootstrap = defineLifecycle({
+export const bootstrapLifecycle = defineLifecycle({
   name: "bootstrap",
   initial: "planned",
   events: [
@@ -114,5 +114,5 @@ export const bootstrap = defineLifecycle({
   },
 });
 
-export type BootstrapState = (typeof bootstrap.stateNames)[number];
-export type BootstrapEvent = (typeof bootstrap.events)[number];
+export type BootstrapState = (typeof bootstrapLifecycle.stateNames)[number];
+export type BootstrapEvent = (typeof bootstrapLifecycle.events)[number];

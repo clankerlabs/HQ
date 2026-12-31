@@ -58,6 +58,12 @@ access:
       clientId: secret:tailscaleOAuthClientId
       clientSecret: secret:tailscaleOAuthClientSecret
 
+image:
+  # Where this host's images come from: the namespace your own image pipeline pushes to, and the
+  # repository and branch whose signature the host accepts on them.
+  namespace: ghcr.io/acme
+  signedBy: acme/hq@main
+
 secrets:
   # The host's own encrypted secret store, kept beside its state.
   provider: orchestrator
@@ -75,5 +81,5 @@ gateway:
   host: api.dev.example.com
   # An exact release tag of the gateway image; rollback is the previous one.
   # `image:` names a mirror or a fork of the image (default: `<image.namespace>/factory-gateway`).
-  imageTag: "v4.2.2"
+  imageTag: "v5.0.0"
   appFrom: {}

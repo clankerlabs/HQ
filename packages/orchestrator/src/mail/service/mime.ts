@@ -4,7 +4,7 @@
  * which can emit a CR or LF outside a fold it wrote itself, so no input (a
  * display name, a subject, an address) can add a header.
  */
-import type { OutboundMessage } from "./types.js";
+import type { OutboundMessage } from "./types.ts";
 
 const CRLF = "\r\n";
 

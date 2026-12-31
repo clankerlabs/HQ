@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { sha256 } from "../shared/values.ts";
 
 /**
  * THE ARCHIVE FORMAT the engine copies off a host and puts back on one: `hq gateway backup|restore`
@@ -47,9 +47,6 @@ export const SEND_ARCHIVE_SH = `send_archive() {
   echo "${ARCHIVE_MARK.end}"
 }
 `;
-
-export const sha256 = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 /** `<hex> <bytes>`: what `sum256` prints for the same bytes. */
 export const sumLine = (bytes: Buffer): string =>

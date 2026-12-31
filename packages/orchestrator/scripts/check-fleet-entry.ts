@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
-import { parseFleetText } from "../src/fleet/read.js";
-import { isWorkspaceEntry, normaliseRepoUrl } from "../src/schema/fleet.js";
+import { parseFleetText } from "../src/fleet/read.ts";
+import { isWorkspaceEntry, normaliseRepoUrl } from "../src/schema/fleet.ts";
 
 /**
  * The pod workflow's `entry` check:
  *
- *   tsx scripts/check-fleet-entry.ts <fleet file> <entry>
+ *   node scripts/check-fleet-entry.ts <fleet file> <entry>
  *
  * `entry` is free text in the workflow (a fleet has as many repositories as its
  * owner lists, so the workflow can never carry the list); this reads the fleet

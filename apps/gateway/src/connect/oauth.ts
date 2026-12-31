@@ -6,8 +6,8 @@
 // own client with no setup. An issuer that takes no such document and offers a `registration_endpoint` is asked for an id
 // instead (RFC 7591, the spec's other way): one client per connection, its id sealed with the state row and then with the
 // tokens it got, and remembered nowhere else.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { base64url, randomBytes, utf8 } from "../shared/encoding.ts";
-import { messageOf } from "../shared/http.ts";
 import { at, type JsonObject, readObject } from "../shared/json.ts";
 import type { Endpoints } from "./discovery.ts";
 import { ConnectFailure, type FailureCode } from "./failure.ts";

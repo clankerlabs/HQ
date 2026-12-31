@@ -13,17 +13,17 @@
 //
 // The Worker checks the secret's MAC before it names this object (src/workspace/hook-secret.ts) and hands on only the
 // secret's hash; what is stored and compared here is that hash, which is what makes a hook revocable.
+import { isObject } from "@clankerlabs/common/core/values";
 import { plainText } from "../shared/text.ts";
 import { accessStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import { githubSettings, publicOrigin } from "../auth/settings.ts";
 import { askBoardAs, postingIn } from "../board/call.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { sameHex, sha256 } from "../shared/encoding.ts";
 import { json, Refused, refusal } from "../shared/http.ts";
 import {
   at,
-  isObject,
   type JsonObject,
   parseJson,
   readJson,

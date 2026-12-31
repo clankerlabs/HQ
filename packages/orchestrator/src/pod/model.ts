@@ -1,5 +1,5 @@
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { EgressPlan } from "../container/egress.js";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { EgressPlan } from "../container/egress.ts";
 
 /**
  * THE PORTABLE POD MODEL: what a pod is, with no runtime in it.

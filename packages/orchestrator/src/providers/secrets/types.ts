@@ -18,7 +18,7 @@
  * workflow as ONE secret) and `aws-secrets-manager` (one secret per name in
  * the owner's AWS account, read with the runner's own AWS credentials).
  */
-import { MASK_MIN, sharedMasker } from "./mask.js";
+import { MASK_MIN, sharedMasker } from "./mask.ts";
 /**
  * When a stored value was stored, by what and through which verb (infra/secret-meta.ts). Non-secret:
  * never the value, a hash of it or its length. A provider that cannot keep it has no `meta`.
@@ -67,14 +67,15 @@ export interface SecretsProvider {
 }
 
 export class MissingSecretsError extends Error {
-  constructor(
-    readonly missing: readonly string[],
-    where: string,
-  ) {
+  readonly missing: readonly string[];
+
+  constructor(missing: readonly string[], where: string) {
     super(
       `${missing.length} secret(s) are not set in ${where}:\n${missing.map((n) => `  ${n}`).join("\n")}\n\n` +
         `Set each with \`hq secrets set <NAME> --host <id>\` (docs/first-week.md).`,
     );
+    this.missing = missing;
+
     this.name = "MissingSecretsError";
   }
 }

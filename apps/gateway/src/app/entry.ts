@@ -1,7 +1,7 @@
 // The web app's worker, when the HOST serves the app (`gateway-server serve` with
 // GATEWAY_APP_DIR): the main module of the `app` service.
 //
-// The app's own worker is apps/client/pages/_worker.js, embedded UNMODIFIED as the
+// The app's own worker is apps/client/pages/_worker.ts, embedded UNMODIFIED as the
 // module `_worker.js` beside this one and run as it runs on a hosted static
 // platform. It derives everything it trusts about its own origin from the
 // request URL: the `Origin` a write or a socket must carry, the sign-in's

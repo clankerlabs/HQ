@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
 import * as path from "node:path";
-import { slugOf } from "../init.js";
-import { repositoryFromRemote } from "../replicator-config.js";
-import { pickCustomizations } from "../schema/customizations.js";
-import { memberName, normaliseRepoUrl } from "../schema/fleet.js";
-import { SLUG_PATTERN } from "../schema/refs.js";
-import { workspaceOf } from "./build.js";
-import { parseJsonc } from "./jsonc.js";
-import type { RepoIdentity } from "./read.js";
+import { slugOf } from "../init/init.ts";
+import { repositoryFromRemote } from "../replicator/targets.ts";
+import { pickCustomizations } from "../schema/customizations.ts";
+import { memberName, normaliseRepoUrl } from "../schema/fleet.ts";
+import { SLUG_PATTERN } from "../schema/refs.ts";
+import { workspaceOf } from "./build.ts";
+import { parseJsonc } from "./jsonc.ts";
+import type { RepoIdentity } from "./read.ts";
 
 /**
  * The repository of a dev-container file read from this machine, with no fleet file to name it: what the file says of

@@ -1,17 +1,19 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, it, expect } from "@jest/globals";
-import { podGatewayOrigin } from "../src/container/front-network.js";
-import { brokerFor } from "../src/container/broker.js";
-import { readHostFiles } from "../src/host/files.js";
-import { renderGatewayRoute } from "../src/host/gateway.js";
-import { engineFetch } from "../src/host/loopback-fetch.js";
-import { podGateDefaults } from "../src/schema/gateway-config.js";
-import { isLoopbackName, webOrigin } from "../src/schema/origin.js";
-import type { FetchLike } from "../src/providers/ingress/cloudflare-tunnel.js";
-import { validateDevcontainerText } from "../src/validate.js";
-import { containerRoutesGated } from "../src/container/routes.js";
-import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
+
+import { podGatewayOrigin } from "../src/container/front-network.ts";
+import { brokerFor } from "../src/container/broker.ts";
+import { readHostFiles } from "../src/host/files.ts";
+import { renderGatewayRoute } from "../src/host/gateway.ts";
+import { engineFetch } from "../src/host/loopback-fetch.ts";
+import { podGateDefaults } from "../src/schema/gateway-config.ts";
+import { isLoopbackName, webOrigin } from "../src/schema/origin.ts";
+import type { FetchLike } from "../src/providers/ingress/cloudflare-tunnel.ts";
+import { validateDevcontainerText } from "../src/validate/validate.ts";
+import { containerRoutesGated } from "../src/container/routes.ts";
+import { freshSpec, REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * A host that is this machine names everything under `localhost` and serves it over plain HTTP on
@@ -33,30 +35,34 @@ const thisMachine = (port?: number) =>
 describe("webOrigin", () => {
   it("is https for a published name and http on the loopback, with the port when it is not 80", () => {
     const server = freshSpec();
-    expect(webOrigin(server, "dev-alice.acme.example")).toBe(
+    assert.equal(
+      webOrigin(server, "dev-alice.acme.example"),
       "https://dev-alice.acme.example",
     );
-    expect(webOrigin(thisMachine(), "dev-alice.localhost")).toBe(
+    assert.equal(
+      webOrigin(thisMachine(), "dev-alice.localhost"),
       "http://dev-alice.localhost",
     );
-    expect(webOrigin(thisMachine(8080), "dev-alice.localhost")).toBe(
+    assert.equal(
+      webOrigin(thisMachine(8080), "dev-alice.localhost"),
       "http://dev-alice.localhost:8080",
     );
     // A real name on a local host (a tailnet with a certificate) is still https.
-    expect(webOrigin(thisMachine(8080), "dev-alice.acme.example")).toBe(
+    assert.equal(
+      webOrigin(thisMachine(8080), "dev-alice.acme.example"),
       "https://dev-alice.acme.example",
     );
   });
 
   it("reads only the zone, never a lookalike", () => {
-    expect(isLoopbackName("localhost")).toBe(true);
-    expect(isLoopbackName("Gateway.LOCALHOST.")).toBe(true);
-    expect(isLoopbackName("localhost.acme.example")).toBe(false);
-    expect(isLoopbackName("notlocalhost")).toBe(false);
+    assert.equal(isLoopbackName("localhost"), true);
+    assert.equal(isLoopbackName("Gateway.LOCALHOST."), true);
+    assert.equal(isLoopbackName("localhost.acme.example"), false);
+    assert.equal(isLoopbackName("notlocalhost"), false);
   });
 
   it("sends a browser without a pod cookie to the app on the loopback", () => {
-    expect(podGateDefaults(thisMachine(8080))).toEqual({
+    assert.deepEqual(podGateDefaults(thisMachine(8080)), {
       zone: "localhost",
       appOrigin: "http://app.localhost:8080",
     });
@@ -65,21 +71,23 @@ describe("webOrigin", () => {
 
 describe("a container's way to the gateway", () => {
   it("is Traefik's container name on the loopback, the public origin elsewhere", () => {
-    expect(podGatewayOrigin(thisMachine(8080))).toBe("http://traefik");
-    expect(
+    assert.equal(podGatewayOrigin(thisMachine(8080)), "http://traefik");
+    assert.equal(
       podGatewayOrigin(
         freshSpec({
           gateway: { host: "gw.acme.example", imageTag: "v1.0.0" },
         } as never),
       ),
-    ).toBe("https://gw.acme.example");
+      "https://gw.acme.example",
+    );
   });
 
   it("is routed to the gateway by Traefik, and only on a loopback host", () => {
     const files = readHostFiles(REPO_ROOT);
     const local = renderGatewayRoute(thisMachine(), files.gatewayRoute);
-    expect(local).toContain(
-      'rule: "Host(`gateway.localhost`) || Host(`traefik`)"',
+    assert.ok(
+      local.includes('rule: "Host(`gateway.localhost`) || Host(`traefik`)"'),
+      local,
     );
     const server = renderGatewayRoute(
       freshSpec({
@@ -87,8 +95,8 @@ describe("a container's way to the gateway", () => {
       } as never),
       files.gatewayRoute,
     );
-    expect(server).toContain('rule: "Host(`gw.acme.example`)"\n');
-    expect(server).not.toContain("Host(`traefik`)");
+    assert.ok(server.includes('rule: "Host(`gw.acme.example`)"\n'), server);
+    assert.ok(!server.includes("Host(`traefik`)"), server);
   });
 
   it("hands the pod the container address and probes the gateway at its own origin", async () => {
@@ -105,8 +113,8 @@ describe("a container's way to the gateway", () => {
       ["https://github.com/o/a.git"],
       f,
     );
-    expect(b?.url).toBe("http://traefik/broker/git-credential");
-    expect(urls).toEqual([
+    assert.equal(b?.url, "http://traefik/broker/git-credential");
+    assert.deepEqual(urls, [
       "http://gateway.localhost:8080/broker/git-credential?probe=1&repo=o%2Fa",
     ]);
   });
@@ -149,11 +157,11 @@ describe("engineFetch", () => {
         `http://dev-alice.localhost:${srv.port}/path?q=1`,
         { method: "POST", headers: { "x-a": "b" }, body: "hi" },
       );
-      expect(res.status).toBe(201);
-      expect(res.ok).toBe(true);
-      expect(await res.text()).toBe("made");
-      expect(res.headers?.get("X-Answer")).toBe("yes");
-      expect(srv.seen).toEqual([
+      assert.equal(res.status, 201);
+      assert.equal(res.ok, true);
+      assert.equal(await res.text(), "made");
+      assert.equal(res.headers?.get("X-Answer"), "yes");
+      assert.deepEqual(srv.seen, [
         {
           host: `dev-alice.localhost:${srv.port}`,
           method: "POST",
@@ -173,11 +181,11 @@ describe("engineFetch", () => {
       return new Response("x");
     };
     await engineFetch(inner)("https://gw.acme.example/x");
-    expect(urls).toEqual(["https://gw.acme.example/x"]);
-    await expect(
-      engineFetch(inner)("https://gateway.localhost/x"),
-    ).rejects.toThrow(/http on this machine/);
-    expect(urls).toHaveLength(1);
+    assert.deepEqual(urls, ["https://gw.acme.example/x"]);
+    await assert.rejects(engineFetch(inner)("https://gateway.localhost/x"), {
+      message: /http on this machine/,
+    });
+    assert.equal(urls.length, 1);
   });
 });
 
@@ -185,7 +193,7 @@ describe("validate on a host that is this machine", () => {
   it("asks no pull token for a machine image and does not call a loopback port unreachable", async () => {
     const r = await validateDevcontainerText(
       {
-        image: "localhost/hq/factory-base:4",
+        image: "localhost/hq/factory-base:5",
         forwardPorts: [8080],
         portsAttributes: { "8080": { label: "web" } },
         customizations: {
@@ -201,16 +209,16 @@ describe("validate on a host that is this machine", () => {
         hostSpec: { spec: thisMachine(), source: "local.yml" },
       },
     );
-    expect(r.errors).toEqual([]);
-    expect(r.warnings.join("\n")).not.toMatch(/pull token|reachable only/);
+    assert.deepEqual(r.errors, []);
+    assert.doesNotMatch(r.warnings.join("\n"), /pull token|reachable only/);
   });
 });
 
 describe("a single container's routes and the sign-in gate", () => {
   it("are gated with a gateway, fail closed without one, and open only under the loopback zone", () => {
-    expect(containerRoutesGated({ gateway: {} }, "localhost")).toBe(true);
-    expect(containerRoutesGated({ gateway: {} }, "acme.example")).toBe(true);
-    expect(containerRoutesGated({}, "acme.example")).toBe(true);
-    expect(containerRoutesGated({}, "localhost")).toBe(false);
+    assert.equal(containerRoutesGated({ gateway: {} }, "localhost"), true);
+    assert.equal(containerRoutesGated({ gateway: {} }, "acme.example"), true);
+    assert.equal(containerRoutesGated({}, "acme.example"), true);
+    assert.equal(containerRoutesGated({}, "localhost"), false);
   });
 });

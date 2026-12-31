@@ -1,19 +1,21 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { run } from "../src/cli.js";
-import { loadContainerInput } from "../src/container/input.js";
-import { expandFleet, renderDiscoveryLine } from "../src/fleet/discover.js";
-import { readFleet } from "../src/fleet/read.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
+import { loadContainerInput } from "../src/container/load-input.ts";
+import { expandFleet, renderDiscoveryLine } from "../src/fleet/discover.ts";
+import { readFleet } from "../src/fleet/read.ts";
 import {
   allocateSshPorts,
   FleetSchema,
   globMatches,
   type Fleet,
-} from "../src/schema/fleet.js";
-import { formatIssues } from "../src/issues.js";
-import { fakeGithub, type FakeRepo } from "./helpers/fake-github.js";
+} from "../src/schema/fleet.ts";
+import { formatIssues } from "../src/validate/issues.ts";
+import { fakeGithub, type FakeRepo } from "./helpers/fake-github.ts";
 
 /**
  * `discover:` — a rule that lists a GitHub organisation's repositories
@@ -21,7 +23,7 @@ import { fakeGithub, type FakeRepo } from "./helpers/fake-github.js";
  * expands to entries at read time. Nothing here touches the network.
  */
 const HOST_FIXTURE = path.join(
-  __dirname,
+  import.meta.dirname,
   "fixtures",
   "manifests",
   "hosts",
@@ -117,7 +119,7 @@ function twentyFive(): Listed[] {
 }
 
 function fleetDir(text: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "discover-"));
+  const dir = tempDir("discover-");
   fs.mkdirSync(path.join(dir, "hosts"));
   fs.copyFileSync(HOST_FIXTURE, path.join(dir, "hosts", "acme-hel1.yml"));
   const file = path.join(dir, "factory.yml");
@@ -137,9 +139,9 @@ describe("discover: the schema", () => {
 
   it("a fleet may list nothing but a rule; defaults are plan-only, no exclusions", () => {
     const f = parse(fleetText(RULE()));
-    expect(f.repos).toEqual([]);
-    expect(f.discover).toHaveLength(1);
-    expect(f.discover![0]).toMatchObject({
+    assert.deepEqual(f.repos, []);
+    assert.equal(f.discover!.length, 1);
+    assertParts(f.discover![0], {
       org: "acme",
       topic: "orchestrator",
       exclude: [],
@@ -147,61 +149,64 @@ describe("discover: the schema", () => {
       enabled: true,
       devcontainer: ".devcontainer/devcontainer.json",
     });
+    assert.equal(f.discover![0]!.exclude.length, 0);
   });
 
   it("a fleet with neither repos nor rules is refused", () => {
-    expect(issues("version: 1\nhost: ./hosts/acme-hel1.yml\n")).toMatch(
+    assert.match(
+      issues("version: 1\nhost: ./hosts/acme-hel1.yml\n"),
       /lists no repository/,
     );
   });
 
   it("a rule needs `access.github` like an entry, refuses unknown keys, a bad topic, a pinned ssh port", () => {
-    expect(issues(fleetText("discover:\n  - org: acme\n"))).toMatch(/access/);
-    expect(issues(fleetText(RULE("    frobnicate: 1\n")))).toMatch(
-      /frobnicate/,
-    );
-    expect(
+    assert.match(issues(fleetText("discover:\n  - org: acme\n")), /access/);
+    assert.match(issues(fleetText(RULE("    frobnicate: 1\n"))), /frobnicate/);
+    assert.match(
       issues(
         fleetText(RULE().replace("topic: orchestrator", "topic: Not A Topic")),
       ),
-    ).toMatch(/topic/);
-    expect(issues(fleetText(RULE("    pod:\n      sshPort: 2250\n")))).toMatch(
+      /topic/,
+    );
+    assert.match(
+      issues(fleetText(RULE("    pod:\n      sshPort: 2250\n"))),
       /cannot pin `pod.sshPort`/,
     );
-    expect(issues(fleetText(RULE("    autoJoin: always\n")))).toMatch(
-      /autoJoin/,
-    );
+    assert.match(issues(fleetText(RULE("    autoJoin: always\n"))), /autoJoin/);
   });
 
   it("a workspace rule (`devcontainer: false`) needs a pod, like an entry", () => {
-    expect(
+    assert.match(
       issues(
         `version: 1\nhost: ./hosts/acme-hel1.yml\n${RULE("    devcontainer: false\n")}`,
       ),
-    ).toMatch(/POD/);
+      /POD/,
+    );
   });
 
   it("`pod.default` may name a repository a rule supplies; a stranger is still refused", () => {
-    expect(
+    assert.equal(
       FleetSchema.safeParse(
         yaml.parse(
           fleetText(RULE()).replace("pod: {}", "pod:\n  default: acme/svc-00"),
         ),
       ).success,
-    ).toBe(true);
-    expect(
+      true,
+    );
+    assert.match(
       issues(
         fleetText(RULE()).replace("pod: {}", "pod:\n  default: other/svc-00"),
       ),
-    ).toMatch(/not listed in `repos`/);
+      /not listed in `repos`/,
+    );
   });
 
   it("globs: `*` and `?`, case-insensitive, whole-name", () => {
-    expect(globMatches("svc-*", "svc-00")).toBe(true);
-    expect(globMatches("svc-0?", "svc-07")).toBe(true);
-    expect(globMatches("svc-0?", "svc-100")).toBe(false);
-    expect(globMatches("SVC-00", "svc-00")).toBe(true);
-    expect(globMatches("a.b", "axb")).toBe(false);
+    assert.equal(globMatches("svc-*", "svc-00"), true);
+    assert.equal(globMatches("svc-0?", "svc-07"), true);
+    assert.equal(globMatches("svc-0?", "svc-100"), false);
+    assert.equal(globMatches("SVC-00", "svc-00"), true);
+    assert.equal(globMatches("a.b", "axb"), false);
   });
 });
 
@@ -229,10 +234,14 @@ describe("discover: expansion", () => {
       org,
     );
     const tagged = ["svc-00", "svc-05", "svc-10", "svc-15", "svc-20"];
-    expect(discovered.repos.map((r) => r.slug)).toEqual(
+    assert.deepEqual(
+      discovered.repos.map((r) => r.slug),
       tagged.map((n) => `acme/${n}`),
     );
-    expect(discovered.repos.every((r) => r.source === "discovered")).toBe(true);
+    assert.equal(
+      discovered.repos.every((r) => r.source === "discovered"),
+      true,
+    );
 
     const twin = await readOf(
       fleetText(
@@ -246,16 +255,18 @@ describe("discover: expansion", () => {
       ),
       org,
     );
-    expect(rows(discovered)).toEqual(rows(twin));
-    expect(rows(discovered).map((r) => r.sshPort)).toEqual([
-      2201, 2202, 2203, 2204, 2205,
-    ]);
+    assert.deepEqual(rows(discovered), rows(twin));
+    assert.deepEqual(
+      rows(discovered).map((r) => r.sshPort),
+      [2201, 2202, 2203, 2204, 2205],
+    );
     // The expanded entry IS the hand-written one (the entries differ in nothing).
-    expect(discovered.fleet.repos).toEqual(twin.fleet.repos);
-    expect(discovered.fleet.discover).toBeUndefined();
+    assert.deepEqual(discovered.fleet.repos, twin.fleet.repos);
+    assert.equal(discovered.fleet.discover, undefined);
     // One listing call, one ref lookup + one file per entry — never a file for an untagged repo.
-    expect(org.listCalls).toHaveLength(1);
-    expect(org.calls.some((c) => c.url.includes("/repos/acme/svc-01/"))).toBe(
+    assert.equal(org.listCalls.length, 1);
+    assert.equal(
+      org.calls.some((c) => c.url.includes("/repos/acme/svc-01/")),
       false,
     );
   });
@@ -270,9 +281,9 @@ describe("discover: expansion", () => {
       parse(fleetText(RULE("    autoJoin: join\n"))),
       { fetchText: org.fetchText, env: {} },
     );
-    expect(x.discovery[0]!.listed).toBe(115);
-    expect(x.fleet.repos).toHaveLength(115);
-    expect(org.listCalls).toHaveLength(3);
+    assert.equal(x.discovery[0]!.listed, 115);
+    assert.equal(x.fleet.repos.length, 115);
+    assert.equal(org.listCalls.length, 3);
   });
 
   it("archived repositories are never taken; a repository's own default branch is the ref unless the rule says one", async () => {
@@ -284,14 +295,15 @@ describe("discover: expansion", () => {
       parse(fleetText(RULE("    autoJoin: join\n"))),
       { fetchText: org.fetchText, env: {} },
     );
-    expect(x.fleet.repos.map((r) => [r.url, r.ref])).toEqual([
-      ["https://github.com/acme/trunk", "trunk"],
-    ]);
+    assert.deepEqual(
+      x.fleet.repos.map((r) => [r.url, r.ref]),
+      [["https://github.com/acme/trunk", "trunk"]],
+    );
     const pinned = await expandFleet(
       parse(fleetText(RULE("    autoJoin: join\n    ref: develop\n"))),
       { fetchText: org.fetchText, env: {} },
     );
-    expect(pinned.fleet.repos[0]!.ref).toBe("develop");
+    assert.equal(pinned.fleet.repos[0]!.ref, "develop");
   });
 
   it("`exclude` removes names and globs (and `owner/name`), and says so", async () => {
@@ -304,16 +316,17 @@ describe("discover: expansion", () => {
       ),
       { fetchText: org.fetchText, env: {} },
     );
-    expect(x.fleet.repos.map((r) => r.url.split("/").pop())).toEqual([
-      "svc-00",
-      "svc-20",
-    ]);
-    expect(x.discovery[0]!.excluded).toEqual([
+    assert.deepEqual(
+      x.fleet.repos.map((r) => r.url.split("/").pop()),
+      ["svc-00", "svc-20"],
+    );
+    assert.deepEqual(x.discovery[0]!.excluded, [
       "acme/svc-05",
       "acme/svc-10",
       "acme/svc-15",
     ]);
-    expect(renderDiscoveryLine(x.discovery[0]!)).toBe(
+    assert.equal(
+      renderDiscoveryLine(x.discovery[0]!),
       "discover acme topic orchestrator: 5 found, 2 joined, 3 excluded",
     );
   });
@@ -325,16 +338,19 @@ describe("discover: expansion", () => {
       `  - url: acme/svc-05\n    ref: develop\n    enabled: false\n    owner: platform\n${ACCESS}`,
     );
     const read = await readOf(text, org);
-    expect(read.skipped).toEqual(["acme/svc-05"]);
-    expect(read.repos.map((r) => [r.slug, r.source ?? "explicit"])).toEqual([
-      ["acme/svc-00", "discovered"],
-      ["acme/svc-10", "discovered"],
-      ["acme/svc-15", "discovered"],
-      ["acme/svc-20", "discovered"],
-    ]);
-    expect(read.discovery![0]!.overridden).toEqual(["acme/svc-05"]);
+    assert.deepEqual(read.skipped, ["acme/svc-05"]);
+    assert.deepEqual(
+      read.repos.map((r) => [r.slug, r.source ?? "explicit"]),
+      [
+        ["acme/svc-00", "discovered"],
+        ["acme/svc-10", "discovered"],
+        ["acme/svc-15", "discovered"],
+        ["acme/svc-20", "discovered"],
+      ],
+    );
+    assert.deepEqual(read.discovery![0]!.overridden, ["acme/svc-05"]);
     // Explicit entries come first in the file, so a positional port is theirs.
-    expect(read.fleet.repos[0]!.url).toBe("acme/svc-05");
+    assert.equal(read.fleet.repos[0]!.url, "acme/svc-05");
   });
 
   it("`plan-only` (the default) shows what a rule found and joins NOTHING: no entry, no file read", async () => {
@@ -343,22 +359,31 @@ describe("discover: expansion", () => {
       fleetText(RULE(), `  - url: acme/svc-01\n    ref: main\n${ACCESS}`),
       org,
     );
-    expect(read.repos.map((r) => r.slug)).toEqual(["acme/svc-01"]);
+    assert.deepEqual(
+      read.repos.map((r) => r.slug),
+      ["acme/svc-01"],
+    );
     const d = read.discovery![0]!;
-    expect(d.status).toBe("ok");
-    expect(d.joined).toEqual([]);
-    expect(d.pending).toEqual([
+    assert.equal(d.status, "ok");
+    assert.deepEqual(d.joined, []);
+    assert.deepEqual(d.pending, [
       "acme/svc-00",
       "acme/svc-05",
       "acme/svc-10",
       "acme/svc-15",
       "acme/svc-20",
     ]);
-    expect(d.found.every((f) => f.skipped === "pending")).toBe(true);
-    expect(renderDiscoveryLine(d)).toContain("5 pending (autoJoin: plan-only)");
-    expect(
+    assert.equal(
+      d.found.every((f) => f.skipped === "pending"),
+      true,
+    );
+    assert.ok(
+      renderDiscoveryLine(d).includes("5 pending (autoJoin: plan-only)"),
+    );
+    assert.equal(
       org.calls.some((c) => /\/repos\/acme\/svc-0[05]\//.test(c.url)),
-    ).toBe(false);
+      false,
+    );
   });
 
   it("the first rule keeps a repository two rules both list; rules keep their own access", async () => {
@@ -374,13 +399,14 @@ describe("discover: expansion", () => {
       ),
       { fetchText: org.fetchText, env: {} },
     );
-    expect(x.fleet.repos.map((r) => [r.url.split("/").pop(), r.owner])).toEqual(
+    assert.deepEqual(
+      x.fleet.repos.map((r) => [r.url.split("/").pop(), r.owner]),
       [
         ["a", "one"],
         ["b", "two"],
       ],
     );
-    expect(x.discovery[1]!.overridden).toEqual(["acme/a"]);
+    assert.deepEqual(x.discovery[1]!.overridden, ["acme/a"]);
   });
 
   it("a user account is listed through `/users/<login>/repos` when `/orgs/` says 404", async () => {
@@ -391,13 +417,13 @@ describe("discover: expansion", () => {
       parse(fleetText(RULE("    autoJoin: join\n"))),
       { fetchText: org.fetchText, env: {} },
     );
-    expect(x.fleet.repos).toHaveLength(1);
-    expect(org.listCalls).toHaveLength(2);
+    assert.equal(x.fleet.repos.length, 1);
+    assert.equal(org.listCalls.length, 2);
   });
 
   it("the expanded fleet is validated as a whole: two rules cannot overfill `pod.maxMembers`", async () => {
     const org = fakeOrg("acme", twentyFive());
-    await expect(
+    await assert.rejects(
       expandFleet(
         parse(
           fleetText(RULE("    autoJoin: join\n")).replace(
@@ -407,7 +433,8 @@ describe("discover: expansion", () => {
         ),
         { fetchText: org.fetchText, env: {} },
       ),
-    ).rejects.toThrow(/maxMembers/);
+      { message: /maxMembers/ },
+    );
   });
 
   it("ssh ports stay put when a discovered repository appears in the middle (the pod's ledger)", async () => {
@@ -417,7 +444,7 @@ describe("discover: expansion", () => {
       { fetchText: before.fetchText, env: {} },
     );
     const first = allocateSshPorts(a.fleet);
-    expect(Object.fromEntries(first.ports)).toMatchObject({
+    assertParts(Object.fromEntries(first.ports), {
       "acme/svc-00": 2201,
       "acme/svc-05": 2202,
       "acme/svc-10": 2203,
@@ -430,19 +457,15 @@ describe("discover: expansion", () => {
       parse(fleetText(RULE("    autoJoin: join\n"))),
       { fetchText: after.fetchText, env: {} },
     );
-    expect(b.fleet.repos.map((r) => r.url.split("/").pop())).toEqual([
-      "svc-00",
-      "svc-05",
-      "svc-07",
-      "svc-10",
-      "svc-15",
-      "svc-20",
-    ]);
+    assert.deepEqual(
+      b.fleet.repos.map((r) => r.url.split("/").pop()),
+      ["svc-00", "svc-05", "svc-07", "svc-10", "svc-15", "svc-20"],
+    );
     // Without a ledger the middle insertion would shift everyone after it…
-    expect(allocateSshPorts(b.fleet).ports.get("acme/svc-10")).toBe(2204);
+    assert.equal(allocateSshPorts(b.fleet).ports.get("acme/svc-10"), 2204);
     // …with the pod's ledger nobody moves and the newcomer takes a free port.
     const next = allocateSshPorts(b.fleet, first.ledger);
-    expect(Object.fromEntries(next.ports)).toEqual({
+    assert.deepEqual(Object.fromEntries(next.ports), {
       "acme/svc-00": 2201,
       "acme/svc-05": 2202,
       "acme/svc-10": 2203,
@@ -490,9 +513,8 @@ describe("discover: a listing that cannot be read removes nothing", () => {
       /not a repository list/,
     ],
   ];
-  it.each(failures)(
-    "%s: the rule is `unreachable`, the previous members of its organisation are carried forward pinned at their sha, nothing else is added",
-    async (_n, over, why) => {
+  for (const [n, over, why] of failures)
+    it(`${n}: the rule is \`unreachable\`, the previous members of its organisation are carried forward pinned at their sha, nothing else is added`, async () => {
       const org = fakeOrg("acme", twentyFive(), over);
       const x = await expandFleet(rule, {
         fetchText: org.fetchText,
@@ -500,25 +522,26 @@ describe("discover: a listing that cannot be read removes nothing", () => {
         retain,
       });
       const d = x.discovery[0]!;
-      expect(d.status).toBe("unreachable");
-      expect(d.reason).toMatch(why);
-      expect(d.retained).toEqual(["acme/svc-05", "acme/ws"]);
-      expect(
+      assert.equal(d.status, "unreachable");
+      assert.match(d.reason!, why);
+      assert.deepEqual(d.retained, ["acme/svc-05", "acme/ws"]);
+      assert.deepEqual(
         x.fleet.repos.map((r) => [
           r.url.split("/").pop(),
           r.ref,
           r.devcontainer,
         ]),
-      ).toEqual([
-        ["svc-05", sha(9), ".devcontainer/devcontainer.json"],
-        ["ws", sha(8), false],
-      ]);
-      expect([...x.retained]).toEqual(["acme/svc-05", "acme/ws"]);
-      expect(renderDiscoveryLine(d)).toMatch(
+        [
+          ["svc-05", sha(9), ".devcontainer/devcontainer.json"],
+          ["ws", sha(8), false],
+        ],
+      );
+      assert.deepEqual([...x.retained], ["acme/svc-05", "acme/ws"]);
+      assert.match(
+        renderDiscoveryLine(d),
         /UNREACHABLE .* nothing removed; kept acme\/svc-05, acme\/ws/,
       );
-    },
-  );
+    });
 
   it("readFleet marks the carried members `retained` and still reads them at their pinned sha", async () => {
     const org = fakeOrg("acme", twentyFive(), { status: 404 });
@@ -539,12 +562,13 @@ describe("discover: a listing that cannot be read removes nothing", () => {
       },
       retain,
     });
-    expect(
+    assert.deepEqual(
       read.repos.map((r) => [r.slug, r.kind, r.sha, r.source, r.retained]),
-    ).toEqual([
-      ["acme/svc-05", "container", sha(9), "discovered", true],
-      ["acme/ws", "workspace", sha(8), "discovered", true],
-    ]);
+      [
+        ["acme/svc-05", "container", sha(9), "discovered", true],
+        ["acme/ws", "workspace", sha(8), "discovered", true],
+      ],
+    );
   });
 
   it("a `plan-only` rule carries nothing (it brought nothing in), and no retained member is invented without a record", async () => {
@@ -554,13 +578,13 @@ describe("discover: a listing that cannot be read removes nothing", () => {
       env: {},
       retain,
     });
-    expect(planOnly.fleet.repos).toEqual([]);
-    expect(planOnly.discovery[0]!.status).toBe("unreachable");
+    assert.deepEqual(planOnly.fleet.repos, []);
+    assert.equal(planOnly.discovery[0]!.status, "unreachable");
     const bare = await expandFleet(rule, {
       fetchText: org.fetchText,
       env: {},
     });
-    expect(bare.fleet.repos).toEqual([]);
+    assert.deepEqual(bare.fleet.repos, []);
   });
 
   it("an explicit entry is never shadowed by a carried member", async () => {
@@ -574,7 +598,10 @@ describe("discover: a listing that cannot be read removes nothing", () => {
       ),
       { fetchText: org.fetchText, env: {}, retain },
     );
-    expect(x.fleet.repos.map((r) => r.ref)).toEqual(["main", sha(8)]);
+    assert.deepEqual(
+      x.fleet.repos.map((r) => r.ref),
+      ["main", sha(8)],
+    );
   });
 });
 
@@ -623,30 +650,36 @@ describe("discover: validate and plan print the expansion", () => {
       fleetText(RULE(), `  - url: acme/svc-01\n    ref: main\n${ACCESS}`),
     );
     const r = await cli(["validate", file], org.fetchText as never);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain(
-      "discover acme topic orchestrator: 5 found, 5 pending",
+    assert.equal(r.code, 0);
+    assert.ok(
+      r.out.includes("discover acme topic orchestrator: 5 found, 5 pending"),
+      r.out,
     );
-    expect(r.out).toContain("acme/svc-05@main (pending: not joined)");
+    assert.ok(r.out.includes("acme/svc-05@main (pending: not joined)"), r.out);
     const j = await cli(["validate", file, "--json"], org.fetchText as never);
     const report = JSON.parse(j.out) as {
       repos: { slug: string; source: string }[];
       discovery: { pending: string[] }[];
     };
-    expect(report.repos).toEqual([
-      expect.objectContaining({ slug: "acme/svc-01", source: "explicit" }),
-    ]);
-    expect(report.discovery[0]!.pending).toHaveLength(5);
+    assert.equal(report.repos.length, 1);
+    assertParts(report.repos[0]!, {
+      slug: "acme/svc-01",
+      source: "explicit",
+    });
+    assert.equal(report.discovery[0]!.pending.length, 5);
 
     const joined = fleetDir(fleetText(RULE("    autoJoin: join\n")));
     const k = await cli(["validate", joined, "--json"], org.fetchText as never);
     const rep = JSON.parse(k.out) as {
       repos: { slug: string; source: string }[];
     };
-    expect(rep.repos.map((x) => x.source)).toEqual(Array(5).fill("discovered"));
+    assert.deepEqual(
+      rep.repos.map((x) => x.source),
+      Array(5).fill("discovered"),
+    );
     const text = await cli(["validate", joined], org.fetchText as never);
-    expect(text.out).toContain("acme/svc-00@main");
-    expect(text.out).toContain(", discovered)");
+    assert.ok(text.out.includes("acme/svc-00@main"), text.out);
+    assert.ok(text.out.includes(", discovered)"), text.out);
   });
 
   it("an unreachable listing is a WARNING (validate still passes) naming the rule", async () => {
@@ -658,9 +691,10 @@ describe("discover: validate and plan print the expansion", () => {
       ),
     );
     const r = await cli(["validate", file], org.fetchText as never);
-    expect(r.code).toBe(0);
-    expect(r.err).toContain(
-      "warning: discover acme topic orchestrator: UNREACHABLE",
+    assert.equal(r.code, 0);
+    assert.ok(
+      r.err.includes("warning: discover acme topic orchestrator: UNREACHABLE"),
+      r.err,
     );
   });
 
@@ -674,8 +708,11 @@ describe("discover: validate and plan print the expansion", () => {
     const r = await cli(["validate", file, "--offline"], (() => {
       throw new Error("no network offline");
     }) as never);
-    expect(r.code).toBe(0);
-    expect(r.err).toContain("1 discover rule(s) not expanded (--offline)");
+    assert.equal(r.code, 0);
+    assert.ok(
+      r.err.includes("1 discover rule(s) not expanded (--offline)"),
+      r.err,
+    );
   });
 });
 
@@ -701,15 +738,18 @@ describe("discover: the container verbs", () => {
       org,
       "acme/svc-05",
     );
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     if (r.ok && "pod" in r.input)
-      expect(r.input.members.map((m) => m.plan.slug)).toEqual([
-        "acme/svc-00",
-        "acme/svc-05",
-        "acme/svc-10",
-        "acme/svc-15",
-        "acme/svc-20",
-      ]);
+      assert.deepEqual(
+        r.input.members.map((m) => m.plan.slug),
+        [
+          "acme/svc-00",
+          "acme/svc-05",
+          "acme/svc-10",
+          "acme/svc-15",
+          "acme/svc-20",
+        ],
+      );
   });
 
   it("a plan-only repository is not an entry: the run lists no such entry", async () => {
@@ -719,9 +759,8 @@ describe("discover: the container verbs", () => {
       org,
       "acme/svc-05",
     );
-    expect(r.ok).toBe(false);
-    if (!r.ok)
-      expect(r.errors.join()).toMatch(/lists no entry for acme\/svc-05/);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.errors.join(), /lists no entry for acme\/svc-05/);
   });
 
   it("a `join` rule whose listing is unreachable stops a developer's verb (it cannot confirm what to keep)", async () => {
@@ -733,8 +772,8 @@ describe("discover: the container verbs", () => {
       ),
       org,
     );
-    expect(r.ok).toBe(false);
+    assert.equal(r.ok, false);
     if (!r.ok)
-      expect(r.errors.join()).toMatch(/UNREACHABLE.*stops rather than drop/s);
+      assert.match(r.errors.join(), /UNREACHABLE.*stops rather than drop/s);
   });
 });

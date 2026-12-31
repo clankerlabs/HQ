@@ -17,6 +17,10 @@ export function base64url(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** A value as JSON in base64url: a part of a token, or a header. */
+export const base64urlJson = (value: object): string =>
+  base64url(utf8(JSON.stringify(value)));
+
 /** The bytes of a base64 or base64url text. Throws when it is neither. */
 export const unbase64 = (text: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) =>

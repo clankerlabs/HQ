@@ -1,16 +1,16 @@
-import { phase } from "../host/phase.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import { emptyR2Bucket } from "../providers/resources/empty-r2.js";
-import { r2CredentialFromToken } from "../providers/resources/r2-credentials.js";
-import { infraRemoveLifecycle } from "./infra-lifecycle.js";
-import type { ExportedState } from "./driver.js";
-import { checkPolicy, renderViolations } from "./policy.js";
-import type { RepoInfra } from "./repo.js";
-import type { FleetPolicy } from "../schema/fleet.js";
-import { isInfrastructure, urnLogicalName } from "../host/engine.js";
-import { emptyPagesProject } from "../providers/resources/empty-pages.js";
-import { programEnv } from "./repo.js";
-import { STATE_TOKEN_ENV } from "./state.js";
+import { phase } from "../host/phase.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import { emptyR2Bucket } from "../providers/resources/empty-r2.ts";
+import { r2CredentialFromToken } from "../providers/resources/r2-credentials.ts";
+import { infraRemoveLifecycle } from "./infra-lifecycle.ts";
+import type { ExportedState } from "./driver.ts";
+import { checkPolicy, renderViolations } from "./policy.ts";
+import type { RepoInfra } from "./repo.ts";
+import type { FleetPolicy } from "../schema/fleet.ts";
+import { isInfrastructure, urnLogicalName } from "../host/stack.ts";
+import { emptyPagesProject } from "../providers/resources/empty-pages.ts";
+import { programEnv } from "./repo.ts";
+import { STATE_TOKEN_ENV } from "./state.ts";
 
 /** The removal was not started: it is not confirmed, or a policy keeps a resource. */
 export class RemovalRefusedError extends Error {}
@@ -19,6 +19,12 @@ export class RemovalRefusedError extends Error {}
 const R2_BUCKET = "cloudflare:index/r2Bucket:R2Bucket";
 /** The same for a Pages project. */
 const PAGES_PROJECT = "cloudflare:index/pagesProject:PagesProject";
+/**
+ * Receiving mail on a domain of a zone. The provider deletes it with a call that names the ZONE only,
+ * which turns Email Routing off for every domain in it, another stage's included. So a removal never
+ * deletes it: the records stay, and the run says where a person takes them out.
+ */
+const EMAIL_ROUTING_DNS = "cloudflare:index/emailRoutingDns:EmailRoutingDns";
 
 type Resource = ExportedState["resources"][number];
 
@@ -195,8 +201,9 @@ export async function removeStage(
   if (held.length < recorded)
     log(`${recorded - held.length} resource(s) were already gone`);
   run.fire("release", facts);
-  if (held.some((r) => r.protect || r.retainOnDelete))
-    await driver.releaseResources();
+  const mail = held.filter((r) => r.type === EMAIL_ROUTING_DNS);
+  if (mail.length || held.some((r) => r.protect || r.retainOnDelete))
+    await driver.releaseResources([EMAIL_ROUTING_DNS]);
   run.fire("empty", facts);
   await emptyStageBuckets(infra, held, deps);
   await emptyStageSites(infra, held, deps);
@@ -210,6 +217,10 @@ export async function removeStage(
   run.fire("verify", facts);
   run.fire("forget", facts);
   await infra.forgetOutputs();
+  for (const r of mail)
+    log(
+      `kept the mail records of ${String(r.outputs?.name ?? urnLogicalName(r.urn))}: deleting them here would turn Email Routing off for the whole zone. Remove that domain in Cloudflare, under the zone's Email Routing settings`,
+    );
   if (o.withSecrets) await deleteSecrets(infra, log);
   else if (!infra.preview)
     log(
@@ -219,5 +230,5 @@ export async function removeStage(
     log(
       `the config still declares ${stage}: take it out of \`stages\`, or the next deploy creates it again`,
     );
-  return `${app} removed: ${held.length} resource(s) deleted, none left`;
+  return `${app} removed: ${held.length - mail.length} resource(s) deleted, none left`;
 }

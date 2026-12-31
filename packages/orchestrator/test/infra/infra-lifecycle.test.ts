@@ -1,15 +1,16 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as path from "node:path";
-import { run, type Io } from "../../src/cli.js";
-import { initRepo } from "../../src/init.js";
-import { fakeInfra } from "../helpers/fake-infra.js";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../../src/cli.ts";
+import { initRepo } from "../../src/init/init.ts";
+import { fakeInfra } from "../helpers/fake-infra.ts";
 import {
   infraDriftLifecycle,
   infraPlanLifecycle,
   infraRemoveLifecycle,
-} from "../../src/infra/infra-lifecycle.js";
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+} from "../../src/infra/infra-lifecycle.ts";
 
 const no = { refused: "no-transition" } as const;
 const guard = { refused: "guard-refused" } as const;
@@ -73,7 +74,7 @@ describe("the infra plan lifecycle", () => {
       finished: none,
       refused: none,
     });
-    expect(decided).toBe(10 * 11);
+    assert.equal(decided, 10 * 11);
   });
 
   it("cannot reach a deploy, or a publish, any other way than through the policy and the check", () => {
@@ -83,9 +84,9 @@ describe("the infra plan lifecycle", () => {
           (Array.isArray(t) ? t : [t]).some((x) => x.to === target),
         ),
       );
-    expect(into("applied")).toEqual(["approved"]);
-    expect(into("published")).toEqual(["checked"]);
-    expect(into("approved")).toEqual(["planned"]);
+    assert.deepEqual(into("applied"), ["approved"]);
+    assert.deepEqual(into("published"), ["checked"]);
+    assert.deepEqual(into("approved"), ["planned"]);
   });
 });
 
@@ -137,7 +138,7 @@ describe("the infra remove lifecycle", () => {
       forgotten: none,
       refused: none,
     });
-    expect(decided).toBe(9 * 8);
+    assert.equal(decided, 9 * 8);
   });
 });
 
@@ -157,7 +158,7 @@ describe("the infra drift lifecycle", () => {
       reread: { ...none, diff: { to: "compared" } },
       compared: none,
     });
-    expect(decided).toBe(5 * 4);
+    assert.equal(decided, 5 * 4);
   });
 });
 
@@ -165,7 +166,7 @@ describe("the infra drift lifecycle", () => {
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 function harness() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "infra-machine-"));
+  const dir = tempDir("infra-machine-");
   const r = initRepo({
     dir,
     name: "shop",
@@ -184,7 +185,7 @@ function harness() {
     env: {
       REPLICATOR_STATE_TOKEN: "token-value",
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
-      ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+      ORCHESTRATOR_WORKDIR: tempDir("wd-"),
     },
     infra,
     fetch: (async () =>
@@ -202,18 +203,28 @@ function harness() {
 describe("the infra verbs walk the lifecycles", () => {
   it("`infra remove` reads the state, never the plan of a deploy", async () => {
     const h = harness();
-    expect(await h.verb("remove")).toBe(0);
-    expect(h.calls.some((c) => c.args[0] === "preview")).toBe(false);
-    expect(h.calls.some((c) => c.args[0] === "up")).toBe(false);
-    expect(h.out.at(-1)).toBe(
+    assert.equal(await h.verb("remove"), 0);
+    assert.equal(
+      h.calls.some((c) => c.args[0] === "preview"),
+      false,
+    );
+    assert.equal(
+      h.calls.some((c) => c.args[0] === "up"),
+      false,
+    );
+    assert.equal(
+      h.out.at(-1),
       "shop/staging: nothing to remove, its state records no resource",
     );
   });
 
   it("`infra diff` ends at the report: nothing is deployed", async () => {
     const h = harness();
-    expect(await h.verb("diff")).toBe(0);
-    expect(h.calls.some((c) => c.args[0] === "up")).toBe(false);
-    expect(h.out.at(-2)).toBe("shop/staging: 0 step(s), policy ok");
+    assert.equal(await h.verb("diff"), 0);
+    assert.equal(
+      h.calls.some((c) => c.args[0] === "up"),
+      false,
+    );
+    assert.equal(h.out.at(-2), "shop/staging: 0 step(s), policy ok");
   });
 });

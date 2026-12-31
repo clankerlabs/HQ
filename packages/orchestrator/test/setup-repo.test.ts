@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
-import { run, type Io } from "../src/cli.js";
-import { parseJsonc } from "../src/devcontainer/jsonc.js";
-import { findNeeds, sessionHook } from "../src/setup/repo.js";
+
+import { run, type Io } from "../src/cli.ts";
+import { parseJsonc } from "../src/devcontainer/jsonc.ts";
+import { findNeeds, sessionHook } from "../src/setup/repo.ts";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 
 /** `setup repo`: one repository, no HQ. It plans files, writes them on --write, and a second run changes nothing. */
 
@@ -35,7 +37,7 @@ const SETTINGS = ".claude/settings.json";
 const WHOLE = ["--script", "whole"];
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "setup-repo-"));
+  tmp = tempDir("setup-repo-");
   dir = path.join(tmp, "shop");
   fs.mkdirSync(dir);
   git("init", "-q", "-b", "main");
@@ -58,7 +60,7 @@ const NODE_APP = JSON.stringify({
 describe("what it finds", () => {
   it("reads databases and the port from the repository's own files, each with its reason", () => {
     put("package.json", NODE_APP);
-    expect(findNeeds(dir)).toEqual({
+    assert.deepEqual(findNeeds(dir), {
       postgres: true,
       redis: true,
       port: 3000,
@@ -70,19 +72,26 @@ describe("what it finds", () => {
     });
   });
 
-  it.each([
+  for (const [file, text] of [
     ["pyproject.toml", 'dependencies = [\n  "asyncpg>=0.29",\n]\n'],
     ["requirements.txt", "flask\npsycopg2-binary==2.9\n"],
     ["compose.yml", "services:\n  db:\n    image: postgres:16\n"],
     ["prisma/schema.prisma", 'datasource db {\n  provider = "postgresql"\n}\n'],
-  ])("%s says it needs PostgreSQL", (file, text) => {
-    put(file, text);
-    expect(findNeeds(dir)).toMatchObject({ postgres: true, redis: false });
-  });
+  ] as [string, string][])
+    it(`${file} says it needs PostgreSQL`, () => {
+      put(file, text);
+      assertParts(findNeeds(dir), {
+        postgres: true,
+        redis: false,
+      });
+    });
 
   it("finds nothing in a repository that says nothing", () => {
     put("package.json", "{ not json");
-    expect(findNeeds(dir)).toMatchObject({ postgres: false, redis: false });
+    assertParts(findNeeds(dir), {
+      postgres: false,
+      redis: false,
+    });
   });
 });
 
@@ -90,10 +99,11 @@ describe("the files", () => {
   it("bare, it says what it would write and writes nothing", async () => {
     put("package.json", NODE_APP);
     const r = await setup();
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
     for (const f of [CONTAINER, SCRIPT, SETTINGS, ".gitignore"])
-      expect([f, r.text.includes(f), has(f)]).toEqual([f, true, false]);
-    expect(r.text).toMatch(
+      assert.deepEqual([f, r.text.includes(f), has(f)], [f, true, false]);
+    assert.match(
+      r.text,
       /next: nothing was written yet; run it again with --write$/,
     );
   });
@@ -102,30 +112,30 @@ describe("the files", () => {
     put("package.json", NODE_APP);
     put("package-lock.json", "{}");
     put(".gitignore", "node_modules");
-    expect((await setup("--write")).code).toBe(0);
+    assert.equal((await setup("--write")).code, 0);
     const container = parseJsonc(get(CONTAINER)) as {
       forwardPorts: number[];
       customizations: { orchestrator: { services: unknown } };
     };
-    expect(container.forwardPorts).toEqual([3000]);
-    expect(container.customizations.orchestrator.services).toEqual({
+    assert.deepEqual(container.forwardPorts, [3000]);
+    assert.deepEqual(container.customizations.orchestrator.services, {
       postgres: { exports: { DATABASE_URL: "app" } },
       redis: { exports: { url: "REDIS_URL" } },
     });
     // One line more: the file the script writes the environment to.
-    expect(get(".gitignore")).toMatch(/^node_modules\n\S+\n$/);
-    expect(fs.statSync(path.join(dir, SCRIPT)).mode & 0o111).not.toBe(0);
+    assert.match(get(".gitignore"), /^node_modules\n\S+\n$/);
+    assert.notEqual(fs.statSync(path.join(dir, SCRIPT)).mode & 0o111, 0);
     git("add", ".");
     const again = await setup("--write");
-    expect(again.text).toMatch(/next: nothing to write/);
-    expect(git("diff", "--name-only")).toBe("");
+    assert.match(again.text, /next: nothing to write/);
+    assert.equal(git("diff", "--name-only"), "");
   });
 
   it("the script is for the folder above it, with no HQ in it, and it is a script bash parses", async () => {
     put("package.json", NODE_APP);
     await setup("--write", ...WHOLE);
     const script = get(SCRIPT);
-    expect(script).toContain('HQ_ROOT="$(dirname "$0")/.."');
+    assert.ok(script.includes('HQ_ROOT="$(dirname "$0")/.."'), script);
     for (const not of [
       "clone_repo",
       "hq_cmd",
@@ -134,11 +144,11 @@ describe("the files", () => {
       "skills sync",
       "ssh-keygen",
     ])
-      expect([not, script.includes(not)]).toEqual([not, false]);
+      assert.deepEqual([not, script.includes(not)], [not, false]);
     const bash = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
-    expect([bash.status, bash.stderr]).toEqual([0, ""]);
+    assert.deepEqual([bash.status, bash.stderr], [0, ""]);
     // An env file a person wrote is used, not written over.
-    expect(script).toContain("is not this script's: used as it is");
+    assert.ok(script.includes("is not this script's: used as it is"), script);
   });
 
   it("a dev-container file that is there is used as it is, and a Feature of another registry is named", async () => {
@@ -151,14 +161,13 @@ describe("the files", () => {
 `;
     put(CONTAINER, own);
     const r = await setup("--write", ...WHOLE);
-    expect([r.code, r.text]).toEqual([0, expect.any(String)]);
-    expect(get(CONTAINER)).toBe(own);
-    expect(r.text).toMatch(
-      /ghcr\.io\/other\/features\/thing:1 is not installed/,
-    );
-    expect(r.text).toMatch(/never in a conversation: STRIPE_KEY/);
-    expect(get(SCRIPT)).toContain(
-      "ghcr.io/other/features/thing:1 is not installed",
+    assert.equal(r.code, 0);
+    assert.equal(typeof r.text, "string");
+    assert.equal(get(CONTAINER), own);
+    assert.match(r.text, /ghcr\.io\/other\/features\/thing:1 is not installed/);
+    assert.match(r.text, /never in a conversation: STRIPE_KEY/);
+    assert.ok(
+      get(SCRIPT).includes("ghcr.io/other/features/thing:1 is not installed"),
     );
   });
 
@@ -176,15 +185,13 @@ describe("the files", () => {
       }),
     );
     const r = await setup("--write", ...WHOLE);
-    expect([r.code, r.text]).toEqual([
-      0,
-      expect.stringContaining("`build` is not run in a sandbox"),
-    ]);
-    expect(r.text).toMatch(/containerEnv\.HOST_HOME` is not set/);
+    assert.equal(r.code, 0);
+    assert.ok(r.text.includes("`build` is not run in a sandbox"), r.text);
+    assert.match(r.text, /containerEnv\.HOST_HOME` is not set/);
     const script = get(SCRIPT);
-    expect(script).toContain("echo ready");
-    expect(script).toContain("TZ");
-    expect(script).not.toContain("localEnv:HOME");
+    assert.ok(script.includes("echo ready"), script);
+    assert.ok(script.includes("TZ"), script);
+    assert.ok(!script.includes("localEnv:HOME"), script);
   });
 
   it("the hook is added to a settings file and nothing else in it moves; one it cannot write back is left", async () => {
@@ -197,15 +204,15 @@ describe("the files", () => {
     put(SETTINGS, `${JSON.stringify(mine, null, 2)}\n`);
     await setup("--write");
     const after = JSON.parse(get(SETTINGS));
-    expect(after.permissions).toEqual(mine.permissions);
-    expect(after.hooks.SessionStart).toHaveLength(2);
-    expect(after.hooks.SessionStart[0]).toEqual(mine.hooks.SessionStart[0]);
+    assert.deepEqual(after.permissions, mine.permissions);
+    assert.equal(after.hooks.SessionStart.length, 2);
+    assert.deepEqual(after.hooks.SessionStart[0], mine.hooks.SessionStart[0]);
 
     const odd = '{ "permissions": {} }';
     put(SETTINGS, odd);
     const r = await setup("--write");
-    expect(get(SETTINGS)).toBe(odd);
-    expect(r.text).toMatch(/add a SessionStart hook that runs/);
+    assert.equal(get(SETTINGS), odd);
+    assert.match(r.text, /add a SessionStart hook that runs/);
   });
 
   it("the hook does nothing on a person's own computer, and says so in a cloud session when the script fails", () => {
@@ -215,29 +222,28 @@ describe("the files", () => {
         encoding: "utf8",
         env: { ...env, CLAUDE_CODE_REMOTE: remote, CLAUDE_PROJECT_DIR: dir },
       });
-    expect(hook("").stdout).toBe("");
+    assert.equal(hook("").stdout, "");
     const cloud = hook("true");
-    expect(cloud.status).toBe(0);
-    expect(cloud.stdout).toMatch(/The sandbox setup failed[\s\S]*broken/);
+    assert.equal(cloud.status, 0);
+    assert.match(cloud.stdout, /The sandbox setup failed[\s\S]*broken/);
     put(SCRIPT, "exit 0\n");
-    expect(hook("true").stdout).toMatch(/This sandbox is set up/);
+    assert.match(hook("true").stdout, /This sandbox is set up/);
   });
 
   it("refuses what is no repository, a folder inside one, and a dev-container file that does not read", async () => {
     put("sub/x", "");
     const inside = await setupAt(path.join(dir, "sub"));
-    expect([inside.code, inside.text]).toEqual([
-      1,
-      expect.stringContaining("is a folder inside the repository"),
-    ]);
+    assert.equal(inside.code, 1);
+    assert.ok(
+      inside.text.includes("is a folder inside the repository"),
+      inside.text,
+    );
     const none = await setupAt(tmp);
-    expect([none.code, none.text]).toEqual([
-      1,
-      expect.stringContaining("is not a git repository"),
-    ]);
+    assert.equal(none.code, 1);
+    assert.ok(none.text.includes("is not a git repository"), none.text);
     put(CONTAINER, '{ "customizations": { "orchestrator": { "nope": 1 } } }');
-    expect((await setup("--write")).code).toBe(1);
-    expect(has(SCRIPT)).toBe(false);
+    assert.equal((await setup("--write")).code, 1);
+    assert.equal(has(SCRIPT), false);
   });
 });
 
@@ -248,15 +254,18 @@ describe("a dev-container file that is there", () => {
   it("is used where it is: no second one, and the script and the check read that file", async () => {
     put(LOOSE, IMAGE);
     const r = await setup("--write", ...WHOLE);
-    expect(r.code).toBe(0);
-    expect(r.text).toContain(`found:\n  ${LOOSE}, which says what it needs`);
-    expect(has(CONTAINER)).toBe(false);
-    expect(get(LOOSE)).toBe(IMAGE);
-    expect(get(SCRIPT)).toContain(`for this repository, from ${LOOSE}:`);
-    expect(get(".github/workflows/sandbox-setup.yml")).toContain(
-      `- "${LOOSE}"`,
+    assert.equal(r.code, 0);
+    assert.ok(
+      r.text.includes(`found:\n  ${LOOSE}, which says what it needs`),
+      r.text,
     );
-    expect((await setup("--write", ...WHOLE)).text).toMatch(/nothing to write/);
+    assert.equal(has(CONTAINER), false);
+    assert.equal(get(LOOSE), IMAGE);
+    assert.ok(get(SCRIPT).includes(`for this repository, from ${LOOSE}:`));
+    assert.ok(
+      get(".github/workflows/sandbox-setup.yml").includes(`- "${LOOSE}"`),
+    );
+    assert.match((await setup("--write", ...WHOLE)).text, /nothing to write/);
   });
 
   it("one of several is named by the person, among the ones that are there", async () => {
@@ -266,14 +275,16 @@ describe("a dev-container file that is there", () => {
     put(go, IMAGE);
     put(node, IMAGE);
     const refused = await setup();
-    expect(refused.code).toBe(1);
-    expect(refused.text).toMatch(/several dev-container files: .*go.*node/);
-    expect(refused.text).toMatch(/--devcontainer <path>/);
-    expect((await setup("--devcontainer", "package.json")).code).toBe(1);
-    expect((await setup("--devcontainer", node, "--write")).code).toBe(0);
-    expect(get(SCRIPT)).toContain(node);
-    expect((await setup("--devcontainer", node, "--print")).text).toContain(
-      `from ${node}`,
+    assert.equal(refused.code, 1);
+    assert.match(refused.text, /several dev-container files: .*go.*node/);
+    assert.match(refused.text, /--devcontainer <path>/);
+    assert.equal((await setup("--devcontainer", "package.json")).code, 1);
+    assert.equal((await setup("--devcontainer", node, "--write")).code, 0);
+    assert.ok(get(SCRIPT).includes(node));
+    assert.ok(
+      (await setup("--devcontainer", node, "--print")).text.includes(
+        `from ${node}`,
+      ),
     );
   });
 });

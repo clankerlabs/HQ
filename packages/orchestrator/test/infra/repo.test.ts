@@ -1,42 +1,45 @@
+import assert from "node:assert/strict";
+import { describe, it, mock } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   diffWithPolicy,
   loadDefinition,
   openRepoInfra,
   programEnv,
   repoRootOf,
-} from "../../src/infra/repo.js";
-import { frameworkEntry } from "../../src/infra/workdir.js";
+} from "../../src/infra/repo.ts";
+import { frameworkEntry } from "../../src/infra/workdir.ts";
 import {
   fakeInfra,
   fakeSecretStore,
   memorySecrets,
   previewed,
-} from "../helpers/fake-infra.js";
-import { encodeSecretName } from "../../src/infra/names.js";
-import { sharedMasker } from "../../src/providers/secrets/mask.js";
+} from "../helpers/fake-infra.ts";
+import { encodeSecretName } from "../../src/infra/names.ts";
+import { sharedMasker } from "../../src/providers/secrets/mask.ts";
 
-const CONFIG = path.join(__dirname, "fixtures", "orchestrator.config.ts");
+const CONFIG = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "orchestrator.config.ts",
+);
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 describe("a repository's orchestrator.config.ts", () => {
   it("loads its definition (name, stages) without running any stage", async () => {
     const def = await loadDefinition(CONFIG);
-    expect(def.name).toBe("fixture-app");
-    expect(Object.keys(def.stages)).toEqual(["staging", "production"]);
+    assert.equal(def.name, "fixture-app");
+    assert.deepEqual(Object.keys(def.stages), ["staging", "production"]);
   });
 
   it("refuses a file that does not export a definition", async () => {
-    const f = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "bad-")),
-      "x.config.ts",
-    );
+    const f = path.join(tempDir("bad-"), "x.config.ts");
     fs.writeFileSync(f, "export default 1;\n");
-    await expect(loadDefinition(f)).rejects.toThrow(
-      /must `export default orchestrator.app/,
-    );
+    await assert.rejects(loadDefinition(f), {
+      message: /must `export default orchestrator.app/,
+    });
   });
 });
 
@@ -56,7 +59,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
           : undefined,
     },
   );
-  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "wd-"));
+  const workdir = tempDir("wd-");
   const renderedProgram = (stage: string) =>
     fs.readFileSync(
       path.join(workdir, "orchestrator", "fixture-app", stage, "index.cjs"),
@@ -68,9 +71,10 @@ describe("openRepoInfra + diffWithPolicy", () => {
   };
 
   it("needs the state token, and a known state account", async () => {
-    await expect(
+    await assert.rejects(
       openRepoInfra({ config: CONFIG, stage: "staging", env: {} }),
-    ).rejects.toThrow(/REPLICATOR_STATE_TOKEN/);
+      { message: /REPLICATOR_STATE_TOKEN/ },
+    );
   });
 
   it("keys the state by the app and the stage, protects production, and keeps secrets out of argv", async () => {
@@ -86,34 +90,40 @@ describe("openRepoInfra + diffWithPolicy", () => {
       env,
       io,
     });
-    expect(staging.protect).toBe(false);
-    expect(production.protect).toBe(true);
+    assert.equal(staging.protect, false);
+    assert.equal(production.protect, true);
     const pe = await programEnv(staging);
     // a relative path in the config is read from the repository's root: the folder that holds the config
-    expect(pe.ORCHESTRATOR_REPO_ROOT).toBe(staging.repoRoot);
-    expect(repoRootOf("/r/orchestrator.config.ts")).toBe("/r");
+    assert.equal(pe.ORCHESTRATOR_REPO_ROOT, staging.repoRoot);
+    assert.equal(repoRootOf("/r/orchestrator.config.ts"), "/r");
     // the framework's own folder, where a component finds a module it ships (the mail service)
-    expect(
+    assert.equal(
       fs.existsSync(
         path.join(pe.ORCHESTRATOR_FRAMEWORK_ROOT!, "src", "index.ts"),
       ),
-    ).toBe(true);
-    expect(JSON.parse(pe.ORCHESTRATOR_PROGRAM_SECRETS!)).toEqual({
+      true,
+    );
+    assert.deepEqual(JSON.parse(pe.ORCHESTRATOR_PROGRAM_SECRETS!), {
       accountId: ACCOUNT,
     });
-    expect(calls.every((c) => !c.args.join(" ").includes(ACCOUNT))).toBe(true);
+    assert.equal(
+      calls.every((c) => !c.args.join(" ").includes(ACCOUNT)),
+      true,
+    );
   });
 
   it("registers every stored secret and the state token with the output masker, as the host path does", async () => {
     const value = "stored-secret-value-0123456789";
     const token = "state-token-for-the-masker-test";
     const lines: string[] = [];
-    const write = jest
-      .spyOn(process.stderr, "write")
-      .mockImplementation((chunk: string | Uint8Array) => {
+    const write = mock.method(
+      process.stderr,
+      "write",
+      (chunk: string | Uint8Array) => {
         lines.push(String(chunk));
         return true;
-      });
+      },
+    );
     const prev = process.env.GITHUB_ACTIONS;
     process.env.GITHUB_ACTIONS = "true";
     try {
@@ -124,15 +134,15 @@ describe("openRepoInfra + diffWithPolicy", () => {
         io: fakeSecretStore({ apiKey: value }).io,
       });
       // The token is held from the moment the state is opened ...
-      expect(sharedMasker.mask(`bearer ${token}`)).toBe("bearer ***");
+      assert.equal(sharedMasker.mask(`bearer ${token}`), "bearer ***");
       // ... a stored value from the moment it is read (a program that prints it is starred out).
-      expect(sharedMasker.mask(`value ${value}`)).toContain(value);
+      assert.ok(sharedMasker.mask(`value ${value}`).includes(value));
       await staging.secretsEnv();
-      expect(sharedMasker.mask(`value ${value}`)).toBe("value ***");
-      expect(lines).toContain(`::add-mask::${value}\n`);
-      expect(lines).toContain(`::add-mask::${token}\n`);
+      assert.equal(sharedMasker.mask(`value ${value}`), "value ***");
+      assert.ok(lines.includes(`::add-mask::${value}\n`));
+      assert.ok(lines.includes(`::add-mask::${token}\n`));
     } finally {
-      write.mockRestore();
+      write.mock.restore();
       if (prev === undefined) delete process.env.GITHUB_ACTIONS;
       else process.env.GITHUB_ACTIONS = prev;
     }
@@ -154,7 +164,7 @@ describe("openRepoInfra + diffWithPolicy", () => {
       env,
       io: shared,
     });
-    expect(await staging.secretsEnv()).toEqual({
+    assert.deepEqual(await staging.secretsEnv(), {
       sharedKey: "from-fallback",
       accountId: ACCOUNT,
     });
@@ -162,28 +172,28 @@ describe("openRepoInfra + diffWithPolicy", () => {
 
   it("refuses a config whose state account is not the account the runner's token belongs to", async () => {
     const other = "11111111111111111111111111111111";
-    await expect(
+    await assert.rejects(
       openRepoInfra({
         config: CONFIG,
         stage: "staging",
         env: { ...env, ORCHESTRATOR_STATE_ACCOUNT: other },
         io,
       }),
-    ).rejects.toThrow(
-      new RegExp(`${ACCOUNT}.*${other}|${other}.*${ACCOUNT}`, "s"),
+      { message: new RegExp(`${ACCOUNT}.*${other}|${other}.*${ACCOUNT}`, "s") },
     );
-    await expect(
-      openRepoInfra({
+    assert.notEqual(
+      await openRepoInfra({
         config: CONFIG,
         stage: "staging",
         env: { ...env, ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT },
         io,
       }),
-    ).resolves.toBeDefined();
+      undefined,
+    );
   });
 
   it("lists stored credentials without the names a config marks plain", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plain-"));
+    const dir = tempDir("plain-");
     const cfg = path.join(dir, "orchestrator.config.ts");
     fs.writeFileSync(
       cfg,
@@ -200,14 +210,14 @@ describe("openRepoInfra + diffWithPolicy", () => {
       env,
       io,
     });
-    expect(await plainInfra.credentialValues()).toEqual([]);
+    assert.deepEqual(await plainInfra.credentialValues(), []);
     const strict = await openRepoInfra({
       config: CONFIG,
       stage: "staging",
       env,
       io,
     });
-    expect(await strict.credentialValues()).toEqual([ACCOUNT]);
+    assert.deepEqual(await strict.credentialValues(), [ACCOUNT]);
   });
 
   it("applies the policy to the diff it ran", async () => {
@@ -218,15 +228,18 @@ describe("openRepoInfra + diffWithPolicy", () => {
       io,
     });
     const { events, violations } = await diffWithPolicy(staging, {});
-    expect(events).toHaveLength(1);
-    expect(violations[0]).toMatchObject({ rule: "data-loss", name: "b" });
+    assert.equal(events.length, 1);
+    assertParts(violations[0], {
+      rule: "data-loss",
+      name: "b",
+    });
     const prod = await openRepoInfra({
       config: CONFIG,
       stage: "production",
       env,
       io,
     });
-    expect((await diffWithPolicy(prod, {})).violations[0]).toMatchObject({
+    assertParts((await diffWithPolicy(prod, {})).violations[0], {
       rule: "protected-stage",
     });
   });
@@ -252,21 +265,22 @@ describe("openRepoInfra + diffWithPolicy", () => {
     });
     // The two stages the fixture declares exceed maxStages; the bucket's kind is protected
     // even though the caller allowed it to be destroyed.
-    expect(violations.map((v) => v.rule)).toEqual([
-      "stage-count",
-      "protected-kind",
-    ]);
+    assert.deepEqual(
+      violations.map((v) => v.rule),
+      ["stage-count", "protected-kind"],
+    );
     const diff = calls.find((c) => c.args[0] === "preview");
-    expect(JSON.parse(diff?.env.ORCHESTRATOR_POLICY as string)).toEqual({
+    assert.deepEqual(JSON.parse(diff?.env.ORCHESTRATOR_POLICY as string), {
       allowedRegions: ["hel1"],
       requiredLabels: { team: "" },
     });
     // Without a policy block the run is handed none.
     calls.length = 0;
     await diffWithPolicy(staging, {});
-    expect(
+    assert.equal(
       calls.find((c) => c.args[0] === "preview")?.env.ORCHESTRATOR_POLICY,
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
   it("bundles the config beside the program, with the framework's own copy in it", async () => {
@@ -275,22 +289,26 @@ describe("openRepoInfra + diffWithPolicy", () => {
     const input = JSON.parse(
       fs.readFileSync(path.join(dir, "input.json"), "utf8"),
     ) as { configModule: string };
-    expect(input.configModule).toBe(path.join(dir, "repo-config.cjs"));
+    assert.equal(input.configModule, path.join(dir, "repo-config.cjs"));
     const text = fs.readFileSync(input.configModule, "utf8");
-    expect(text).not.toContain("@clankerlabs/orchestrator");
-    expect(text).toContain("fixture-app");
-    expect(fs.existsSync(frameworkEntry())).toBe(true);
+    assert.ok(!text.includes("@clankerlabs/orchestrator"), text);
+    assert.ok(text.includes("fixture-app"), text);
+    assert.equal(fs.existsSync(frameworkEntry()), true);
   });
 
   it("a protected stage is kept on removal, an unprotected one is not", async () => {
     for (const stage of ["production", "staging"])
       await openRepoInfra({ config: CONFIG, stage, env, io });
-    expect(renderedProgram("production")).toContain("retainOnDelete");
-    expect(renderedProgram("staging")).not.toContain("retainOnDelete");
+    assert.ok(renderedProgram("production").includes("retainOnDelete"));
+    assert.ok(!renderedProgram("staging").includes("retainOnDelete"));
   });
 
   describe("preview stages", () => {
-    const PREVIEW = path.join(__dirname, "fixtures", "preview.config.ts");
+    const PREVIEW = path.join(
+      import.meta.dirname,
+      "fixtures",
+      "preview.config.ts",
+    );
 
     it("open as an unprotected stage that is removed with its state, and an unlisted name is still refused", async () => {
       const preview = await openRepoInfra({
@@ -300,22 +318,24 @@ describe("openRepoInfra + diffWithPolicy", () => {
         io,
       });
       // not protected: `infra remove` needs no protected-stage confirmation
-      expect(preview.protect).toBe(false);
-      expect(renderedProgram("pr-12")).not.toContain("retainOnDelete");
+      assert.equal(preview.protect, false);
+      assert.ok(!renderedProgram("pr-12").includes("retainOnDelete"));
       const production = await openRepoInfra({
         config: PREVIEW,
         stage: "production",
         env,
         io,
       });
-      expect(production.protect).toBe(true);
-      await expect(
+      assert.equal(production.protect, true);
+      await assert.rejects(
         openRepoInfra({ config: PREVIEW, stage: "feature-x", env, io }),
-      ).rejects.toThrow(/no stage `feature-x`/);
+        { message: /no stage `feature-x`/ },
+      );
       // and a config with no preview declaration does not accept a pr stage
-      await expect(
+      await assert.rejects(
         openRepoInfra({ config: CONFIG, stage: "pr-12", env, io }),
-      ).rejects.toThrow(/no stage `pr-12`/);
+        { message: /no stage `pr-12`/ },
+      );
     });
 
     it("removal runs the one remove verb, with nothing protected to confirm", async () => {
@@ -327,9 +347,10 @@ describe("openRepoInfra + diffWithPolicy", () => {
         io: recorded,
       });
       await preview.driver.remove(await programEnv(preview));
-      expect(seen.map((c) => [c.args[0], c.stage])).toEqual([
-        ["destroy", "pr-12"],
-      ]);
+      assert.deepEqual(
+        seen.map((c) => [c.args[0], c.stage]),
+        [["destroy", "pr-12"]],
+      );
     });
   });
 });

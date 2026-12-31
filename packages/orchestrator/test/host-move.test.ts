@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { gatewayRefEntriesFor } from "../src/schema/gateway-config.js";
-import { appCallbackUrl } from "../src/setup/github-app.js";
-import { exampleHostSpec } from "./helpers/specs.js";
-import type { GatewayInventory } from "../src/host/gateway-data.js";
-import { GatewayRestoreRefused } from "../src/host/gateway-data.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { gatewayRefEntriesFor } from "../src/schema/gateway-config.ts";
+import { appCallbackUrl } from "../src/setup/github-app.ts";
+import { exampleHostSpec } from "./helpers/specs.ts";
+import type { GatewayInventory } from "../src/host/gateway-data.ts";
+import { GatewayRestoreRefused } from "../src/host/gateway-data.ts";
 import {
   assertTwoMachines,
   gatewayReplacement,
@@ -23,7 +25,7 @@ import {
   type MovePlan,
   type MoveRecord,
   type MoveSteps,
-} from "../src/host/move.js";
+} from "../src/host/move.ts";
 
 const PLAN: MovePlan = {
   problems: [],
@@ -87,7 +89,7 @@ function fakeSteps(
 
 let root: string;
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "hq-move-"));
+  root = tempDir("hq-move-");
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -112,15 +114,15 @@ describe("hq host move: the driver", () => {
       throw new MoveRefusal("refused", ["somebody's data"]);
     };
     const r = await run(steps);
-    expect(r.problems).toEqual(["somebody's data"]);
-    expect(record().progress.gateway).toBeUndefined();
+    assert.deepEqual(r.problems, ["somebody's data"]);
+    assert.equal(record().progress.gateway, undefined);
   });
   it("runs every step in order and ends verified with the handover", async () => {
     const calls: string[] = [];
     const r = await run(fakeSteps(calls));
-    expect(r.ok).toBe(true);
-    expect(r.state).toBe("verified");
-    expect(calls).toEqual([
+    assert.equal(r.ok, true);
+    assert.equal(r.state, "verified");
+    assert.deepEqual(calls, [
       "plan",
       "bringTargetUp",
       "freeze",
@@ -129,18 +131,19 @@ describe("hq host move: the driver", () => {
       "verify",
       "handover",
     ]);
-    expect(r.handover).toEqual([
+    assert.deepEqual(r.handover, [
       "add the callback",
       "hq login --server https://x",
     ]);
-    expect(record().state).toBe("verified");
-    expect(renderMove(r)).toContain("what you do now:");
+    assert.equal(record().state, "verified");
+    assert.ok(renderMove(r).includes("what you do now:"));
   });
 
   it("keeps a record of names and digests only, ignored by git", async () => {
     await run(fakeSteps([]));
     const text = fs.readFileSync(recordPath(root, "a", "b"), "utf8");
-    expect(Object.keys(JSON.parse(text) as object).sort()).toEqual(
+    assert.deepEqual(
+      Object.keys(JSON.parse(text) as object).sort(),
       [
         "frozen",
         "from",
@@ -152,15 +155,17 @@ describe("hq host move: the driver", () => {
         "version",
       ].sort(),
     );
-    expect(
+    assert.equal(
       fs.readFileSync(
         path.join(root, ".orchestrator", "move", "..", ".gitignore"),
         "utf8",
       ),
-    ).toBe("*\n");
-    expect(
+      "*\n",
+    );
+    assert.equal(
       (fs.statSync(recordPath(root, "a", "b")).mode & 0o777).toString(8),
-    ).toBe("600");
+      "600",
+    );
   });
 
   // A run killed between any two steps resumes where it stopped and never redoes a finished step.
@@ -181,31 +186,31 @@ describe("hq host move: the driver", () => {
   for (const die of steps) {
     it(`a run killed in ${die} resumes at ${stateBefore[die]}`, async () => {
       const first: string[] = [];
-      await expect(run(fakeSteps(first, { die }))).rejects.toThrow(
-        `killed at ${die}`,
+      await assert.rejects(run(fakeSteps(first, { die })), (e: Error) =>
+        e.message.includes(`killed at ${die}`),
       );
-      expect(record().state).toBe(stateBefore[die]);
+      assert.equal(record().state, stateBefore[die]);
       const second: string[] = [];
       const r = await run(fakeSteps(second));
-      expect(r.ok).toBe(true);
-      expect(r.previous).toBe(stateBefore[die]);
+      assert.equal(r.ok, true);
+      assert.equal(r.previous, stateBefore[die]);
       // Every step before the one that died is NOT called again.
       const done = steps.slice(0, steps.indexOf(die));
-      for (const s of done) expect(second).not.toContain(s);
-      expect(second).toContain(die);
-      expect(record().id).toBe("0123456789ab");
+      for (const s of done) assert.ok(!second.includes(s));
+      assert.ok(second.includes(die));
+      assert.equal(record().id, "0123456789ab");
     });
   }
 
   it("a freeze that died keeps the names it meant to stop, for --unfreeze", async () => {
-    await expect(run(fakeSteps([], { die: "freeze" }))).rejects.toThrow();
-    expect(record().frozen).toEqual(["gateway", "pod-ada-dev-1"]);
+    await assert.rejects(run(fakeSteps([], { die: "freeze" })));
+    assert.deepEqual(record().frozen, ["gateway", "pod-ada-dev-1"]);
     const calls: string[] = [];
     const r = await run(fakeSteps(calls), { unfreeze: true });
-    expect(calls).toEqual(["unfreeze:gateway,pod-ada-dev-1"]);
-    expect(r.state).toBe("target_up");
-    expect(r.problems).toEqual([]);
-    expect(record().frozen).toEqual([]);
+    assert.deepEqual(calls, ["unfreeze:gateway,pod-ada-dev-1"]);
+    assert.equal(r.state, "target_up");
+    assert.deepEqual(r.problems, []);
+    assert.deepEqual(record().frozen, []);
   });
 
   it("plan problems refuse before anything changes", async () => {
@@ -215,11 +220,11 @@ describe("hq host move: the driver", () => {
         plan: { ...PLAN, problems: ["pod-x is a single container"] },
       }),
     );
-    expect(r.ok).toBe(false);
-    expect(r.problems).toEqual(["pod-x is a single container"]);
-    expect(calls).toEqual(["plan"]);
-    expect(record().state).toBe("planned");
-    expect(r.next[0]).toContain("fix what is listed");
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.problems, ["pod-x is a single container"]);
+    assert.deepEqual(calls, ["plan"]);
+    assert.equal(record().state, "planned");
+    assert.ok(r.next[0]?.includes("fix what is listed"));
   });
 
   it("a refusal in a step stays at that state and says how to go back once something is stopped", async () => {
@@ -228,81 +233,83 @@ describe("hq host move: the driver", () => {
         refuse: { at: "copy", kind: "mismatch", why: "digest differs" },
       }),
     );
-    expect(r.ok).toBe(false);
-    expect(r.state).toBe("frozen");
-    expect(r.problems).toEqual(["digest differs"]);
-    expect(r.next.join("\n")).toContain("--unfreeze");
+    assert.equal(r.ok, false);
+    assert.equal(r.state, "frozen");
+    assert.deepEqual(r.problems, ["digest differs"]);
+    assert.ok(r.next.join("\n").includes("--unfreeze"));
     // The next run resumes at the copy and finishes.
     const again = await run(fakeSteps([]));
-    expect(again.ok).toBe(true);
-    expect(again.previous).toBe("frozen");
+    assert.equal(again.ok, true);
+    assert.equal(again.previous, "frozen");
   });
 
   it("--dry-run reads the plan and writes nothing", async () => {
     const calls: string[] = [];
     const r = await run(fakeSteps(calls), { dryRun: true });
-    expect(calls).toEqual(["plan"]);
-    expect(r.state).toBe("planned");
-    expect(fs.existsSync(recordPath(root, "a", "b"))).toBe(false);
-    expect(r.next[0]).toContain("hq host move --from a --to b");
+    assert.deepEqual(calls, ["plan"]);
+    assert.equal(r.state, "planned");
+    assert.equal(fs.existsSync(recordPath(root, "a", "b")), false);
+    assert.ok(r.next[0]?.includes("hq host move --from a --to b"));
   });
 
   it("--unfreeze after the copy starts the source again and the copy is made again", async () => {
-    await expect(run(fakeSteps([], { die: "cutOver" }))).rejects.toThrow();
-    expect(record().state).toBe("copied");
+    await assert.rejects(run(fakeSteps([], { die: "cutOver" })));
+    assert.equal(record().state, "copied");
     const calls: string[] = [];
     const r = await run(fakeSteps(calls), { unfreeze: true });
-    expect(r.state).toBe("target_up");
-    expect(record().progress.volumes).toEqual({});
-    expect(record().progress.gateway).toBe("started");
+    assert.equal(r.state, "target_up");
+    assert.deepEqual(record().progress.volumes, {});
+    assert.equal(record().progress.gateway, "started");
     // The move can then be run again from the top, and finishes.
-    expect((await run(fakeSteps([]))).ok).toBe(true);
+    assert.equal((await run(fakeSteps([]))).ok, true);
   });
 
   it("--unfreeze names what did not start", async () => {
-    await expect(run(fakeSteps([], { die: "copy" }))).rejects.toThrow();
+    await assert.rejects(run(fakeSteps([], { die: "copy" })));
     const r = await run(fakeSteps([], { notStarted: ["gateway"] }), {
       unfreeze: true,
     });
-    expect(r.problems[0]).toContain("did not start again on a: gateway");
-    expect(record().state).toBe("frozen");
+    assert.ok(r.problems[0]?.includes("did not start again on a: gateway"));
+    assert.equal(record().state, "frozen");
   });
 
   it("--unfreeze before anything was stopped says so", async () => {
     const r = await run(fakeSteps([]), { unfreeze: true });
-    expect(r.problems[0]).toContain("has not stopped anything");
-    expect(fs.existsSync(recordPath(root, "a", "b"))).toBe(false);
+    assert.ok(r.problems[0]?.includes("has not stopped anything"));
+    assert.equal(fs.existsSync(recordPath(root, "a", "b")), false);
   });
 
   it("a verified move reports its handover again, and --unfreeze starts the source with a warning", async () => {
     await run(fakeSteps([]));
     const calls: string[] = [];
     const again = await run(fakeSteps(calls));
-    expect(calls).toEqual(["handover"]);
-    expect(again.ok).toBe(true);
+    assert.deepEqual(calls, ["handover"]);
+    assert.equal(again.ok, true);
     const back = await run(fakeSteps([]), { unfreeze: true });
-    expect(back.done.join("\n")).toContain("serves the same people");
-    expect(back.state).toBe("verified");
+    assert.ok(back.done.join("\n").includes("serves the same people"));
+    assert.equal(back.state, "verified");
   });
 
   it("refuses the same host, a bad id, and a record that is not this move's", async () => {
-    await expect(
+    await assert.rejects(
       runMove({ root, from: "a", to: "a", steps: fakeSteps([]) }),
-    ).rejects.toThrow(MoveError);
-    await expect(
+      MoveError,
+    );
+    await assert.rejects(
       runMove({ root, from: "../a", to: "b", steps: fakeSteps([]) }),
-    ).rejects.toThrow("host id");
+      { message: /host id/ },
+    );
     fs.mkdirSync(path.dirname(recordPath(root, "a", "b")), { recursive: true });
     fs.writeFileSync(recordPath(root, "a", "b"), "not json");
-    await expect(run(fakeSteps([]))).rejects.toThrow("not JSON");
+    await assert.rejects(run(fakeSteps([])), { message: /not JSON/ });
     fs.writeFileSync(
       recordPath(root, "a", "b"),
       JSON.stringify({ version: 1, from: "a", to: "c" }),
     );
-    await expect(run(fakeSteps([]))).rejects.toThrow(
-      "not the record of this move",
-    );
-    expect(readRecord(path.join(root, "none"), "a", "b")).toBeUndefined();
+    await assert.rejects(run(fakeSteps([])), {
+      message: /not the record of this move/,
+    });
+    assert.equal(readRecord(path.join(root, "none"), "a", "b"), undefined);
   });
 
   it("refuses to write over a record another run moved", async () => {
@@ -312,9 +319,9 @@ describe("hq host move: the driver", () => {
       await other(p, r, i);
       fs.writeFileSync(recordPath(root, "a", "b"), "changed");
     };
-    await expect(run(steps)).rejects.toThrow(
-      "changed while this run was working",
-    );
+    await assert.rejects(run(steps), {
+      message: /changed while this run was working/,
+    });
   });
 });
 
@@ -345,10 +352,16 @@ describe("hq host move: what is carried and what a person does after", () => {
       "gatewayAppId",
       "gatewayAppPrivateKey",
     ])
-      expect(names).toContain(n);
+      assert.ok(names.includes(n));
     // Cloud and ssh credentials belong to the host they open: never copied.
-    expect(names.some((n) => /hcloud|hetzner|ssh/i.test(n))).toBe(false);
-    expect(carried.every((c) => c.source === c.target)).toBe(true);
+    assert.equal(
+      names.some((n) => /hcloud|hetzner|ssh/i.test(n)),
+      false,
+    );
+    assert.equal(
+      carried.every((c) => c.source === c.target),
+      true,
+    );
     // A target that reads another name for a row is written under ITS name.
     const renamed = HostSpecSchema.parse({
       ...structuredClone(to),
@@ -357,9 +370,12 @@ describe("hq host move: what is carried and what a person does after", () => {
     const c = secretsToCarry(from, renamed, []).find(
       (x) => x.target === "otherConnectKey",
     );
-    expect(c?.source).toBe("gatewayConnectKey");
+    assert.equal(c?.source, "gatewayConnectKey");
     // No gateway on the target: nothing of one is carried.
-    expect(secretsToCarry(from, { ...to, gateway: undefined }, [])).toEqual([]);
+    assert.deepEqual(
+      secretsToCarry(from, { ...to, gateway: undefined }, []),
+      [],
+    );
   });
 
   it("never carries the gateway's identity key: each gateway signs with its own", () => {
@@ -373,7 +389,7 @@ describe("hq host move: what is carried and what a person does after", () => {
     const source = withIdentity("alpha");
     // The row exists on the source: without this the test would pass for the wrong reason.
     const rows = gatewayRefEntriesFor(source.gateway!).map((r) => r.env);
-    expect(rows).toContain("GATEWAY_IDENTITY_KEY");
+    assert.ok(rows.includes("GATEWAY_IDENTITY_KEY"));
     for (const target of [
       withIdentity("beta"),
       withIdentity("alpha"),
@@ -383,10 +399,13 @@ describe("hq host move: what is carried and what a person does after", () => {
         c.source,
         c.target,
       ]);
-      expect(names).not.toContain("gatewayIdentityKey");
-      expect(names.some((n) => /identity/i.test(n))).toBe(false);
+      assert.ok(!names.includes("gatewayIdentityKey"));
+      assert.equal(
+        names.some((n) => /identity/i.test(n)),
+        false,
+      );
       // What the target does read still moves.
-      expect(names).toContain("gatewayConnectKey");
+      assert.ok(names.includes("gatewayConnectKey"));
     }
   });
 
@@ -398,20 +417,26 @@ describe("hq host move: what is carried and what a person does after", () => {
     });
     const lines = handoverLines({ from, to, address: "203.0.113.7", hooks: 2 });
     const text = lines.join("\n");
-    expect(text).toContain("*.next.example  A  203.0.113.7");
-    expect(text).toContain(`add this callback URL to the GitHub App`);
-    expect(text).toContain(`${appCallbackUrl(to)}`);
-    expect(appCallbackUrl(to)).toMatch(
-      /^https:\/\/.+\/auth\/callback\/github$/,
+    assert.ok(text.includes("*.next.example  A  203.0.113.7"), text);
+    assert.ok(text.includes(`add this callback URL to the GitHub App`), text);
+    assert.ok(text.includes(`${appCallbackUrl(to)}`), text);
+    assert.match(appCallbackUrl(to), /^https:\/\/.+\/auth\/callback\/github$/);
+    assert.ok(
+      text.includes("`hq login --server https://api.next.example`"),
+      text,
     );
-    expect(text).toContain("`hq login --server https://api.next.example`");
-    expect(text).toContain("2 incoming hook URL(s)");
-    expect(text).toContain(`--from ${from.id} --to next-host --unfreeze --yes`);
-    expect(text).toContain("was only stopped");
+    assert.ok(text.includes("2 incoming hook URL(s)"), text);
+    assert.ok(
+      text.includes(`--from ${from.id} --to next-host --unfreeze --yes`),
+      text,
+    );
+    assert.ok(text.includes("was only stopped"), text);
     // An IPv6 address is a AAAA record.
-    expect(
-      handoverLines({ from, to, address: "2001:db8::1", hooks: 0 }).join("\n"),
-    ).toContain("AAAA  2001:db8::1");
+    assert.ok(
+      handoverLines({ from, to, address: "2001:db8::1", hooks: 0 })
+        .join("\n")
+        .includes("AAAA  2001:db8::1"),
+    );
   });
 
   it("asks for no callback or login when the name did not change, and no records without an address", () => {
@@ -426,9 +451,9 @@ describe("hq host move: what is carried and what a person does after", () => {
       address: undefined,
       hooks: 0,
     }).join("\n");
-    expect(text).not.toContain("callback URL");
-    expect(text).not.toContain("DNS record");
-    expect(text).not.toContain("(it was");
+    assert.ok(!text.includes("callback URL"), text);
+    assert.ok(!text.includes("DNS record"), text);
+    assert.ok(!text.includes("(it was"), text);
   });
 });
 
@@ -460,37 +485,44 @@ describe("hq host move: the target's gateway data is never replaced unless it is
   it("decides from what the target holds", () => {
     const base = { source: counts, host: "b" };
     // Nothing there: the plain restore, which replaces nothing.
-    expect(
+    assert.deepEqual(
       gatewayReplacement({ ...base, started: false, target: empty }),
-    ).toEqual({ replace: false });
-    expect(
+      { replace: false },
+    );
+    assert.deepEqual(
       gatewayReplacement({ ...base, started: true, target: empty }),
-    ).toEqual({ replace: false });
+      { replace: false },
+    );
     // Somebody's data, whether or not a restore was recorded as started.
     const theirs = inventory({ signIns: 7 });
     for (const started of [false, true]) {
       const v = gatewayReplacement({ ...base, started, target: theirs });
-      expect(v).toEqual({ refuse: expect.stringContaining("replaces none") });
-      expect((v as { refuse: string }).refuse).not.toContain("--replace");
+      assert.ok("refuse" in v);
+      assert.deepEqual(Object.keys(v), ["refuse"]);
+      assert.ok(v.refuse.includes("replaces none"), v.refuse);
+      assert.ok(!v.refuse.includes("--replace"));
     }
     // Data equal to what the source read, with a restore recorded as begun: the move's own.
-    expect(
+    assert.deepEqual(
       gatewayReplacement({ ...base, started: true, target: inventory() }),
-    ).toEqual({ replace: true });
+      { replace: true },
+    );
     // The same counts with no restore begun are somebody's.
-    expect(
-      gatewayReplacement({ ...base, started: false, target: inventory() }),
-    ).toHaveProperty("refuse");
+    assert.ok(
+      "refuse" in
+        gatewayReplacement({ ...base, started: false, target: inventory() }),
+    );
     // What an earlier run read after its own restore is its own, whatever it was.
     const left = { ...counts, signIns: 0 };
-    expect(
+    assert.deepEqual(
       gatewayReplacement({
         ...base,
         started: true,
         restored: left,
         target: inventory({ signIns: 0 }),
       }),
-    ).toEqual({ replace: true });
+      { replace: true },
+    );
   });
 
   /** Fake reads and writes of the gateway's data; `restoreCalls` holds each restore's `replace`. */
@@ -563,41 +595,41 @@ describe("hq host move: the target's gateway data is never replaced unless it is
   it("refuses data that is not the move's own before it records or restores anything", async () => {
     const fake = io({ target: inventory({ signIns: 9 }) });
     const p = sink();
-    await expect(move(fake, false, p)).rejects.toBeInstanceOf(MoveRefusal);
-    expect(fake.restoreCalls).toEqual([]);
-    expect(p.calls).toEqual([]);
+    await assert.rejects(move(fake, false, p), MoveRefusal);
+    assert.deepEqual(fake.restoreCalls, []);
+    assert.deepEqual(p.calls, []);
   });
 
   it("a restore that is refused does not leave `started` behind, so the next run does not replace", async () => {
     // The target was empty when read, and took data before the restore ran.
     const fake = io({ target: empty, refuseRestore: true });
     const p = sink();
-    await expect(move(fake, false, p)).rejects.toBeInstanceOf(MoveRefusal);
-    expect(fake.restoreCalls).toEqual([false]);
-    expect(p.calls).toEqual(["gateway:started", "gateway:undefined"]);
+    await assert.rejects(move(fake, false, p), MoveRefusal);
+    assert.deepEqual(fake.restoreCalls, [false]);
+    assert.deepEqual(p.calls, ["gateway:started", "gateway:undefined"]);
     // The next run finds that data: it is somebody's, so it is refused with no restore at all.
     const next = io({ target: inventory({ signIns: 9 }) });
     const p2 = sink();
-    await expect(move(next, false, p2)).rejects.toBeInstanceOf(MoveRefusal);
-    expect(next.restoreCalls).toEqual([]);
+    await assert.rejects(move(next, false, p2), MoveRefusal);
+    assert.deepEqual(next.restoreCalls, []);
   });
 
   it("replaces only what an earlier, cut-short run of this move put there", async () => {
     const fake = io({ target: inventory() });
     const p = sink();
     await move(fake, true, p);
-    expect(fake.restoreCalls).toEqual([true]);
-    expect(p.calls).toEqual(["gateway:started", "restored", "gateway:done"]);
+    assert.deepEqual(fake.restoreCalls, [true]);
+    assert.deepEqual(p.calls, ["gateway:started", "restored", "gateway:done"]);
     // A mismatch after the restore is recorded as what the move left, so the next run may replace it.
     const bad = io({ target: empty, after: { signIns: 0 } });
     const p2 = sink();
-    await expect(move(bad, false, p2)).rejects.toMatchObject({
+    await assert.rejects(move(bad, false, p2), {
       kind: "mismatch",
     });
-    expect(p2.calls).toEqual(["gateway:started", "restored"]);
+    assert.deepEqual(p2.calls, ["gateway:started", "restored"]);
     const again = io({ target: inventory({ signIns: 0 }) });
     await move(again, true, sink(), { ...counts, signIns: 0 }).catch(() => {});
-    expect(again.restoreCalls).toEqual([true]);
+    assert.deepEqual(again.restoreCalls, [true]);
   });
 });
 
@@ -618,35 +650,39 @@ describe("hq host move: a move is between two machines", () => {
       ingress: { provider: "none" },
       dns: { provider: "manual", zones: ["localhost"] },
       access: { provider: "none" },
+      image: { namespace: "localhost/hq" },
       secrets: { provider: "orchestrator" },
       state: { backend: "file" },
     });
 
   it("refuses two hosts that are both this machine: they are one Docker daemon", () => {
-    expect(() => assertTwoMachines(machine("a"), machine("b"))).toThrow(
+    assert.throws(
+      () => assertTwoMachines(machine("a"), machine("b")),
       MoveError,
     );
-    expect(() => assertTwoMachines(machine("a"), machine("b"))).toThrow(
-      /both this machine.*one Docker daemon/,
-    );
+    assert.throws(() => assertTwoMachines(machine("a"), machine("b")), {
+      message: /both this machine.*one Docker daemon/,
+    });
   });
 
   it("is refused when the real steps are built, before anything is read", () => {
-    expect(() =>
-      realMoveSteps({
-        from: machine("a"),
-        to: machine("b"),
-        deps: {} as never,
-        fleetFlag: undefined,
-        withoutDockerData: false,
-      }),
-    ).toThrow(/both this machine/);
+    assert.throws(
+      () =>
+        realMoveSteps({
+          from: machine("a"),
+          to: machine("b"),
+          deps: {} as never,
+          fleetFlag: undefined,
+          withoutDockerData: false,
+        }),
+      { message: /both this machine/ },
+    );
   });
 
   it("takes this machine to a server, a server to this machine and a server to a server", () => {
-    expect(() => assertTwoMachines(machine("a"), server("b"))).not.toThrow();
-    expect(() => assertTwoMachines(server("a"), machine("b"))).not.toThrow();
-    expect(() => assertTwoMachines(server("a"), server("b"))).not.toThrow();
+    assert.doesNotThrow(() => assertTwoMachines(machine("a"), server("b")));
+    assert.doesNotThrow(() => assertTwoMachines(server("a"), machine("b")));
+    assert.doesNotThrow(() => assertTwoMachines(server("a"), server("b")));
   });
 });
 
@@ -664,6 +700,7 @@ describe("hq host move: a gateway on a tailnet is left behind", () => {
       },
       dns: { provider: "manual", zones: ["localhost"] },
       access: { provider: "none" },
+      image: { namespace: "localhost/hq" },
       secrets: { provider: "orchestrator" },
       state: { backend: "file" },
       gateway: {
@@ -685,10 +722,13 @@ describe("hq host move: a gateway on a tailnet is left behind", () => {
       address: undefined,
       hooks: 0,
     }).join("\n");
-    expect(text).toContain(
-      "laptop-gateway.tail1234.ts.net stays on your tailnet until you delete it there",
+    assert.ok(
+      text.includes(
+        "laptop-gateway.tail1234.ts.net stays on your tailnet until you delete it there",
+      ),
+      text,
     );
-    expect(text).toContain("everyone signs in again");
+    assert.ok(text.includes("everyone signs in again"), text);
   });
 
   it("says nothing of a device when the first host has none", () => {
@@ -702,6 +742,6 @@ describe("hq host move: a gateway on a tailnet is left behind", () => {
       address: undefined,
       hooks: 0,
     }).join("\n");
-    expect(text).not.toContain("tailnet until you delete");
+    assert.ok(!text.includes("tailnet until you delete"), text);
   });
 });

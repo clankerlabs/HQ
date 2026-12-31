@@ -1,9 +1,9 @@
-import { hostImageSigner } from "../replica.js";
-import type { HostSpec } from "../schema/host.js";
-import { parseImageSigner } from "../schema/refs.js";
-import { isMachineImage, registryHost } from "../schema/safe.js";
-import { shellQuote } from "./shell.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
+import { hostImageSigner } from "../replica/replica.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { parseImageSigner } from "../schema/refs.ts";
+import { isMachineImage, registryHost } from "../schema/safe.ts";
+import { shellQuote } from "./shell.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
 
 /**
  * A host runs an image from a registry only when its digest carries a Sigstore keyless signature from

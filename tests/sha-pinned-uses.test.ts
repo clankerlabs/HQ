@@ -1,7 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as yaml from "yaml";
-import { LOCAL_USES } from "./helpers/local-uses";
+import { ROOT, actionFiles } from "./helpers/repository.ts";
+import { LOCAL_USES } from "./helpers/local-uses.ts";
 
 /** The engine checkout's `repository:` in the reusable workflows: the repository the workflow was loaded from, or the explicit input. */
 const ENGINE_CHECKOUT =
@@ -39,24 +43,11 @@ const ENGINE_CHECKOUT =
  * in by float would be one edit away from running whatever `v1` points at,
  * and this test would have nothing to say about it.
  */
-const ROOT = path.resolve(__dirname, "..");
 const GITHUB = path.join(ROOT, ".github");
 const WORKFLOWS = path.join(GITHUB, "workflows");
 const ACTIONS = path.join(GITHUB, "actions");
 
 const SHA_PINNED = /^[^@\s]+@[0-9a-f]{40}$/;
-
-function actionFiles(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  const out: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...actionFiles(p));
-    else if (entry.name === "action.yml" || entry.name === "action.yaml")
-      out.push(p);
-  }
-  return out;
-}
 
 const FILES = [
   ...fs
@@ -89,15 +80,19 @@ function usesIn(file: string): string[] {
 describe("every `uses:` under .github is a 40-character SHA, or a local path", () => {
   it("scans the reusable workflow, the composite, and everything beside them", () => {
     const names = FILES.map(rel);
-    expect(names).toContain(
-      path.join(".github", "workflows", "orchestrator-deploy.yml"),
+    assert.ok(
+      names.includes(
+        path.join(".github", "workflows", "orchestrator-deploy.yml"),
+      ),
     );
-    expect(names).toContain(
-      path.join(".github", "actions", "setup-orchestrator", "action.yml"),
+    assert.ok(
+      names.includes(
+        path.join(".github", "actions", "setup-orchestrator", "action.yml"),
+      ),
     );
     // Not vacuous: there are remote actions to check.
     const remote = FILES.flatMap(usesIn).filter((u) => !u.startsWith("./"));
-    expect(remote.length).toBeGreaterThanOrEqual(5);
+    assert.ok(remote.length >= 5);
   });
 
   it("no remote `uses:` is a tag, a branch, or a float", () => {
@@ -108,7 +103,7 @@ describe("every `uses:` under .github is a 40-character SHA, or a local path", (
         if (!SHA_PINNED.test(u)) bad.push(`${rel(f)}: uses: ${u}`);
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("every SHA-pinned `uses:` carries the human-readable version", () => {
@@ -124,14 +119,17 @@ describe("every `uses:` under .github is a 40-character SHA, or a local path", (
           bad.push(`${rel(f)}:${i + 1}: ${line.trim()}`);
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("every local reference is one the design names", () => {
     const local = new Set(
       FILES.flatMap(usesIn).filter((u) => u.startsWith("./")),
     );
-    expect([...local].filter((u) => !LOCAL_USES.includes(u))).toEqual([]);
+    assert.deepEqual(
+      [...local].filter((u) => !LOCAL_USES.includes(u)),
+      [],
+    );
   });
 
   it("the reusable workflow runs the composite from the clankerlabs/HQ checkout at orchestrator_ref, never a float", () => {
@@ -154,23 +152,22 @@ describe("every `uses:` under .github is a 40-character SHA, or a local path", (
         s.uses?.startsWith("actions/checkout@") &&
         s.with?.repository === ENGINE_CHECKOUT,
     )!;
-    expect(engine).toBeDefined();
-    expect(engine.with?.ref).toBe("${{ inputs.orchestrator_ref }}");
-    expect(engine.with?.path).toBe(".factory");
-    expect(engine.with?.["persist-credentials"]).toBe(false);
-    expect(
+    assert.notEqual(engine, undefined);
+    assert.equal(engine.with?.ref, "${{ inputs.orchestrator_ref }}");
+    assert.equal(engine.with?.path, ".factory");
+    assert.equal(engine.with?.["persist-credentials"], false);
+    assert.equal(
       steps.some(
         (s) => s.uses === "./.factory/.github/actions/setup-orchestrator",
       ),
-    ).toBe(true);
+      true,
+    );
     // No float: the input is REQUIRED and the first step refuses anything but a
     // 40-character commit; orchestrator-pod.yml passes the dispatched commit.
-    expect(wf.on.workflow_call.inputs.orchestrator_ref).toMatchObject({
+    assertParts(wf.on.workflow_call.inputs.orchestrator_ref, {
       required: true,
     });
-    expect(wf.on.workflow_call.inputs.orchestrator_ref).not.toHaveProperty(
-      "default",
-    );
+    assert.ok(!("default" in wf.on.workflow_call.inputs.orchestrator_ref!));
   });
 
   it("the reusable workflow's remote set is the two checkouts and the one App-token action", () => {
@@ -186,7 +183,7 @@ describe("every `uses:` under .github is a 40-character SHA, or a local path", (
       .map((m) => m[1]!)
       .filter((u) => !u.startsWith("./"))
       .map((u) => u.split("@")[0]);
-    expect(remote.sort()).toEqual([
+    assert.deepEqual(remote.sort(), [
       "actions/checkout",
       "actions/checkout",
       "actions/create-github-app-token",

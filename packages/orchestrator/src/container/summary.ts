@@ -1,12 +1,9 @@
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan.js";
-import { publicHostnames } from "./routes.js";
-import {
-  hostKeyFingerprint,
-  type PodVerifyResult,
-  type SelectVerifyResult,
-  type VerifyResult,
-} from "./verify.js";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan/plan.ts";
+import { publicHostnames } from "./routes.ts";
+import { keyFingerprint } from "../host/hostkey.ts";
+import { type PodVerifyResult, type VerifyResult } from "./verify-result.ts";
+import { type SelectVerifyResult } from "./verify.ts";
 
 /**
  * The onboarding card. The runner posts NOTHING to a coordination
@@ -391,7 +388,7 @@ export function renderPodOnboarding(c: {
     // prompt: the same key shows up after every switch and rebuild (net holds it).
     lines.push("");
     lines.push(
-      `The pod's ssh host key (\`${hostKeyFingerprint(c.verify.hostKey)}\`). Add it to \`~/.ssh/known_hosts\` before you first connect, and ssh will refuse a pod that presents another:`,
+      `The pod's ssh host key (\`${keyFingerprint(c.verify.hostKey.split(" ")[1] ?? "")}\`). Add it to \`~/.ssh/known_hosts\` before you first connect, and ssh will refuse a pod that presents another:`,
     );
     lines.push("");
     lines.push("```");

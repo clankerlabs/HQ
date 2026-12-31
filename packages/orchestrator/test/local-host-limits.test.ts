@@ -1,22 +1,27 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import * as yaml from "yaml";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   localHostFleetWarnings,
   localHostLimitErrors,
   sizePods,
-} from "../src/container/admission.js";
-import { podPaths } from "../src/container/layout.js";
-import { planPod } from "../src/plan.js";
-import { loadContainerInput } from "../src/container/input.js";
-import { fleetCrossCheck, validateFleetText } from "../src/validate.js";
-import { containerFake } from "./container/helpers.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { podComposeDocument, type PodComposeInput } from "./helpers/compose.js";
-import { acmeHost, memberFile, podRead } from "./helpers/pod-read.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+} from "../src/container/admission.ts";
+import { podPaths } from "../src/container/layout.ts";
+import { planPod } from "../src/plan/plan.ts";
+import { loadContainerInput } from "../src/container/load-input.ts";
+import {
+  fleetCrossCheck,
+  validateFleetText,
+} from "../src/validate/validate.ts";
+import { containerFake } from "./container/helpers.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { podComposeDocument, type PodComposeInput } from "./helpers/compose.ts";
+import { acmeHost, memberFile, podRead } from "./helpers/pod-read.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * A host that is this machine (`transport.provider: local`) runs pods on the computer its owner works
@@ -45,58 +50,63 @@ const crossCheck = (limits: Record<string, unknown> | undefined) => {
 
 describe("a host that is this machine takes a pod fleet that names its ceilings", () => {
   it("a server is never held to it", () => {
-    expect(localHostLimitErrors(acmeHost(), undefined)).toEqual([]);
-    expect(localHostLimitErrors(acmeHost(), { memory: "3g" })).toEqual([]);
+    assert.deepEqual(localHostLimitErrors(acmeHost(), undefined), []);
+    assert.deepEqual(localHostLimitErrors(acmeHost(), { memory: "3g" }), []);
   });
 
   it("this machine without `pod.limits` is refused, naming the host and both numbers", () => {
     const [e, ...rest] = localHostLimitErrors(machineHost(), undefined);
-    expect(rest).toEqual([]);
-    expect(e).toContain("host one-machine is this machine");
-    expect(e).toContain("`pod.limits`");
-    expect(e).toContain("`memory`");
-    expect(e).toContain("`cpus`");
+    assert.deepEqual(rest, []);
+    assert.ok(e?.includes("host one-machine is this machine"), e);
+    assert.ok(e?.includes("`pod.limits`"), e);
+    assert.ok(e?.includes("`memory`"), e);
+    assert.ok(e?.includes("`cpus`"), e);
   });
 
   it("names only the number that is missing", () => {
     const memory = localHostLimitErrors(machineHost(), { cpus: 2 }).join("\n");
-    expect(memory).toContain("`memory`");
-    expect(memory).not.toContain("`cpus`");
+    assert.ok(memory.includes("`memory`"), memory);
+    assert.ok(!memory.includes("`cpus`"), memory);
     const cpus = localHostLimitErrors(machineHost(), { memory: "3g" }).join(
       "\n",
     );
-    expect(cpus).toContain("`cpus`");
-    expect(cpus).not.toContain("`memory`");
-    expect(
+    assert.ok(cpus.includes("`cpus`"), cpus);
+    assert.ok(!cpus.includes("`memory`"), cpus);
+    assert.deepEqual(
       localHostLimitErrors(machineHost(), { memory: "3g", cpus: 2 }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("the pod cross-check (validate and provision) refuses a fleet without them", () => {
     for (const limits of [undefined, { memory: "3g" }, { cpus: 2 }]) {
       const { errors } = crossCheck(limits);
-      expect(errors.filter((e) => e.includes("is this machine"))).toHaveLength(
+      assert.equal(
+        errors.filter((e) => e.includes("is this machine")).length,
         1,
       );
     }
-    expect(crossCheck({ memory: "3g", cpus: 2 }).errors).toEqual([]);
+    assert.deepEqual(crossCheck({ memory: "3g", cpus: 2 }).errors, []);
   });
 
   it("the same fleet on a server is not refused", () => {
     const read = podRead(entries, { pod: { default: "acme/app" } });
     const errors = fleetCrossCheck(read, []);
-    expect(errors.filter((e) => e.includes("is this machine"))).toEqual([]);
+    assert.deepEqual(
+      errors.filter((e) => e.includes("is this machine")),
+      [],
+    );
   });
 });
 
 describe("a fleet with no `pod:` block on this machine says it has no ceiling", () => {
   it("warns once on this machine, never on a server and never for a pod fleet", () => {
     const [w, ...rest] = localHostFleetWarnings(machineHost(), {});
-    expect(rest).toEqual([]);
-    expect(w).toContain("host one-machine is this machine");
-    expect(w).toContain("no memory or processor ceiling");
-    expect(localHostFleetWarnings(acmeHost(), {})).toEqual([]);
-    expect(localHostFleetWarnings(machineHost(), { pod: {} })).toEqual([]);
+    assert.deepEqual(rest, []);
+    assert.ok(w?.includes("host one-machine is this machine"), w);
+    assert.ok(w?.includes("no memory or processor ceiling"), w);
+    assert.deepEqual(localHostFleetWarnings(acmeHost(), {}), []);
+    assert.deepEqual(localHostFleetWarnings(machineHost(), { pod: {} }), []);
   });
 });
 
@@ -124,7 +134,7 @@ ${pod}repos:
 `;
 
   const fleetDir = (text: string): string => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "local-host-limits-"));
+    const dir = tempDir("local-host-limits-");
     fs.mkdirSync(path.join(dir, "hosts"));
     fs.copyFileSync(ONE_MACHINE, path.join(dir, "hosts", "one-machine.yml"));
     const file = path.join(dir, "factory.yml");
@@ -159,31 +169,34 @@ ${pod}repos:
 
   it("validate refuses a `pod:` block without limits, and passes the one with both", async () => {
     const bad = await validate(FLEET("pod:\n  default: acme/app\n"), false);
-    expect(bad.ok).toBe(false);
+    assert.equal(bad.ok, false);
     const refused = bad.errors.filter((e) => e.includes("is this machine"));
-    expect(refused).toHaveLength(1);
-    expect(refused[0]).toContain("`pod.limits`");
+    assert.equal(refused.length, 1);
+    assert.ok(refused[0]?.includes("`pod.limits`"));
 
     const good = await validate(
       FLEET("pod:\n  default: acme/app\n  limits: { memory: 3g, cpus: 2 }\n"),
       false,
     );
-    expect(good.errors).toEqual([]);
-    expect(good.ok).toBe(true);
+    assert.deepEqual(good.errors, []);
+    assert.equal(good.ok, true);
   });
 
   it("validate warns when there is no `pod:` block, offline and read", async () => {
     for (const offline of [true, false]) {
       const r = await validate(FLEET(""), offline);
-      expect(r.errors).toEqual([]);
-      expect(r.warnings.filter((w) => NO_CEILING.test(w))).toHaveLength(1);
+      assert.deepEqual(r.errors, []);
+      assert.equal(r.warnings.filter((w) => NO_CEILING.test(w)).length, 1);
     }
     // a fleet with a `pod:` block never gets the warning
     const pod = await validate(
       FLEET("pod:\n  default: acme/app\n  limits: { memory: 3g, cpus: 2 }\n"),
       false,
     );
-    expect(pod.warnings.filter((w) => NO_CEILING.test(w))).toEqual([]);
+    assert.deepEqual(
+      pod.warnings.filter((w) => NO_CEILING.test(w)),
+      [],
+    );
   });
 
   it("provision refuses the same fleet before anything is planned", async () => {
@@ -197,12 +210,12 @@ ${pod}repos:
         verb: "provision",
       });
     const bad = await run(FLEET("pod:\n  default: acme/app\n"));
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.errors.join("\n")).toContain("is this machine");
+    assert.equal(bad.ok, false);
+    if (!bad.ok) assert.ok(bad.errors.join("\n").includes("is this machine"));
     const good = await run(
       FLEET("pod:\n  default: acme/app\n  limits: { memory: 3g, cpus: 2 }\n"),
     );
-    expect(good.ok).toBe(true);
+    assert.equal(good.ok, true);
   });
 });
 
@@ -247,24 +260,24 @@ describe("the compose file of a pod on this machine carries the fleet's ceilings
 
   it("memory (and swap) and cpus on every member, a small fixed ceiling on the pod's own containers", () => {
     const { pod, doc } = compose({ memory: "3g", cpus: 2 });
-    expect(pod.limits).toMatchObject({ memory: "3g", cpus: 2 });
+    assertParts(pod.limits, { memory: "3g", cpus: 2 });
     for (const m of pod.members) {
       const s = doc.services[m.service]!;
-      expect(s.mem_limit).toBe("3g");
-      expect(s.memswap_limit).toBe("3g");
-      expect(s.cpus).toBe(2);
-      expect(s.pids_limit).toBe(4096);
+      assert.equal(s.mem_limit, "3g");
+      assert.equal(s.memswap_limit, "3g");
+      assert.equal(s.cpus, 2);
+      assert.equal(s.pids_limit, 4096);
     }
     // net runs no build: its ceiling is fixed and the fleet does not change it
-    expect(doc.services.net!.mem_limit).toBe("256m");
-    expect(doc.services.net!.cpus).toBeUndefined();
+    assert.equal(doc.services.net!.mem_limit, "256m");
+    assert.equal(doc.services.net!.cpus, undefined);
   });
 
   it("another ceiling is another number in the file, not a default of the engine", () => {
     const { pod, doc } = compose({ memory: "1536m", cpus: 0.5 });
     const s = doc.services[pod.members[0]!.service]!;
-    expect(s.mem_limit).toBe("1536m");
-    expect(s.cpus).toBe(0.5);
+    assert.equal(s.mem_limit, "1536m");
+    assert.equal(s.cpus, 0.5);
   });
 });
 
@@ -272,10 +285,10 @@ describe("the compose file of a pod on this machine carries the fleet's ceilings
  * Docker enforcing the ceilings. The numbers come from the generated compose service of a member and
  * are given to `docker run` as the same limits (`mem_limit` is `--memory`, `memswap_limit` is
  * `--memory-swap`, `cpus` is `--cpus`, `pids_limit` is `--pids-limit`), on the engine's own base image
- * (`localhost/hq/factory-base:4`, built by `hq host images`). The container reads its own cgroup. It
+ * (`localhost/hq/factory-base:5`, built by `hq host images`). The container reads its own cgroup. It
  * runs only where Docker answers and that image is built.
  */
-const BASE_IMAGE = "localhost/hq/factory-base:4";
+const BASE_IMAGE = "localhost/hq/factory-base:5";
 const docker = (args: string[]) =>
   spawnSync("docker", args, { encoding: "utf8", timeout: 120_000 });
 const haveImage =
@@ -335,22 +348,25 @@ const haveImage =
           "-c",
           "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null",
         ]);
-        expect(made.stderr).toBe("");
+        assert.equal(made.stderr, "");
         const host = JSON.parse(
           docker(["inspect", name, "--format", "{{json .HostConfig}}"]).stdout,
         ) as Record<string, number>;
-        expect(host.Memory).toBe(256 * 1024 * 1024);
-        expect(host.MemorySwap).toBe(256 * 1024 * 1024);
-        expect(host.NanoCpus).toBe(500_000_000);
-        expect(host.PidsLimit).toBe(4096);
+        assert.equal(host.Memory, 256 * 1024 * 1024);
+        assert.equal(host.MemorySwap, 256 * 1024 * 1024);
+        assert.equal(host.NanoCpus, 500_000_000);
+        assert.equal(host.PidsLimit, 4096);
         const run = docker(["start", "-a", name]);
-        expect(run.stdout.trim().split("\n")).toContain(
-          String(256 * 1024 * 1024),
+        assert.ok(
+          run.stdout
+            .trim()
+            .split("\n")
+            .includes(String(256 * 1024 * 1024)),
         );
       } finally {
         docker(["rm", "-f", name]);
       }
-    }, 180_000);
+    });
   },
 );
 
@@ -361,9 +377,12 @@ describe("`plan host --pods` on this machine counts the processors too", () => {
       { members: 1, memberMemory: "3g", memberCpus: 2, fixedMib: 512 },
       4,
     ).join("\n");
-    expect(text).toContain("1 member(s) at 2 cpu(s) = up to 2 cpu(s) a pod");
-    expect(text).toContain("8 for 4, on 8 cpu(s)");
-    expect(text).toContain("never reserved");
+    assert.ok(
+      text.includes("1 member(s) at 2 cpu(s) = up to 2 cpu(s) a pod"),
+      text,
+    );
+    assert.ok(text.includes("8 for 4, on 8 cpu(s)"), text);
+    assert.ok(text.includes("never reserved"), text);
   });
 
   it("says nothing of cpus when the fleet names none", () => {
@@ -372,6 +391,6 @@ describe("`plan host --pods` on this machine counts the processors too", () => {
       { members: 1, memberMemory: "3g", fixedMib: 512 },
       4,
     ).join("\n");
-    expect(text).not.toContain("cpu(s)");
+    assert.ok(!text.includes("cpu(s)"), text);
   });
 });

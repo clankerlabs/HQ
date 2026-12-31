@@ -1,16 +1,16 @@
-import { FleetAllowSchema, hostCovered } from "../../src/schema/allow.js";
-import { parseFleetText } from "../../src/fleet/read.js";
-import { computedEnvFor } from "../../src/container/env.js";
-import {
-  assertMemberAllowed,
-  provision,
-  provisionPod,
-  pullTokenRef,
-  syncPod,
-  teardownPod,
-} from "../../src/container/lifecycle.js";
-import { memberFile } from "../helpers/pod-read.js";
-import { containerFake, findScript, podInputFor } from "./helpers.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { FleetAllowSchema, hostCovered } from "../../src/schema/allow.ts";
+import { parseFleetText } from "../../src/fleet/read.ts";
+import { computedEnvFor } from "../../src/container/env.ts";
+import { assertMemberAllowed } from "../../src/container/container-input.ts";
+import { provision } from "../../src/container/single-container.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { pullTokenRef } from "../../src/container/secrets.ts";
+import { syncPod } from "../../src/container/pod-sync.ts";
+import { teardownPod } from "../../src/container/pod-teardown.ts";
+import { memberFile } from "../helpers/pod-read.ts";
+import { containerFake, findScript, podInputFor } from "./helpers.ts";
 
 /**
  * `repos[].allow`: the fleet file (the host owner's) grants what a member's
@@ -71,8 +71,8 @@ async function load(
 
 describe("the grant schema", () => {
   it("is strict, optional everywhere, and refuses a credential as a computed script's variable", () => {
-    expect(FleetAllowSchema.safeParse({}).success).toBe(true);
-    expect(FleetAllowSchema.safeParse({ computd: true }).success).toBe(false);
+    assert.equal(FleetAllowSchema.safeParse({}).success, true);
+    assert.equal(FleetAllowSchema.safeParse({ computd: true }).success, false);
     for (const name of [
       "REPLICATOR_STATE_TOKEN",
       "FACTORY_GITHUB_TOKEN",
@@ -81,23 +81,27 @@ describe("the grant schema", () => {
       "PATH",
       "NODE_OPTIONS",
     ])
-      expect(FleetAllowSchema.safeParse({ computedEnv: [name] }).success).toBe(
+      assert.equal(
+        FleetAllowSchema.safeParse({ computedEnv: [name] }).success,
         false,
       );
-    expect(
+    assert.equal(
       FleetAllowSchema.safeParse({ computedEnv: ["SANDBOX_CHANNEL"] }).success,
-    ).toBe(true);
-    expect(
+      true,
+    );
+    assert.equal(
       FleetAllowSchema.safeParse({
         pullToken: { tokenFrom: "secret:ghcrPullToken", registry: "ghcr.io" },
       }).success,
-    ).toBe(true);
+      true,
+    );
     // a registry is named: the token never goes where the repository points
-    expect(
+    assert.equal(
       FleetAllowSchema.safeParse({
         pullToken: { tokenFrom: "secret:ghcrPullToken" },
       }).success,
-    ).toBe(false);
+      false,
+    );
   });
 
   it("an entry in the fleet file carries it, and a discover rule too", () => {
@@ -115,8 +119,8 @@ repos:
       github: { org: acme }
 `;
     const r = parseFleetText(text, "factory.yml");
-    expect(r.errors).toEqual([]);
-    expect(r.fleet!.repos[0]!.allow).toEqual({
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.fleet!.repos[0]!.allow, {
       computed: true,
       secrets: ["STRIPE_KEY"],
       egressSecrets: { STRIPE_KEY: ["api.stripe.com", "*.stripe.com"] },
@@ -124,24 +128,27 @@ repos:
   });
 
   it("a host pattern covers itself and a glob covers subdomains, not the bare domain", () => {
-    expect(hostCovered("api.e2b.dev", "api.e2b.dev")).toBe(true);
-    expect(hostCovered("*.e2b.dev", "api.e2b.dev")).toBe(true);
-    expect(hostCovered("*.e2b.dev", "*.e2b.dev")).toBe(true);
-    expect(hostCovered("*.e2b.dev", "e2b.dev")).toBe(false);
-    expect(hostCovered("*.e2b.dev", "evile2b.dev")).toBe(false);
-    expect(hostCovered("api.e2b.dev", "*.e2b.dev")).toBe(false);
-    expect(hostCovered("*.e2b.dev", "*.evil.dev")).toBe(false);
+    assert.equal(hostCovered("api.e2b.dev", "api.e2b.dev"), true);
+    assert.equal(hostCovered("*.e2b.dev", "api.e2b.dev"), true);
+    assert.equal(hostCovered("*.e2b.dev", "*.e2b.dev"), true);
+    assert.equal(hostCovered("*.e2b.dev", "e2b.dev"), false);
+    assert.equal(hostCovered("*.e2b.dev", "evile2b.dev"), false);
+    assert.equal(hostCovered("api.e2b.dev", "*.e2b.dev"), false);
+    assert.equal(hostCovered("*.e2b.dev", "*.evil.dev"), false);
   });
 });
 
 describe("a member asks for more than its entry grants: refused, naming the line to add", () => {
   it("env.secrets and env.optionalSecrets", async () => {
     const none = await load(SECRET_MEMBER(), undefined);
-    expect(none.ok).toBe(false);
+    assert.equal(none.ok, false);
     if (!none.ok) {
-      expect(none.error).toContain("`STRIPE_KEY`");
-      expect(none.error).toContain(
-        "add to the entry for acme/hello in the fleet file (factory.yml): `allow: { secrets: [STRIPE_KEY] }`",
+      assert.ok(none.error.includes("`STRIPE_KEY`"), none.error);
+      assert.ok(
+        none.error.includes(
+          "add to the entry for acme/hello in the fleet file (factory.yml): `allow: { secrets: [STRIPE_KEY] }`",
+        ),
+        none.error,
       );
     }
     // granted: the secret, and the hosts the proxy may use it on
@@ -149,7 +156,7 @@ describe("a member asks for more than its entry grants: refused, naming the line
       secrets: ["STRIPE_KEY"],
       egressSecrets: { STRIPE_KEY: ["api.stripe.com"] },
     });
-    expect(ok).toEqual({ ok: true });
+    assert.deepEqual(ok, { ok: true });
   });
 
   it("an egress secret on a host the grant does not name", async () => {
@@ -157,18 +164,24 @@ describe("a member asks for more than its entry grants: refused, naming the line
       secrets: ["STRIPE_KEY"],
       egressSecrets: { STRIPE_KEY: ["api.other.example"] },
     });
-    expect(wrongHost.ok).toBe(false);
+    assert.equal(wrongHost.ok, false);
     if (!wrongHost.ok)
-      expect(wrongHost.error).toContain(
-        "would attach `STRIPE_KEY` on `api.stripe.com`",
+      assert.ok(
+        wrongHost.error.includes(
+          "would attach `STRIPE_KEY` on `api.stripe.com`",
+        ),
+        wrongHost.error,
       );
     const notGranted = await load(SECRET_MEMBER(), {
       secrets: ["STRIPE_KEY"],
     });
-    expect(notGranted.ok).toBe(false);
+    assert.equal(notGranted.ok, false);
     if (!notGranted.ok)
-      expect(notGranted.error).toContain(
-        "`allow: { egressSecrets: { STRIPE_KEY: [api.stripe.com] } }`",
+      assert.ok(
+        notGranted.error.includes(
+          "`allow: { egressSecrets: { STRIPE_KEY: [api.stripe.com] } }`",
+        ),
+        notGranted.error,
       );
   });
 
@@ -184,9 +197,10 @@ describe("a member asks for more than its entry grants: refused, naming the line
       },
     );
     const none = await load(text, undefined);
-    expect(none.ok).toBe(false);
-    if (!none.ok) expect(none.error).toContain("`allow: { computed: true }`");
-    expect(await load(text, { computed: true })).toEqual({ ok: true });
+    assert.equal(none.ok, false);
+    if (!none.ok)
+      assert.ok(none.error.includes("`allow: { computed: true }`"), none.error);
+    assert.deepEqual(await load(text, { computed: true }), { ok: true });
   });
 
   it("host resources", async () => {
@@ -197,10 +211,13 @@ describe("a member asks for more than its entry grants: refused, naming the line
       { resources: { r2: [{ name: "acme-storage" }] } },
     );
     const none = await load(text, undefined);
-    expect(none.ok).toBe(false);
+    assert.equal(none.ok, false);
     if (!none.ok)
-      expect(none.error).toContain("`allow: { resources: [acme-storage] }`");
-    expect(await load(text, { resources: ["acme-storage"] })).toEqual({
+      assert.ok(
+        none.error.includes("`allow: { resources: [acme-storage] }`"),
+        none.error,
+      );
+    assert.deepEqual(await load(text, { resources: ["acme-storage"] }), {
       ok: true,
     });
   });
@@ -213,12 +230,16 @@ describe("a member asks for more than its entry grants: refused, naming the line
       { image: { pull: { tokenFrom: "secret:ghcrPullToken" } } },
     );
     const refused = await load(own, undefined);
-    expect(refused.ok).toBe(false);
+    assert.equal(refused.ok, false);
     if (!refused.ok) {
-      expect(refused.error).toContain(
-        "`image.pull` is named by the fleet entry",
+      assert.ok(
+        refused.error.includes("`image.pull` is named by the fleet entry"),
+        refused.error,
       );
-      expect(refused.error).toContain("registry: evil.example");
+      assert.ok(
+        refused.error.includes("registry: evil.example"),
+        refused.error,
+      );
     }
     // even with a grant for ghcr.io, the image's own registry decides
     const wrongRegistry = await load(
@@ -227,10 +248,13 @@ describe("a member asks for more than its entry grants: refused, naming the line
         pullToken: { tokenFrom: "secret:ghcrPullToken", registry: "ghcr.io" },
       },
     );
-    expect(wrongRegistry.ok).toBe(false);
+    assert.equal(wrongRegistry.ok, false);
     if (!wrongRegistry.ok)
-      expect(wrongRegistry.error).toContain(
-        "is on `evil.example`, but the fleet entry grants its pull token `secret:ghcrPullToken` only for `ghcr.io`",
+      assert.ok(
+        wrongRegistry.error.includes(
+          "is on `evil.example`, but the fleet entry grants its pull token `secret:ghcrPullToken` only for `ghcr.io`",
+        ),
+        wrongRegistry.error,
       );
     // the member's file naming a token (even the granted one) is still the fleet's to name
     const sameName = await load(
@@ -244,7 +268,7 @@ describe("a member asks for more than its entry grants: refused, naming the line
         pullToken: { tokenFrom: "secret:ghcrPullToken", registry: "ghcr.io" },
       },
     );
-    expect(sameName.ok).toBe(false);
+    assert.equal(sameName.ok, false);
   });
 });
 
@@ -264,7 +288,7 @@ describe("the pull token goes only where its grant names: what the provision scr
       evil.deps,
     );
     // only `net`'s own image (the engine's registry) is logged in to
-    expect(login(findScript(evil, "pod-selected="))).toEqual(["ghcr.io"]);
+    assert.deepEqual(login(findScript(evil, "pod-selected=")), ["ghcr.io"]);
 
     const own = await containerFake({ frontDoor: 2201 });
     await provisionPod(
@@ -273,12 +297,12 @@ describe("the pull token goes only where its grant names: what the provision scr
       }),
       own.deps,
     );
-    expect(login(findScript(own, "pod-selected="))).toEqual(["ghcr.io"]);
+    assert.deepEqual(login(findScript(own, "pod-selected=")), ["ghcr.io"]);
   });
 
   it("the grant's token is used for the grant's registry, and the manifest carries it", async () => {
     const f = await containerFake({ frontDoor: 2201 });
-    f.input.spec.image = {};
+    delete f.input.spec.image!.pull;
     const o = podFor(
       memberFile(3000, "web", { image: "registry.example/acme/web:1" }),
       {
@@ -289,25 +313,30 @@ describe("the pull token goes only where its grant names: what the provision scr
       },
     );
     const input = podInputFor(f, o);
-    expect(input.members[0]!.manifest.image.pull).toEqual({
+    assert.deepEqual(input.members[0]!.manifest.image.pull, {
       tokenFrom: "secret:ghcrPullToken",
     });
     await provisionPod(input, f.deps);
-    expect(login(findScript(f, "pod-selected="))).toEqual(["registry.example"]);
+    assert.deepEqual(login(findScript(f, "pod-selected=")), [
+      "registry.example",
+    ]);
   });
 
   it("pullTokenRef: a lone container keeps the operator's own rule; a member's host token is for the engine's registry only", async () => {
     const f = await containerFake();
     const m = f.input.manifest;
-    expect(
+    assert.equal(
       pullTokenRef(m, f.input.spec, "evil.example/x:1", { member: false }),
-    ).toBe("secret:ghcrPullToken");
-    expect(
+      "secret:ghcrPullToken",
+    );
+    assert.equal(
       pullTokenRef(m, f.input.spec, "evil.example/x:1", { member: true }),
-    ).toBeUndefined();
-    expect(
+      undefined,
+    );
+    assert.equal(
       pullTokenRef(m, f.input.spec, "ghcr.io/acme/x:1", { member: true }),
-    ).toBe("secret:ghcrPullToken");
+      "secret:ghcrPullToken",
+    );
   });
 });
 
@@ -324,24 +353,22 @@ describe("every verb judges the grant again (a manifest that arrived by another 
     input.members.forEach((m) => {
       m.fleet = { ...m.fleet, allow: undefined };
     });
-    await expect(provisionPod(input, f.deps)).rejects.toThrow(
-      /asks for more than the fleet file grants it[\s\S]*STRIPE_KEY/,
-    );
-    await expect(syncPod(input, f.deps)).rejects.toThrow(
-      /asks for more than the fleet file grants it/,
-    );
+    await assert.rejects(provisionPod(input, f.deps), {
+      message: /asks for more than the fleet file grants it[\s\S]*STRIPE_KEY/,
+    });
+    await assert.rejects(syncPod(input, f.deps), {
+      message: /asks for more than the fleet file grants it/,
+    });
     // nothing reached the host, and taking a pod down never waits on the grant
-    expect(f.sshScripts).toHaveLength(0);
+    assert.equal(f.sshScripts.length, 0);
     await teardownPod(input, f.deps).catch(() => undefined);
-    expect(f.sshScripts.length).toBeGreaterThan(0);
+    assert.ok(f.sshScripts.length > 0);
   });
 
   it("a lone container (no fleet) is its operator's own manifest and is not judged", async () => {
     const f = await containerFake();
-    expect(() =>
-      assertMemberAllowed(f.input.manifest, undefined),
-    ).not.toThrow();
-    await expect(provision(f.input, f.deps)).resolves.toBeDefined();
+    assert.doesNotThrow(() => assertMemberAllowed(f.input.manifest, undefined));
+    assert.notEqual(await provision(f.input, f.deps), undefined);
   });
 });
 
@@ -360,16 +387,17 @@ describe("env.computed runs with a minimal environment", () => {
 
   it("only PATH, the locale and what the grant names reach the script; never a credential, whatever the grant says", () => {
     const env = computedEnvFor(RUNNER, ["SANDBOX_CHANNEL"], "/scratch");
-    expect(env).toEqual({
+    assert.deepEqual(env, {
       PATH: "/usr/bin:/bin",
       LANG: "C.UTF-8",
       SANDBOX_CHANNEL: "production",
       HOME: "/scratch",
     });
     // a grant that names a credential (the schema refuses it; this is the second fence)
-    expect(
+    assert.deepEqual(
       computedEnvFor(RUNNER, ["REPLICATOR_STATE_TOKEN", "GITHUB_TOKEN"]),
-    ).toEqual({ PATH: "/usr/bin:/bin", LANG: "C.UTF-8" });
+      { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" },
+    );
   });
 
   it("a fleet member's script gets that environment; a lone container's own manifest still sees the runner's", async () => {
@@ -405,14 +433,14 @@ describe("env.computed runs with a minimal environment", () => {
       ),
       member.deps,
     ).catch(() => undefined);
-    expect(seen).toHaveLength(1);
-    expect(Object.keys(seen[0]!).sort()).toEqual([
+    assert.equal(seen.length, 1);
+    assert.deepEqual(Object.keys(seen[0]!).sort(), [
       "HOME",
       "LANG",
       "PATH",
       "SANDBOX_CHANNEL",
     ]);
-    expect(JSON.stringify(seen[0])).not.toContain("LEAK-CANARY");
+    assert.ok(!JSON.stringify(seen[0]).includes("LEAK-CANARY"));
 
     // a lone container's own manifest is its operator's: the runner's environment, as before
     const lone = await containerFake({ env: RUNNER });
@@ -423,7 +451,7 @@ describe("env.computed runs with a minimal environment", () => {
       return loneRun(script, o);
     };
     await provision(lone.input, lone.deps).catch(() => undefined);
-    expect(loneSeen.length).toBeGreaterThan(0);
-    expect(loneSeen[0]!.REPLICATOR_STATE_TOKEN).toBe("state-LEAK-CANARY");
+    assert.ok(loneSeen.length > 0);
+    assert.equal(loneSeen[0]!.REPLICATOR_STATE_TOKEN, "state-LEAK-CANARY");
   });
 });

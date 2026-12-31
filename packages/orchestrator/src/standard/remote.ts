@@ -5,9 +5,9 @@ import type {
   StandardDeclaration,
   StandardExemption,
   StandardOwn,
-} from "../index.js";
-import type { StandardDefinition } from "../schema/standard.js";
-import { checkStandard, type StandardReport } from "./check.js";
+} from "../index.ts";
+import type { StandardDefinition } from "../schema/standard.ts";
+import { checkStandard, type StandardReport } from "./check.ts";
 
 /**
  * The standard, checked against a repository that is not on this disk: a fleet entry read

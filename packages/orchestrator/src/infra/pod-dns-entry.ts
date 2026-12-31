@@ -1,11 +1,11 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { RESOURCE_CLOUDFLARE_TOKEN } from "../providers/dns/resource-token.js";
-import type { HostSpec } from "../schema/host.js";
-import { buildContext } from "../providers/context.js";
-import { dnsProvider } from "../providers/dns/index.js";
-import type { DnsTarget } from "../providers/dns/types.js";
-import { loadCustomModules } from "./custom-load.js";
+import { RESOURCE_CLOUDFLARE_TOKEN } from "../providers/dns/resource-token.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { buildContext } from "../providers/context.ts";
+import { dnsProvider } from "../providers/dns/index.ts";
+import type { DnsTarget } from "../providers/dns/types.ts";
+import { loadCustomModules } from "./custom-load.ts";
 
 /**
  * What the rendered entry's `run()` calls for ONE developer's names: a small

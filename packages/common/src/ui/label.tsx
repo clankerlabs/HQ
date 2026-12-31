@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { Label as LabelPrimitive } from "radix-ui";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 function Label({
   className,

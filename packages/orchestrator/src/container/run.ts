@@ -2,28 +2,25 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ActionNeededError } from "../action-needed.js";
-import {
-  openHostStack,
-  resolveSshTarget,
-  targetFromOutputs,
-} from "../host/engine.js";
-import { shellQuote } from "../host/shell.js";
-import { POD_WORKSPACE_DIR } from "../schema/fleet.js";
-import type { SshTarget } from "../transport/ssh.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { ContainerDeps } from "./deps.js";
-import { isPodInput, type VerbInput } from "./lifecycle.js";
-import { podPaths } from "./layout.js";
-import { shellMember, type ShellTarget } from "./shell.js";
-import { wakeLine } from "./sleep.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { openHostStack, targetFromOutputs } from "../host/stack.ts";
+import { resolveSshTarget } from "../host/ssh-target.ts";
+import { shellQuote } from "../host/shell.ts";
+import { POD_WORKSPACE_DIR } from "../schema/fleet.ts";
+import type { SshTarget } from "../transport/ssh.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { ContainerDeps } from "./deps.ts";
+import { isPodInput, type VerbInput } from "./container-input.ts";
+import { podPaths } from "./layout.ts";
+import { shellMember, type ShellTarget } from "./shell.ts";
+import { wakeLine } from "./sleep.ts";
 import {
   runEnding,
   runStreamLifecycle,
   runStreamNext,
   type RunStreamPhase,
-} from "./run-ending-lifecycle.js";
-import { packTree, unpackFiles, type TarEntry } from "./tar.js";
+} from "./run-ending-lifecycle.ts";
+import { packTree, unpackFiles, type TarEntry } from "./tar.ts";
 
 /**
  * `pod run`: this machine's working tree, uncommitted changes included, run in a pod with one

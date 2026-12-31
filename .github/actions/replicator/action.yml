@@ -152,8 +152,8 @@ runs:
           ""|/*|*..*) fail "engine must be a folder inside the workspace (got '$ENGINE')" ;;
         esac
         for script in export check notes publish; do
-          [ -f "$ENGINE/packages/orchestrator/replicator/$script.mjs" ] \
-            || fail "$ENGINE/packages/orchestrator/replicator/$script.mjs is not there: check the engine out first, at a commit that carries the replicator"
+          [ -f "$ENGINE/packages/orchestrator/src/replicator/$script.ts" ] \
+            || fail "$ENGINE/packages/orchestrator/src/replicator/$script.ts is not there: check the engine out first, at a commit that carries the replicator"
         done
         case "$MANIFEST" in
           ""|/*|*..*|*\\*) fail "manifest must be a relative path inside the repository (got '$MANIFEST')" ;;
@@ -347,7 +347,7 @@ runs:
           declared+=(--value "$key=$literal")
         done < <(printf '%s' "$VALUES" | jq -r 'to_entries | sort_by(.key)[] | [.key, .value] | @tsv')
         # `--name` is the target's repository name; the revision is the tag's commit, never a branch.
-        node "$ENGINE/packages/orchestrator/replicator/export.mjs" \
+        node "$ENGINE/packages/orchestrator/src/replicator/export.ts" \
           --rev "$SHA" --tag "$TAG" --owner "$OWNER" --name "$TARGET_NAME" --manifest "$MANIFEST" \
           ${OWNER_NAME:+--owner-name "$OWNER_NAME"} \
           --api-origin "$API_ORIGIN" "${declared[@]}" --out "$WORK/copy"
@@ -369,7 +369,7 @@ runs:
         mapfile -t literals < <(printf '%s' "$VALUES" | jq -r '.[]')
         allow=()
         for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
-        node "$ENGINE/packages/orchestrator/replicator/check.mjs" "$WORK/copy" --source . --manifest "$MANIFEST" --run \
+        node "$ENGINE/packages/orchestrator/src/replicator/check.ts" "$WORK/copy" --source . --manifest "$MANIFEST" --run \
           ${CHECKED_TREE:+--checked-tree "$CHECKED_TREE"} \
           --target-owner "$OWNER" "${allow[@]}"
 
@@ -389,7 +389,7 @@ runs:
         mapfile -t literals < <(printf '%s' "$VALUES" | jq -r '.[]')
         allow=()
         for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
-        node "$ENGINE/packages/orchestrator/replicator/notes.mjs" --tag "$TAG" --rev "$SHA" \
+        node "$ENGINE/packages/orchestrator/src/replicator/notes.ts" --tag "$TAG" --rev "$SHA" \
           --owner "$OWNER" "${allow[@]}" --manifest "$MANIFEST" --out "$WORK/notes.md"
 
     - name: Mint the publish token, scoped to the replica's repository only
@@ -431,7 +431,7 @@ runs:
         for v in "${literals[@]}"; do allow+=(--allow-value "$v"); done
         dry=()
         if [ "$DRY_RUN" = true ]; then dry+=(--dry-run); fi
-        node "$ENGINE/packages/orchestrator/replicator/publish.mjs" --dir "$WORK/copy" --tag "$TAG" \
+        node "$ENGINE/packages/orchestrator/src/replicator/publish.ts" --dir "$WORK/copy" --tag "$TAG" \
           --remote "$REMOTE" --mode "$MODE" --notes "$WORK/notes.md" --owner "$OWNER" \
           --manifest "$MANIFEST" "${allow[@]}" "${dry[@]}" > "$WORK/publish.json"
         status="$(jq -r '.status // empty' "$WORK/publish.json")"

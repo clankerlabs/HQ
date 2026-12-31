@@ -1,12 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { issuePath } from "../issues.js";
+import { issuePath } from "../validate/issues.ts";
 import {
   DEFAULT_WORKSPACE_ROOT,
   LocalWorkspaceSchema,
   type FleetWorkspace,
-} from "../schema/fleet.js";
+} from "../schema/fleet.ts";
 
 /**
  * Where the checkouts of the fleet are on THIS disk: the layout.

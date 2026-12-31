@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run } from "../../src/cli.js";
-import type { HostEngineDeps } from "../../src/host/engine.js";
-import { REPO_ROOT } from "../helpers/specs.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run } from "../../src/cli.ts";
+import type { HostEngineDeps } from "../../src/host/deps.ts";
+import { REPO_ROOT } from "../helpers/specs.ts";
 
 /**
  * The `state` verbs from the command line: a key made here, the state exported to it at one place
@@ -12,7 +14,7 @@ import { REPO_ROOT } from "../helpers/specs.js";
  */
 
 function place(extra: NodeJS.ProcessEnv = {}) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "state-verbs-"));
+  const base = tempDir("state-verbs-");
   const root = path.join(base, "hq");
   fs.mkdirSync(path.join(root, "hosts"), { recursive: true });
   fs.copyFileSync(
@@ -50,26 +52,27 @@ describe("hq state", () => {
   it("key, export, import: the key by file or by variable name; nothing secret printed", async () => {
     const a = place();
     const keyFile = path.join(a.base, "to.key");
-    expect(await run(["state", "key", "--out", keyFile], a.io)).toBe(0);
-    expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
+    assert.equal(await run(["state", "key", "--out", keyFile], a.io), 0);
+    assert.equal(fs.statSync(keyFile).mode & 0o777, 0o600);
     const identity = fs
       .readFileSync(keyFile, "utf8")
       .split("\n")
       .find((l) => l.startsWith("AGE-SECRET-KEY-1"))!;
     const recipient = a.out.join("\n").match(/recipient: (age1[0-9a-z]+)/)![1]!;
-    expect(a.out.join("\n")).not.toContain(identity);
+    assert.ok(!a.out.join("\n").includes(identity));
     // A second key over the first is refused.
-    expect(await run(["state", "key", "--out", keyFile], a.io)).toBe(2);
+    assert.equal(await run(["state", "key", "--out", keyFile], a.io), 2);
 
-    expect(
+    assert.equal(
       await run(["secrets", "set", "gatewayBrokerSecret", "--host", "local"], {
         ...a.io,
         readStdin: async () => "VALUE-CANARY",
       }),
-    ).toBe(0);
+      0,
+    );
     const file = path.join(a.base, "here.state.age");
     a.out.length = 0;
-    expect(
+    assert.equal(
       await run(
         [
           "state",
@@ -83,14 +86,15 @@ describe("hq state", () => {
         ],
         a.io,
       ),
-    ).toBe(0);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      0,
+    );
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const said = a.out.join("\n");
-    expect(said).toContain("2 objects, 1 secret (gatewayBrokerSecret)");
-    expect(said).not.toContain("VALUE-CANARY");
+    assert.ok(said.includes("2 objects, 1 secret (gatewayBrokerSecret)"), said);
+    assert.ok(!said.includes("VALUE-CANARY"), said);
 
     const b = place({ HQ_STATE_IDENTITY: identity });
-    expect(
+    assert.equal(
       await run(
         [
           "state",
@@ -104,12 +108,16 @@ describe("hq state", () => {
         ],
         b.io,
       ),
-    ).toBe(0);
+      0,
+    );
     const imported = b.out.join("\n");
-    expect(imported).toContain("2 objects written");
-    expect(imported).toContain("1 secret read back (gatewayBrokerSecret)");
-    expect(imported).not.toContain(identity);
-    expect(imported).not.toContain("VALUE-CANARY");
+    assert.ok(imported.includes("2 objects written"), imported);
+    assert.ok(
+      imported.includes("1 secret read back (gatewayBrokerSecret)"),
+      imported,
+    );
+    assert.ok(!imported.includes(identity), imported);
+    assert.ok(!imported.includes("VALUE-CANARY"), imported);
   });
 
   it("usage: a recipient that is not one, an output that exists, a missing identity, a move with no target", async () => {
@@ -129,8 +137,8 @@ describe("hq state", () => {
       "--out",
       path.join(a.base, "x.age"),
     ]);
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("is not an age recipient");
+    assert.equal(r.code, 2);
+    assert.ok(r.err.includes("is not an age recipient"), r.err);
     fs.writeFileSync(path.join(a.base, "exists.age"), "");
     r = await usage([
       "state",
@@ -142,7 +150,7 @@ describe("hq state", () => {
       "--out",
       path.join(a.base, "exists.age"),
     ]);
-    expect(r.err).toContain("already exists: nothing was written");
+    assert.ok(r.err.includes("already exists: nothing was written"), r.err);
     r = await usage([
       "state",
       "import",
@@ -151,12 +159,18 @@ describe("hq state", () => {
       "--in",
       path.join(a.base, "exists.age"),
     ]);
-    expect(r.err).toContain("--identity <file> or --identity-env <NAME>");
+    assert.ok(
+      r.err.includes("--identity <file> or --identity-env <NAME>"),
+      r.err,
+    );
     r = await usage(["state", "move", "--host", "local", "--to", "s3"]);
-    expect(r.err).toContain("needs --region <region> and --state-bucket");
+    assert.ok(
+      r.err.includes("needs --region <region> and --state-bucket"),
+      r.err,
+    );
     r = await usage(["state", "move", "--host", "local", "--to", "r2"]);
-    expect(r.err).toContain("needs --account <id>");
+    assert.ok(r.err.includes("needs --account <id>"), r.err);
     r = await usage(["state"]);
-    expect(r.err).toContain("state takes one of");
+    assert.ok(r.err.includes("state takes one of"), r.err);
   });
 });

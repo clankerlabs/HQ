@@ -8,14 +8,15 @@
 //                                            integration no longer honours it (src/integrations/routes.ts)
 //   any other 403                            403 `scope_missing` with the hint, or `manager_only` for a change its owners
 //                                            and admins make
+import { isObject } from "@clankerlabs/common/core/values";
 import { isAccessRefusal } from "../connect/oauth.ts";
 import type { ConnectServer, Integration } from "../connect/servers.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import type { Principal } from "../auth/principal.ts";
 import { readBounded } from "../shared/body.ts";
 import { clean } from "../shared/fields.ts";
 import { Refused } from "../shared/http.ts";
-import { at, isObject, type JsonObject, parseJson } from "../shared/json.ts";
+import { at, type JsonObject, parseJson } from "../shared/json.ts";
 
 const TIMEOUT_MS = 15_000;
 const ANSWER_MAX_BYTES = 2 * 1024 * 1024;

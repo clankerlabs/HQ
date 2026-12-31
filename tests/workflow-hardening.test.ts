@@ -1,6 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
+import { ROOT } from "./helpers/repository.ts";
 
 /**
  * Structural invariants over `.github/workflows`, asserted against the YAML.
@@ -20,7 +24,6 @@ import * as yaml from "yaml";
  * Only the root `.github` is scanned: it is the one that runs.
  */
 
-const ROOT = path.resolve(__dirname, "..");
 const DIR = path.join(ROOT, ".github", "workflows");
 const FILES = fs
   .readdirSync(DIR)
@@ -65,15 +68,19 @@ it("finds workflows to scan, so the suite cannot be vacuous", () => {
   // Zero files would pass every `expect([]).toEqual([])` below forever. The
   // The floor is ONE: a count of this tree's own workflows would be a fact
   // about the tree, not a property of the rules.
-  expect(FILES.length).toBeGreaterThanOrEqual(1);
+  assert.ok(FILES.length >= 1);
 });
 
 it("the scan is of the ROOT .github, never the vendored subtree", () => {
   // A symlink from .github into a vendored tree would make every rule here
   // assert someone else's workflows and none of ours.
-  expect(fs.lstatSync(path.join(ROOT, ".github")).isSymbolicLink()).toBe(false);
-  expect(fs.lstatSync(DIR).isSymbolicLink()).toBe(false);
-  expect(fs.realpathSync(DIR).startsWith(path.join(ROOT, "vendor"))).toBe(
+  assert.equal(
+    fs.lstatSync(path.join(ROOT, ".github")).isSymbolicLink(),
+    false,
+  );
+  assert.equal(fs.lstatSync(DIR).isSymbolicLink(), false);
+  assert.equal(
+    fs.realpathSync(DIR).startsWith(path.join(ROOT, "vendor")),
     false,
   );
 });
@@ -90,7 +97,7 @@ describe("least privilege is the floor, everywhere", () => {
         bad.push(`${f}: permissions=${JSON.stringify(p)}`);
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("no workflow grants write at the top level, and none takes write-all", () => {
@@ -108,7 +115,7 @@ describe("least privilege is the floor, everywhere", () => {
           bad.push(`${f} :: ${name}: write-all`);
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 });
 
@@ -122,7 +129,7 @@ describe("every workflow holds a mutex", () => {
       const c = parsed.get(f)?.concurrency;
       return !c || typeof c !== "object" || !c.group;
     });
-    expect(missing).toEqual([]);
+    assert.deepEqual(missing, []);
   });
 
   it("a workflow that runs pulumi never cancels in progress", () => {
@@ -142,13 +149,13 @@ describe("every workflow holds a mutex", () => {
       if (parsed.get(f)?.concurrency?.["cancel-in-progress"] !== false)
         bad.push(f);
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 
   it("no workflow runs `pulumi cancel`", () => {
     // It "resolved" a race by destroying the other run's transaction.
     const bad = FILES.filter((f) => /^\s*pulumi cancel/m.test(raw.get(f)!));
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 });
 
@@ -177,7 +184,7 @@ describe("a step that pipes its verdict must not swallow the verdict", () => {
         }
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 });
 
@@ -224,10 +231,13 @@ describe("a job that runs pulumi must be able to run pulumi", () => {
         if (!hasToken) missingToken.push(`${f} :: ${jobName}`);
       }
     }
-    expect({ missingInstall, missingToken }).toEqual({
-      missingInstall: [],
-      missingToken: [],
-    });
+    assert.deepEqual(
+      { missingInstall, missingToken },
+      {
+        missingInstall: [],
+        missingToken: [],
+      },
+    );
   });
 
   it("never swallows a pulumi read into an empty object", () => {
@@ -244,7 +254,7 @@ describe("a job that runs pulumi must be able to run pulumi", () => {
         bad.push(f);
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 });
 
@@ -262,7 +272,7 @@ describe("destructive jobs are bounded in time", () => {
         if (!job["timeout-minutes"]) bad.push(`${f} :: ${name}`);
       }
     }
-    expect(bad).toEqual([]);
+    assert.deepEqual(bad, []);
   });
 });
 
@@ -318,7 +328,7 @@ describe("no `pulumi up` runs without the DNS gate in front of it", () => {
     const ungated = applySteps
       .filter((s) => !s.body.includes(GATE))
       .map((s) => s.where);
-    expect(ungated).toEqual([]);
+    assert.deepEqual(ungated, []);
   });
 
   it("a targeted apply is gated by an equally targeted preview", () => {
@@ -336,14 +346,14 @@ describe("no `pulumi up` runs without the DNS gate in front of it", () => {
       );
       if (upT !== pvT) mismatched.push(`${where} (up=${upT}, preview=${pvT})`);
     }
-    expect(mismatched).toEqual([]);
+    assert.deepEqual(mismatched, []);
   });
 
   it("the gate is never piped — its exit code is the whole contract", () => {
     for (const f of FILES) {
       for (const line of raw.get(f)!.split("\n")) {
         if (!line.includes(GATE)) continue;
-        expect(line).not.toMatch(/\|\s*(tee|head|tail)/);
+        assert.doesNotMatch(line, /\|\s*(tee|head|tail)/);
       }
     }
   });
@@ -354,8 +364,6 @@ describe("every `run:` block parses as bash (bash -n)", () => {
   // comment) passes review and fails only on the runner.
   // `bash -n` catches every unbalanced quote and heredoc before a push.
   // Composite actions' steps included: they run the same way.
-  const { spawnSync } =
-    require("node:child_process") as typeof import("node:child_process");
   const actionFiles: string[] = [];
   const actionsDir = path.join(ROOT, ".github", "actions");
   if (fs.existsSync(actionsDir))
@@ -387,16 +395,20 @@ describe("every `run:` block parses as bash (bash -n)", () => {
   }
 
   it("is not vacuous", () => {
-    expect(blocks.length).toBeGreaterThan(20);
+    assert.ok(blocks.length > 20);
   });
 
-  it.each(blocks.map((b) => [b.where, b.run]))("%s", (_where, run) => {
-    const r = spawnSync("bash", ["-n"], { input: run, encoding: "utf8" });
-    expect({ status: r.status, stderr: r.stderr }).toEqual({
-      status: 0,
-      stderr: "",
+  for (const [where, run] of blocks.map((b) => [b.where, b.run]))
+    it(`${where}`, () => {
+      const r = spawnSync("bash", ["-n"], { input: run, encoding: "utf8" });
+      assert.deepEqual(
+        { status: r.status, stderr: r.stderr },
+        {
+          status: 0,
+          stderr: "",
+        },
+      );
     });
-  });
 });
 
 describe("the reusable workflow's infra actions stay inside the same bounds", () => {
@@ -407,20 +419,22 @@ describe("the reusable workflow's infra actions stay inside the same bounds", ()
   const f = "orchestrator-deploy.yml";
 
   it("every job of orchestrator-deploy.yml is time-bounded and the mutex never cancels", () => {
-    expect(jobs(f).length).toBeGreaterThanOrEqual(1);
+    assert.ok(jobs(f).length >= 1);
     for (const [, job] of jobs(f))
-      expect(job["timeout-minutes"]).toEqual(expect.any(Number));
-    expect(parsed.get(f)?.concurrency?.["cancel-in-progress"]).toBe(false);
-    expect(String(parsed.get(f)?.concurrency?.group)).toContain(
-      "format('infra:{0}:{1}', github.repository, inputs.stage)",
+      assert.equal(typeof job["timeout-minutes"], "number");
+    assert.equal(parsed.get(f)?.concurrency?.["cancel-in-progress"], false);
+    assert.ok(
+      String(parsed.get(f)?.concurrency?.group).includes(
+        "format('infra:{0}:{1}', github.repository, inputs.stage)",
+      ),
     );
   });
 
   it("holds no write permission anywhere, at the workflow or at a job", () => {
-    expect(parsed.get(f)?.permissions).toEqual({
+    assert.deepEqual(parsed.get(f)?.permissions, {
       contents: "read",
       packages: "read",
     });
-    for (const [, job] of jobs(f)) expect(job.permissions).toBeUndefined();
+    for (const [, job] of jobs(f)) assert.equal(job.permissions, undefined);
   });
 });

@@ -1,5 +1,5 @@
-import type { ContainerExtras, SideService } from "./container-config.js";
-import type { ResolvedCache } from "./cache.js";
+import type { ContainerExtras, SideService } from "./container-config.ts";
+import type { ResolvedCache } from "./cache.ts";
 
 /**
  * `ResolvedManifest` — the ONE shape everything downstream of validation
@@ -118,7 +118,7 @@ export interface ResolvedManifest {
     user: string;
   };
   host: {
-    /** A `host.ref` (a path or a repository reference) (`hostref.ts`). */
+    /** A `host.ref` (a path or a repository reference) (`host-ref.ts`). */
     ref: string;
   };
   image: {
@@ -150,7 +150,7 @@ export interface ResolvedManifest {
     };
     tailscale?:
       | {
-          /** RENDERED for the user by the time it reaches a container (`lifecycle.ts resolvedManifestFor`). */
+          /** RENDERED for the user by the time it reaches a container (container/resolved-manifest.ts). */
           hostname: string;
         }
       | undefined;
@@ -305,7 +305,7 @@ export interface ResolvedManifest {
 /**
  * The serialisation the container engine writes to `manifest.json` and the
  * goldens pin: two-space indent, trailing newline, keys in producer order.
- * ONE function so the golden, `lifecycle.ts` and any future producer cannot
+ * ONE function so the golden, the provisions and any future producer cannot
  * disagree on whitespace.
  */
 export function resolvedManifestText(manifest: ResolvedManifest): string {

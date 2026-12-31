@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { initRepo, toolkitVersion } from "../src/init.js";
-import { repoDoctor } from "../src/repo-doctor.js";
-import { CONFIG_FILE, configPath } from "../src/repo-files.js";
-import { repoRootOf } from "../src/infra/repo.js";
-import { buildStaticContract } from "../src/infra/static-contract.js";
-import { loadDefinition } from "../src/infra/repo.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { initRepo, toolkitVersion } from "../src/init/init.ts";
+import { repoDoctor } from "../src/doctor/repo-doctor.ts";
+import { CONFIG_FILE, configPath } from "../src/fleet/repo-files.ts";
+import { repoRootOf } from "../src/infra/repo.ts";
+import { buildStaticContract } from "../src/infra/static-contract.ts";
+import { loadDefinition } from "../src/infra/repo.ts";
 
 /**
  * Where a repository keeps what the orchestrator reads: ONE file at its root, with
@@ -18,7 +20,7 @@ type Contract = Record<string, any>;
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 function scaffold(profile?: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-"));
+  const dir = tempDir("layout-");
   const r = initRepo({
     dir,
     name: "shop",
@@ -33,15 +35,16 @@ function scaffold(profile?: string): string {
 
 describe("the repository's one file", () => {
   it("is orchestrator.config.ts at the root, and its folder is the repository's root", () => {
-    expect(CONFIG_FILE).toBe("orchestrator.config.ts");
-    expect(configPath("/r")).toBe("/r/orchestrator.config.ts");
-    expect(repoRootOf("/r/orchestrator.config.ts")).toBe("/r");
+    assert.equal(CONFIG_FILE, "orchestrator.config.ts");
+    assert.equal(configPath("/r"), "/r/orchestrator.config.ts");
+    assert.equal(repoRootOf("/r/orchestrator.config.ts"), "/r");
   });
 
   it("`orchestrator init` writes nothing else of the orchestrator's: no folder, no contract, no schema", () => {
     for (const profile of ["static-site", "worker", "site-and-worker"]) {
       const dir = scaffold(profile);
-      expect(fs.existsSync(path.join(dir, "orchestrator.config.ts"))).toBe(
+      assert.equal(
+        fs.existsSync(path.join(dir, "orchestrator.config.ts")),
         true,
       );
       for (const gone of [
@@ -51,18 +54,18 @@ describe("the repository's one file", () => {
         "static-site.json",
         "secrets.schema.json",
       ])
-        expect(fs.existsSync(path.join(dir, gone))).toBe(false);
+        assert.equal(fs.existsSync(path.join(dir, gone)), false);
     }
   });
 
   it("doctor on a folder with an old-layout file finds no config: there is no fallback", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-"));
+    const dir = tempDir("layout-");
     fs.mkdirSync(path.join(dir, "infra"));
     fs.writeFileSync(path.join(dir, "infra", "orchestrator.config.ts"), "");
     const r = await repoDoctor({ dir, env: {} });
-    expect(r.ok).toBe(false);
-    expect(r.findings[0]!.message).toContain("orchestrator.config.ts");
-    expect(r.findings[0]!.message).toContain("hq init");
+    assert.equal(r.ok, false);
+    assert.ok(r.findings[0]!.message.includes("orchestrator.config.ts"));
+    assert.ok(r.findings[0]!.message.includes("hq init"));
   });
 });
 
@@ -71,40 +74,42 @@ describe("the static-site contract is built from the config", () => {
     const dir = scaffold("static-site");
     const def = await loadDefinition(configPath(dir));
     const c = buildStaticContract(def, toolkitVersion()) as Contract;
-    expect(c.product).toBe("shop");
-    expect(c.toolkitVersion).toBe(toolkitVersion());
-    expect(c.schemaVersion).toBe(1);
-    expect(c.wranglerVersion).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(c.environmentProfile).toEqual({
+    assert.equal(c.product, "shop");
+    assert.equal(c.toolkitVersion, toolkitVersion());
+    assert.equal(c.schemaVersion, 1);
+    assert.match(c.wranglerVersion, /^\d+\.\d+\.\d+$/);
+    assert.deepEqual(c.environmentProfile, {
       environments: ["production", "staging"],
     });
     // the account and the credential variable come from `state`, never written twice
-    expect(c.environments.production.orchestrator).toEqual({
+    assert.deepEqual(c.environments.production.orchestrator, {
       tokenEnv: "REPLICATOR_STATE_TOKEN",
       accountId: ACCOUNT,
     });
     // the release ref follows the first target's production branch
-    expect(c.environments.production.releaseRef).toBe("refs/heads/main");
-    expect(c.targets[0].environments.staging.project).toBe("shop-staging");
+    assert.equal(c.environments.production.releaseRef, "refs/heads/main");
+    assert.equal(c.targets[0].environments.staging.project, "shop-staging");
   });
 
   it("an app without a static block has no contract, and one without a state account is refused", async () => {
     const dir = scaffold("worker");
     const def = await loadDefinition(configPath(dir));
-    expect(buildStaticContract(def, "1.0.0")).toBeUndefined();
-    expect(() =>
-      buildStaticContract(
-        {
-          ...def,
-          state: {},
-          static: {
-            adapter: "vite",
-            environments: { production: { baseUrl: "https://a.example" } },
-            targets: [],
+    assert.equal(buildStaticContract(def, "1.0.0"), undefined);
+    assert.throws(
+      () =>
+        buildStaticContract(
+          {
+            ...def,
+            state: {},
+            static: {
+              adapter: "vite",
+              environments: { production: { baseUrl: "https://a.example" } },
+              targets: [],
+            },
           },
-        },
-        "1.0.0",
-      ),
-    ).toThrow(/state\.accountId/);
+          "1.0.0",
+        ),
+      { message: /state\.accountId/ },
+    );
   });
 });

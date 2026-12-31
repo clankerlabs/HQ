@@ -1,35 +1,35 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
 import {
   compareVersions,
   parseRange,
   parseVersion,
   satisfies,
   type Version,
-} from "../engine-range.js";
-import { isSha, normaliseRepoUrl } from "../schema/fleet.js";
+} from "../replica/engine-range.ts";
+import { isSha, normaliseRepoUrl } from "../schema/fleet.ts";
 import {
   fleetEntries,
   renderDiscoveryLine,
   type DiscoveryRuleReport,
   type EntrySource,
-} from "./discover.js";
-import { parseFleetText } from "./read.js";
-import { CONFIG_FILE } from "../repo-files.js";
-import { REPLICA } from "../replica.js";
+} from "./discover.ts";
+import { parseFleetText } from "./read.ts";
+import { CONFIG_FILE } from "./repo-files.ts";
+import { REPLICA } from "../replica/replica.ts";
 import {
   DEPENDENCY_FILE,
   LOCKFILE,
   dependencyPins,
   rewriteDependencyPins,
   type DependencyPinChange,
-} from "./dependency-pin.js";
+} from "./dependency-pin.ts";
 import {
   bumpPrEffects,
   bumpPrStateOf,
   type BumpPrEffect,
-} from "./bump-pr-lifecycle.js";
+} from "./bump-pr-lifecycle.ts";
 
 /**
  * `orchestrator fleet bump --to <release> [--open-prs] [--repos a/b,c/d]`: moves

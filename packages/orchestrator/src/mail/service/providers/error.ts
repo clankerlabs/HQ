@@ -4,11 +4,14 @@
  * own message (which may echo an address).
  */
 export class ProviderError extends Error {
-  constructor(
-    readonly reason: string,
-    readonly permanent: boolean,
-  ) {
+  readonly reason: string;
+  readonly permanent: boolean;
+
+  constructor(reason: string, permanent: boolean) {
     super(reason);
+    this.reason = reason;
+    this.permanent = permanent;
+
     this.name = "ProviderError";
   }
 }

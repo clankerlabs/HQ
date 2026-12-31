@@ -15,11 +15,3 @@ trim_trailing_whitespace = false
 
 [Makefile]
 indent_style = tab
-
-# The vendored subtree keeps whatever upstream wrote: an editor that
-# "fixes" its whitespace produces drift that tests/vendor-drift.test.ts fails.
-[vendor/**]
-indent_style = unset
-indent_size = unset
-trim_trailing_whitespace = false
-insert_final_newline = false

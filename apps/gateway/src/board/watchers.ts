@@ -2,6 +2,7 @@
 // A registration is one row per principal. The registrant's sync gets every event it delivers to platforms as matches of
 // its `@sync` watcher.
 import { createHash } from "node:crypto";
+import { messageOf as errorMessage } from "@clankerlabs/common/core/values";
 import type {
   BoardBinding,
   BoardEventView,
@@ -13,7 +14,6 @@ import type {
 } from "@vercel/board";
 import type { Access, Known } from "@vercel/board/access";
 import { canonical } from "@vercel/board/schemas";
-import { messageOf as errorMessage } from "../shared/http.ts";
 import type { Feed } from "./feed.ts";
 import type { FilterReader } from "./filters.ts";
 import type { Log } from "./log.ts";

@@ -1,23 +1,23 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isInfrastructure } from "../host/stack.ts";
 import {
-  isInfrastructure,
   type Automation,
   type ExportedResource,
   type OpenStackArgs,
   type StackHandle,
-} from "../host/engine.js";
-import type { Step } from "../host/dns-gate.js";
-import { InfraDriver, type DiffEvent, type InfraIo } from "./driver.js";
+} from "../host/deps.ts";
+import type { Step } from "../host/dns-gate.ts";
+import { InfraDriver, type DiffEvent, type InfraIo } from "./driver.ts";
 import {
   bundleModule,
   prepareProgram,
   SECRETS_ENV,
   workdirFor,
-} from "./workdir.js";
+} from "./workdir.ts";
 
 /**
- * The engine's `Automation` seam (host/engine.ts): the StackHandle every host verb drives (preview, up,
+ * The engine's `Automation` seam (host/deps.ts): the StackHandle every host verb drives (preview, up,
  * destroy, outputs, export). The program runs in a process of its own, so `OpenStackArgs.entry` names its
  * module and input, and the resolved secrets ride in the child's environment only.
  */

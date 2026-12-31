@@ -1,14 +1,14 @@
-import { dnsProvider } from "../providers/dns/index.js";
-import type { DnsTarget } from "../providers/dns/types.js";
+import { dnsProvider } from "../providers/dns/index.ts";
+import type { DnsTarget } from "../providers/dns/types.ts";
 import {
   appHostname,
   appRoutedByTraefik,
   hostServesApp,
   podGateDefaults,
-} from "../schema/gateway-config.js";
-import type { HostSpec } from "../schema/host.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import { gatewayTunnelRole } from "./layout.js";
+} from "../schema/gateway-config.ts";
+import type { HostSpec } from "../schema/host.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import { gatewayTunnelRole } from "./layout.ts";
 
 /**
  * The web app's public name (`app.<first dns zone>`) on a host that serves the app itself

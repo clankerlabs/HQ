@@ -18,7 +18,7 @@
 #                 build any subset of them onto slim, so one definition serves both.
 #
 # NOTHING about a particular repo is here: no node_modules, no server_dist, no Procfile, no
-# container.json. An adopter builds `FROM <imageNamespace>/factory-base:4` for its own layer and
+# container.json. An adopter builds `FROM <imageNamespace>/factory-base:5` for its own layer and
 # inherits the ENTRYPOINT; the manifest says the rest.
 #
 # The Debian release is PINNED: the Features' tailscale and docker apt sources
@@ -180,9 +180,12 @@ RUN mkdir -p /out/opt/factory /out/usr/local/bin /out/usr/local/lib/factory
 COPY packages/coordinator/bin /out/opt/coordinator/bin
 COPY packages/coordinator/src /out/opt/coordinator/src
 COPY packages/coordinator/package.json /out/opt/coordinator/package.json
+# The one file of the shared package it reads: the lifecycle kit, at the same relative place as in a checkout.
+COPY packages/common/src/core/lifecycle.ts /out/opt/common/src/core/lifecycle.ts
+COPY packages/common/package.json /out/opt/common/package.json
 # The shared root's one tool-server file (images/workspace, data): what the entrypoint
-# seeds /workspace with in a pod — the parameterised MCP file — and the list of
-# retired tools. The agent rules and skills are the HQ's, not the pod's.
+# seeds /workspace with in a pod: the parameterised MCP file. The agent rules and
+# skills are the HQ's, not the pod's.
 COPY images/workspace      /out/opt/factory/workspace
 # `coordinator` (this repository's coordination CLI) goes on PATH by symlink rather than by a `PATH=` line in the env
 # file: the env file is also read by the app's dotenv loader, which would
@@ -193,7 +196,7 @@ RUN chmod 755 /out/opt/coordinator/bin/coordinator.mjs \
 
 # `hq`, the one command (packages/hq): it routes each verb to the coordinator or the engine and
 # does nothing else. It finds the coordinator next to itself (/opt/hq/../coordinator); the pod
-# carries no engine, so an engine verb says so and exits 2. Plain JavaScript, no node_modules.
+# carries no engine, so an engine verb says so and exits 2. Node runs its TypeScript as it is; no node_modules.
 COPY packages/hq/bin /out/opt/hq/bin
 COPY packages/hq/src /out/opt/hq/src
 COPY packages/hq/package.json /out/opt/hq/package.json

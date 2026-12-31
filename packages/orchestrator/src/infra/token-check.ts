@@ -1,6 +1,6 @@
-import { assertStateAccount, tokenAccounts } from "./state.js";
-import type { StateObjects } from "../providers/state/objects.js";
-import { listStages } from "./state-list.js";
+import { assertStateAccount, tokenAccounts } from "./state.ts";
+import type { StateObjects } from "../providers/state/objects.ts";
+import { listStages } from "./state-list.ts";
 
 /**
  * `orchestrator infra token-check`: is the state token the one this repository's

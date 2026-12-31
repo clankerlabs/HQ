@@ -1,20 +1,30 @@
+import assert from "node:assert/strict";
+import { afterEach, before, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as pulumi from "@pulumi/pulumi";
-import { CROSS_OUTPUTS_ENV } from "../../src/index.js";
-import { openRepoInfra, programEnv } from "../../src/infra/repo.js";
-import { orchestratorRepo } from "../../src/infra/repo-entry.js";
-import { fakeSecretStore } from "../helpers/fake-infra.js";
-import { memoryOutputsStore } from "../helpers/memory-stores.js";
-import { installMocks } from "../helpers/host-pulumi-mock.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { CROSS_OUTPUTS_ENV } from "../../src/index.ts";
+import { openRepoInfra, programEnv } from "../../src/infra/repo.ts";
+import { orchestratorRepo } from "../../src/infra/repo-entry.ts";
+import { fakeSecretStore } from "../helpers/fake-infra.ts";
+import { memoryOutputsStore } from "../helpers/memory-stores.ts";
+import { installMocks } from "../helpers/host-pulumi-mock.ts";
 
-const PRODUCER = path.join(__dirname, "fixtures", "orchestrator.config.ts");
-const CONSUMER = path.join(__dirname, "fixtures", "consumer.config.ts");
+const PRODUCER = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "orchestrator.config.ts",
+);
+const CONSUMER = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "consumer.config.ts",
+);
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const env = {
   REPLICATOR_STATE_TOKEN: "state-token-value",
-  ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+  ORCHESTRATOR_WORKDIR: tempDir("wd-"),
 };
 
 /** The seams, with these values stored. */
@@ -38,7 +48,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       siteId: "abc123",
       _protect: false,
     });
-    expect(store.docs.get("fixture-app/staging")).toEqual({
+    assert.deepEqual(store.docs.get("fixture-app/staging"), {
       version: 1,
       app: "fixture-app",
       stage: "staging",
@@ -54,12 +64,15 @@ describe("a consumer repository reading a producer's outputs", () => {
       outputsStore: store,
     });
     const pe = await programEnv(consumer);
-    expect(JSON.parse(pe[CROSS_OUTPUTS_ENV]!)).toEqual({
+    assert.deepEqual(JSON.parse(pe[CROSS_OUTPUTS_ENV]!), {
       "fixture-app/staging#siteUrl": "https://site.example.test",
       "fixture-app/staging#siteId": "abc123",
     });
     // never through the secrets
-    expect(pe.ORCHESTRATOR_PROGRAM_SECRETS).not.toContain("site.example.test");
+    assert.ok(
+      !pe.ORCHESTRATOR_PROGRAM_SECRETS?.includes("site.example.test"),
+      pe.ORCHESTRATOR_PROGRAM_SECRETS,
+    );
   });
 
   it("fails before anything runs when the producer has not published, naming both apps and the key", async () => {
@@ -70,9 +83,10 @@ describe("a consumer repository reading a producer's outputs", () => {
       ...holding({}),
       outputsStore: memoryOutputsStore(ACCOUNT),
     });
-    await expect(programEnv(consumer)).rejects.toThrow(
-      /consumer-app\/staging reads output `siteId` of fixture-app\/staging, but fixture-app\/staging has published no outputs/,
-    );
+    await assert.rejects(programEnv(consumer), {
+      message:
+        /consumer-app\/staging reads output `siteId` of fixture-app\/staging, but fixture-app\/staging has published no outputs/,
+    });
   });
 
   it("lets a removal go on when an edge cannot be resolved (the producer may be gone)", async () => {
@@ -84,7 +98,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       outputsStore: memoryOutputsStore(ACCOUNT),
     });
     const pe = await programEnv(consumer, undefined, { outputs: "lenient" });
-    expect(pe[CROSS_OUTPUTS_ENV]).toBeUndefined();
+    assert.equal(pe[CROSS_OUTPUTS_ENV], undefined);
   });
 
   it("sets no variable and reads no store for a config with no dependsOn", async () => {
@@ -99,7 +113,7 @@ describe("a consumer repository reading a producer's outputs", () => {
       ...holding({}),
       outputsStore: store,
     });
-    expect((await programEnv(infra))[CROSS_OUTPUTS_ENV]).toBeUndefined();
+    assert.equal((await programEnv(infra))[CROSS_OUTPUTS_ENV], undefined);
   });
 
   it("never publishes a value the app stored as a secret, nor an output named for one", async () => {
@@ -111,13 +125,14 @@ describe("a consumer repository reading a producer's outputs", () => {
       ...holding({ adminToken: "s3cr3t-value-123" }),
       outputsStore: store,
     });
-    await expect(
+    await assert.rejects(
       infra.publishOutputs({ url: "https://x.test/?t=s3cr3t-value-123" }),
-    ).rejects.toThrow(/hold a value stored as a secret/);
-    await expect(
-      infra.publishOutputs({ adminToken: "masked" }),
-    ).rejects.toThrow(/named for a stored secret/);
-    expect(store.docs.size).toBe(0);
+      { message: /hold a value stored as a secret/ },
+    );
+    await assert.rejects(infra.publishOutputs({ adminToken: "masked" }), {
+      message: /named for a stored secret/,
+    });
+    assert.equal(store.docs.size, 0);
   });
 
   it("forgets a removed stage's outputs", async () => {
@@ -131,11 +146,11 @@ describe("a consumer repository reading a producer's outputs", () => {
     });
     await infra.publishOutputs({ a: "b" });
     await infra.forgetOutputs();
-    expect(store.docs.size).toBe(0);
+    assert.equal(store.docs.size, 0);
   });
 
   it("refuses an edge naming another state account", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xacct-"));
+    const dir = tempDir("xacct-");
     const cfg = path.join(dir, "orchestrator.config.ts");
     fs.writeFileSync(
       cfg,
@@ -153,12 +168,14 @@ describe("a consumer repository reading a producer's outputs", () => {
       ...holding({}),
       outputsStore: memoryOutputsStore(ACCOUNT),
     });
-    await expect(programEnv(consumer)).rejects.toThrow(/same-state-account/);
+    await assert.rejects(programEnv(consumer), {
+      message: /same-state-account/,
+    });
   });
 });
 
 describe("orchestratorRepo hands ctx.output the resolved values", () => {
-  beforeAll(async () => {
+  before(async () => {
     await installMocks();
   });
   afterEach(() => {
@@ -166,7 +183,7 @@ describe("orchestratorRepo hands ctx.output the resolved values", () => {
   });
 
   function cfg(body: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "entry-x-"));
+    const dir = tempDir("entry-x-");
     const file = path.join(dir, "config.cjs");
     fs.writeFileSync(
       file,
@@ -189,15 +206,16 @@ describe("orchestratorRepo hands ctx.output the resolved values", () => {
       {},
       { app: "web", stage: "staging" },
     );
-    await expect(
-      new Promise((r) =>
+    assert.equal(
+      await new Promise((r) =>
         pulumi.output(out.upstream as pulumi.Input<string>).apply(r),
       ),
-    ).resolves.toBe("https://api.example.test");
+      "https://api.example.test",
+    );
   });
 
   it("fails by name when the engine resolved nothing", async () => {
-    await expect(
+    await assert.rejects(
       orchestratorRepo(
         {
           configModule: cfg(
@@ -208,6 +226,7 @@ describe("orchestratorRepo hands ctx.output the resolved values", () => {
         {},
         { app: "web", stage: "staging" },
       ),
-    ).rejects.toThrow(/web\/staging reads output `publicUrl` of api\/staging/);
+      { message: /web\/staging reads output `publicUrl` of api\/staging/ },
+    );
   });
 });

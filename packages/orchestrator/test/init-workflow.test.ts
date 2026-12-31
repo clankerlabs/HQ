@@ -1,17 +1,19 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { run, type Io } from "../src/cli.js";
-import { callerPins } from "../src/doctor.js";
-import { UNPINNED } from "../src/init.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { renderWritten } from "../src/init/render.ts";
+import { run, type Io } from "../src/cli.ts";
+import { callerPins } from "../src/doctor/doctor.ts";
+import { UNPINNED } from "../src/init/init.ts";
 import {
   initWorkflow,
-  renderInitWorkflow,
   renderWorkflow,
   WORKFLOW_FILE,
-} from "../src/init-workflow.js";
-import { REPLICA } from "../src/replica.js";
+} from "../src/init/init-workflow.ts";
+import { REPLICA } from "../src/replica/replica.ts";
 
 /**
  * `init workflow` writes the host's caller once, so nobody copies it out of the quickstart by hand.
@@ -19,7 +21,7 @@ import { REPLICA } from "../src/replica.js";
  * the fleet file names, and a refusal leaves nothing behind.
  */
 const SHA = "0123456789abcdef0123456789abcdef01234567";
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "init-workflow-"));
+const tmp = () => tempDir("init-workflow-");
 const read = (dir: string) =>
   fs.readFileSync(path.join(dir, WORKFLOW_FILE), "utf8");
 
@@ -39,32 +41,36 @@ describe("init workflow", () => {
   it("writes the caller with one commit on both pins, the release beside each, and the host relative to the fleet file", () => {
     const dir = tmp();
     const r = initWorkflow({ dir, host: "acme", ref: SHA, release: "v3.2.1" });
-    expect(r.ok).toBe(true);
-    expect(r.written).toEqual([WORKFLOW_FILE]);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.written, [WORKFLOW_FILE]);
     const text = read(dir);
     const doc = yaml.parse(text) as Caller;
     const job = Object.values(doc.jobs)[0]!;
-    expect(job.uses).toBe(
+    assert.equal(
+      job.uses,
       `${REPLICA.engineRepository}/.github/workflows/orchestrator-deploy.yml@${SHA}`,
     );
-    expect(job.with.orchestrator_ref).toBe(SHA);
-    expect(job.with.host).toBe("./hosts/acme.yml");
-    expect(Object.keys(job.secrets)).toEqual(["REPLICATOR_STATE_TOKEN"]);
-    expect(doc.on.workflow_dispatch.inputs.action.options).toEqual(
-      expect.arrayContaining(["provision", "host-up", "secrets-inbox-open"]),
+    assert.equal(job.with.orchestrator_ref, SHA);
+    assert.equal(job.with.host, "./hosts/acme.yml");
+    assert.deepEqual(Object.keys(job.secrets), ["REPLICATOR_STATE_TOKEN"]);
+    assert.deepEqual(
+      ["provision", "host-up", "secrets-inbox-open"].filter(
+        (x) => !doc.on.workflow_dispatch.inputs.action.options.includes(x),
+      ),
+      [],
     );
-    expect(text.match(/# v3\.2\.1$/gm)).toHaveLength(2);
+    assert.equal(text.match(/# v3\.2\.1$/gm)?.length, 2);
     // `doctor` reads it back as one pin.
-    expect(callerPins(dir)).toEqual({ uses: [SHA], refs: [SHA] });
+    assert.deepEqual(callerPins(dir), { uses: [SHA], refs: [SHA] });
   });
 
   it("writes the placeholder `doctor` names when no commit is known, and says to pin it", () => {
     const dir = tmp();
     const r = initWorkflow({ dir, host: "acme" });
-    expect(r.ok).toBe(true);
-    expect(callerPins(dir)).toEqual({ uses: [UNPINNED], refs: [UNPINNED] });
-    expect(read(dir)).not.toMatch(/#\s*v/);
-    expect(r.next[0]).toContain(UNPINNED);
+    assert.equal(r.ok, true);
+    assert.deepEqual(callerPins(dir), { uses: [UNPINNED], refs: [UNPINNED] });
+    assert.doesNotMatch(read(dir), /#\s*v/);
+    assert.ok(r.next[0]?.includes(UNPINNED));
   });
 
   it("names the host spec and the fleet file that are missing, and not the ones that exist", () => {
@@ -72,20 +78,20 @@ describe("init workflow", () => {
     fs.mkdirSync(path.join(dir, ".hq", "hosts"), { recursive: true });
     fs.writeFileSync(path.join(dir, ".hq", "hosts", "acme.yml"), "id: acme\n");
     const r = initWorkflow({ dir, host: "acme", ref: SHA });
-    expect(r.next.join("\n")).not.toContain("init host");
-    expect(r.next.join("\n")).toContain("init fleet --host acme");
+    assert.ok(!r.next.join("\n").includes("init host"));
+    assert.ok(r.next.join("\n").includes("init fleet --host acme"));
     const bare = initWorkflow({ dir: tmp(), host: "acme", ref: SHA });
-    expect(bare.next.join("\n")).toContain("init host --id acme");
+    assert.ok(bare.next.join("\n").includes("init host --id acme"));
   });
 
   it("never overwrites, and refuses a bad host or a ref that is not a commit, writing nothing", () => {
     const dir = tmp();
-    expect(initWorkflow({ dir, host: "acme", ref: SHA }).ok).toBe(true);
+    assert.equal(initWorkflow({ dir, host: "acme", ref: SHA }).ok, true);
     const before = read(dir);
     const again = initWorkflow({ dir, host: "other", ref: SHA });
-    expect(again.ok).toBe(false);
-    expect(renderInitWorkflow(again)).toContain("refusing to overwrite");
-    expect(read(dir)).toBe(before);
+    assert.equal(again.ok, false);
+    assert.ok(renderWritten(again).includes("refusing to overwrite"));
+    assert.equal(read(dir), before);
 
     const empty = tmp();
     for (const bad of [
@@ -94,10 +100,10 @@ describe("init workflow", () => {
       { host: "acme", ref: "main" },
     ]) {
       const r = initWorkflow({ dir: empty, ...bad });
-      expect(r.ok).toBe(false);
-      expect(r.errors.length).toBeGreaterThan(0);
+      assert.equal(r.ok, false);
+      assert.ok(r.errors.length > 0);
     }
-    expect(fs.existsSync(path.join(empty, ".github"))).toBe(false);
+    assert.equal(fs.existsSync(path.join(empty, ".github")), false);
   });
 
   it("the CLI pins from --ref, and the text is the template's", async () => {
@@ -124,10 +130,11 @@ describe("init workflow", () => {
       ],
       io,
     );
-    expect(err).toEqual([]);
-    expect(code).toBe(0);
-    expect(out.join("\n")).toContain(`wrote ${WORKFLOW_FILE}`);
-    expect(read(dir)).toBe(
+    assert.deepEqual(err, []);
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes(`wrote ${WORKFLOW_FILE}`));
+    assert.equal(
+      read(dir),
       renderWorkflow({ host: "acme", ref: SHA, release: "v9.9.9" }),
     );
   });

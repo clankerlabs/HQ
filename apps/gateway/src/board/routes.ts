@@ -12,7 +12,7 @@ import { authStore } from "../auth/client.ts";
 import { AuthError } from "../auth/errors.ts";
 import { authenticate } from "../auth/principal.ts";
 import { githubSettings, publicOrigin } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { BOARD_BODY_MAX_BYTES, boundedBody } from "../shared/body.ts";
 import { BOARD_NAME_PATTERN } from "../shared/gate.ts";
 import {

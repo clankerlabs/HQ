@@ -4,12 +4,14 @@
  * same script and requires the committed bytes to match, like a golden.
  * `UPDATE_GOLDEN=1` rewrites the file.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 
-const ROOT = path.resolve(__dirname, "..");
-const SCRIPT = path.join(ROOT, "scripts", "build-mail-service.mjs");
+const ROOT = path.resolve(import.meta.dirname, "..");
+const SCRIPT = path.join(ROOT, "scripts", "build-mail-service.ts");
 const OUTPUT = path.join(ROOT, "mail", "service.mjs");
 
 function node(args: string[], input?: string) {
@@ -29,7 +31,7 @@ describe("mail/service.mjs", () => {
     if (process.env.UPDATE_GOLDEN) node([SCRIPT]);
     const fresh = node([SCRIPT, "--stdout"]);
     const committed = fs.readFileSync(OUTPUT, "utf8");
-    expect(committed).toBe(fresh);
+    assert.equal(committed, fresh);
   });
 
   it("imports only cloudflare:email, exports the Worker and the Durable Object class, and names no host but its vendors", () => {
@@ -37,9 +39,10 @@ describe("mail/service.mjs", () => {
     const imports = [...text.matchAll(/^import .* from "([^"]+)";$/gm)].map(
       (m) => m[1],
     );
-    expect(imports).toEqual(["cloudflare:email"]);
-    expect(text).not.toMatch(/\brequire\(|node:/);
-    expect(text).toMatch(
+    assert.deepEqual(imports, ["cloudflare:email"]);
+    assert.doesNotMatch(text, /\brequire\(|node:/);
+    assert.match(
+      text,
       /export \{\s*MailClientObject,\s*entry_default as default\s*\};/,
     );
     // The only hosts it names are its vendors, never an owner's.
@@ -48,7 +51,7 @@ describe("mail/service.mjs", () => {
         (m) => m[1]!.toLowerCase(),
       ),
     );
-    expect([...hosts].sort()).toEqual([
+    assert.deepEqual([...hosts].sort(), [
       "api.postmarkapp.com",
       "api.resend.com",
       "challenges.cloudflare.com",
@@ -70,7 +73,7 @@ describe("mail/service.mjs", () => {
       console.log(JSON.stringify({ status: res.status, body: await res.json(), kit: kit.headers.get("content-type"), alarm: typeof obj.alarm }));
     `;
     const out = JSON.parse(node(["--input-type=module", "-"], probe));
-    expect(out).toEqual({
+    assert.deepEqual(out, {
       status: 200,
       body: { ok: true, v: 1 },
       kit: "application/javascript; charset=utf-8",

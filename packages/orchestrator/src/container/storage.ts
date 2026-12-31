@@ -1,8 +1,10 @@
-import { ActionNeededError } from "../action-needed.js";
-import { shellQuote } from "../host/shell.js";
-import type { ContainerDeps } from "./deps.js";
-import type { PodPaths } from "./layout.js";
-import { lockPreamble, openPod, type PodInput } from "./lifecycle.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { shellQuote } from "../host/shell.ts";
+import type { ContainerDeps } from "./deps.ts";
+import type { PodPaths } from "./layout.ts";
+import { lockPreamble } from "./host-scripts.ts";
+import { openPod } from "./pod-open.ts";
+import { type PodInput } from "./container-input.ts";
 
 /**
  * `pod storage remove`: the volumes a repository left in a pod when it was taken out of the fleet. A

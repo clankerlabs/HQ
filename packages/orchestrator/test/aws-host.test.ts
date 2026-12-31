@@ -1,22 +1,22 @@
-import {
-  installMocks,
-  resolve,
-  runProgram,
-} from "./helpers/host-pulumi-mock.js";
-import { freshSpec, LEAK_CANARIES, TEST_SECRETS } from "./helpers/specs.js";
-import { buildHostProgram } from "../src/program.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import { dnsProvider } from "../src/providers/dns/index.js";
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { resolve, runProgram } from "./helpers/pulumi-monitor.ts";
+import { installMocks } from "./helpers/host-pulumi-mock.ts";
+import { freshSpec, LEAK_CANARIES, TEST_SECRETS } from "./helpers/specs.ts";
+import { buildHostProgram } from "../src/host/program.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
+import { dnsProvider } from "../src/providers/dns/index.ts";
 import {
   awsUbuntuParameter,
   AWS_PROVIDER_VERSION,
   securityGroupIngress,
-} from "../src/providers/machine/aws.js";
-import { programLogicalNames } from "../src/host/layout.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { requiredSecrets } from "../src/schema/preflight.js";
-import { ignoredInputs } from "../src/providers/ignored-inputs.js";
-import { stateFor } from "../src/infra/state.js";
+} from "../src/providers/machine/aws.ts";
+import { programLogicalNames } from "../src/host/layout.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import { requiredSecrets } from "../src/schema/preflight.ts";
+import { ignoredInputs } from "../src/providers/ignored-inputs.ts";
+import { stateFor } from "../src/infra/state.ts";
 
 /**
  * `machine.provider: aws` + `dns.provider: route53`: a host on one cloud
@@ -53,24 +53,31 @@ const aws = HostSpecSchema.parse(awsInput());
 describe("the aws machine provider", () => {
   it("creates the server, owns the firewall, logs in as the image's sudo user", () => {
     const p = machineProvider(aws);
-    expect(p.id).toBe("aws");
-    expect(p.createsServer).toBe(true);
-    expect(p.ownsFirewall).toBe(true);
-    expect(p.sshUser(aws)).toBe("ubuntu");
-    expect(p.staticAddress(aws)).toBeUndefined();
-    expect(p.firstBootScript(aws)).toBeUndefined();
+    assert.equal(p.id, "aws");
+    assert.equal(p.createsServer, true);
+    assert.equal(p.ownsFirewall, true);
+    assert.equal(p.sshUser(aws), "ubuntu");
+    assert.equal(p.staticAddress(aws), undefined);
+    assert.equal(p.firstBootScript(aws), undefined);
   });
 
   it("uses the environment's own credentials unless the spec names stored keys", () => {
     const p = machineProvider(aws);
-    expect(p.credentialEnv(aws, () => "never-asked")).toEqual({
-      AWS_REGION: "eu-west-1",
-      AWS_DEFAULT_REGION: "eu-west-1",
-    });
-    expect(p.preflightSecrets(aws)).toEqual([]);
-    expect(requiredSecrets(aws).map((s) => s.name)).not.toEqual(
-      expect.arrayContaining(["hetznerToken", "cloudflareApiKey"]),
+    assert.deepEqual(
+      p.credentialEnv(aws, () => "never-asked"),
+      {
+        AWS_REGION: "eu-west-1",
+        AWS_DEFAULT_REGION: "eu-west-1",
+      },
     );
+    assert.deepEqual(p.preflightSecrets(aws), []);
+    for (const foreign of ["hetznerToken", "cloudflareApiKey"])
+      assert.ok(
+        !requiredSecrets(aws)
+          .map((s) => s.name)
+          .includes(foreign),
+        foreign,
+      );
 
     const keyed = HostSpecSchema.parse(
       awsInput({
@@ -89,27 +96,29 @@ describe("the aws machine provider", () => {
         transport: { provider: "ssh" },
       }),
     );
-    expect(
+    assert.deepEqual(
       machineProvider(keyed).credentialEnv(keyed, (ref) => `v(${ref})`),
-    ).toEqual({
-      AWS_REGION: "eu-west-1",
-      AWS_DEFAULT_REGION: "eu-west-1",
-      AWS_ACCESS_KEY_ID: "v(secret:awsAccessKeyId)",
-      AWS_SECRET_ACCESS_KEY: "v(secret:awsSecretAccessKey)",
-    });
-    expect(
+      {
+        AWS_REGION: "eu-west-1",
+        AWS_DEFAULT_REGION: "eu-west-1",
+        AWS_ACCESS_KEY_ID: "v(secret:awsAccessKeyId)",
+        AWS_SECRET_ACCESS_KEY: "v(secret:awsSecretAccessKey)",
+      },
+    );
+    assert.deepEqual(
       machineProvider(keyed)
         .preflightSecrets(keyed)
         .map((s) => s.ref),
-    ).toEqual(["secret:awsAccessKeyId", "secret:awsSecretAccessKey"]);
+      ["secret:awsAccessKeyId", "secret:awsSecretAccessKey"],
+    );
   });
 
   it("keeps its state in the owner's own bucket", () => {
-    expect(stateFor(aws, {}).backend).toBe("s3");
+    assert.equal(stateFor(aws, {}).backend, "s3");
   });
 
   it("turns the shared firewall rules into security-group rules", () => {
-    expect(
+    assert.deepEqual(
       securityGroupIngress([
         {
           direction: "in",
@@ -132,36 +141,37 @@ describe("the aws machine provider", () => {
           description: "mosh",
         },
       ]),
-    ).toEqual([
-      {
-        protocol: "icmp",
-        fromPort: -1,
-        toPort: -1,
-        cidrBlocks: ["0.0.0.0/0"],
-        ipv6CidrBlocks: ["::/0"],
-        description: "ping",
-      },
-      {
-        protocol: "tcp",
-        fromPort: 443,
-        toPort: 443,
-        cidrBlocks: ["0.0.0.0/0"],
-        ipv6CidrBlocks: ["::/0"],
-        description: "https",
-      },
-      {
-        protocol: "udp",
-        fromPort: 60000,
-        toPort: 61000,
-        cidrBlocks: ["0.0.0.0/0"],
-        ipv6CidrBlocks: [],
-        description: "mosh",
-      },
-    ]);
+      [
+        {
+          protocol: "icmp",
+          fromPort: -1,
+          toPort: -1,
+          cidrBlocks: ["0.0.0.0/0"],
+          ipv6CidrBlocks: ["::/0"],
+          description: "ping",
+        },
+        {
+          protocol: "tcp",
+          fromPort: 443,
+          toPort: 443,
+          cidrBlocks: ["0.0.0.0/0"],
+          ipv6CidrBlocks: ["::/0"],
+          description: "https",
+        },
+        {
+          protocol: "udp",
+          fromPort: 60000,
+          toPort: 61000,
+          cidrBlocks: ["0.0.0.0/0"],
+          ipv6CidrBlocks: [],
+          description: "mosh",
+        },
+      ],
+    );
   });
 
   it("a running instance is never replaced for its first-boot script or a newer image", () => {
-    expect(ignoredInputs("aws:ec2/instance:Instance")).toEqual([
+    assert.deepEqual(ignoredInputs("aws:ec2/instance:Instance"), [
       "userData",
       "ami",
     ]);
@@ -169,13 +179,13 @@ describe("the aws machine provider", () => {
 });
 
 describe("the aws host program (mocked)", () => {
-  beforeAll(() => installMocks());
+  before(() => installMocks());
 
   it("declares a key pair, a security group, an instance, a static address and one wildcard record", async () => {
     const { run, outputs } = await runProgram(
       buildHostProgram({ spec: aws, secrets: TEST_SECRETS }),
     );
-    expect(run.resources.map((r) => `${r.name} ${r.type}`).sort()).toEqual([
+    assert.deepEqual(run.resources.map((r) => `${r.name} ${r.type}`).sort(), [
       "host aws:ec2/instance:Instance",
       "host-address aws:ec2/eip:Eip",
       "host-firewall aws:ec2/securityGroup:SecurityGroup",
@@ -183,54 +193,56 @@ describe("the aws host program (mocked)", () => {
       "host-wildcard-dns aws:route53/record:Record",
     ]);
     for (const r of run.resources)
-      expect(programLogicalNames(aws)).toContain(r.name);
+      assert.ok(programLogicalNames(aws).has(r.name));
 
     // The address every name points at is the STATIC one, not the instance's own.
-    expect(await resolve(outputs.serverIp)).toBe("203.0.113.77");
-    expect(outputs.tunnelId).toBeUndefined();
+    assert.equal(await resolve(outputs.serverIp), "203.0.113.77");
+    assert.equal(outputs.tunnelId, undefined);
 
     const host = run.byName("host").inputs;
-    expect(host.ami).toBe(
+    assert.equal(
+      host.ami,
       "ami-from(/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id)",
     );
-    expect(awsUbuntuParameter("arm64")).toContain("/arm64/");
-    expect(host.instanceType).toBe("t3.large");
-    expect(host.metadataOptions).toEqual({
+    assert.ok(awsUbuntuParameter("arm64").includes("/arm64/"));
+    assert.equal(host.instanceType, "t3.large");
+    assert.deepEqual(host.metadataOptions, {
       httpTokens: "required",
       httpEndpoint: "enabled",
     });
-    expect(host.rootBlockDevice).toEqual({
+    assert.deepEqual(host.rootBlockDevice, {
       volumeSize: 80,
       volumeType: "gp3",
       encrypted: true,
     });
-    expect(host.vpcSecurityGroupIds).toEqual(["sg-0123"]);
-    expect(run.byName("host").protect).toBe(false);
+    assert.deepEqual(host.vpcSecurityGroupIds, ["sg-0123"]);
+    assert.equal(run.byName("host").protect, false);
 
     const ingress = run.byName("host-firewall").inputs.ingress as {
       protocol: string;
       fromPort: number;
     }[];
-    expect(ingress.map((r) => `${r.protocol}/${r.fromPort}`).sort()).toEqual([
+    assert.deepEqual(ingress.map((r) => `${r.protocol}/${r.fromPort}`).sort(), [
       "icmp/-1",
       "tcp/443",
       "tcp/80",
     ]);
 
     const record = run.byName("host-wildcard-dns");
-    expect(record.inputs).toMatchObject({
+    assertParts(record.inputs, {
       zoneId: "Z0123456789ABCDEFGHIJ",
       name: "*.acme.example",
       type: "A",
       records: ["203.0.113.77"],
     });
+    assert.equal((record.inputs.records as unknown[]).length, 1);
     // It leaves with the host: a wildcard at a released address is a takeover.
-    expect(record.protect).toBe(false);
+    assert.equal(record.protect, false);
 
     const everything = JSON.stringify(run.resources);
     for (const canary of LEAK_CANARIES)
-      expect(everything).not.toContain(canary);
-    expect(AWS_PROVIDER_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+      assert.ok(!everything.includes(canary), everything);
+    assert.match(AWS_PROVIDER_VERSION, /^\d+\.\d+\.\d+$/);
   });
 
   it("an image id is used as is; a parameter is looked up", async () => {
@@ -253,11 +265,12 @@ describe("the aws host program (mocked)", () => {
           }),
         )
       ).run.byName("host").inputs.ami;
-    expect(await run("ami-0abc1234def567890")).toBe("ami-0abc1234def567890");
-    expect(await run("ssm:/acme/golden/ami-id")).toBe(
+    assert.equal(await run("ami-0abc1234def567890"), "ami-0abc1234def567890");
+    assert.equal(
+      await run("ssm:/acme/golden/ami-id"),
       "ami-from(/acme/golden/ami-id)",
     );
-    expect(
+    assert.equal(
       HostSpecSchema.safeParse(
         awsInput({
           machine: {
@@ -269,7 +282,8 @@ describe("the aws host program (mocked)", () => {
           transport: { provider: "ssh" },
         }),
       ).success,
-    ).toBe(false);
+      false,
+    );
   });
 
   it("a second zone gets its own wildcard record, under a name the ownership check knows", async () => {
@@ -285,17 +299,20 @@ describe("the aws host program (mocked)", () => {
     const { run } = await runProgram(
       buildHostProgram({ spec: two, secrets: TEST_SECRETS }),
     );
-    expect(run.byName("host-wildcard-dns-2").inputs.name).toBe("*.acme.dev");
-    expect(programLogicalNames(two)).toContain("host-wildcard-dns-2");
+    assert.equal(run.byName("host-wildcard-dns-2").inputs.name, "*.acme.dev");
+    assert.ok(programLogicalNames(two).has("host-wildcard-dns-2"));
   });
 });
 
 describe("the route53 dns provider", () => {
   it("holds no credential of its own and writes nothing per name", async () => {
     const p = dnsProvider(aws);
-    expect(p.id).toBe("route53");
-    expect(p.preflightSecrets(aws)).toEqual([]);
-    expect(p.programEnv(aws, () => "x")).toEqual({});
+    assert.equal(p.id, "route53");
+    assert.deepEqual(p.preflightSecrets(aws), []);
+    assert.deepEqual(
+      p.programEnv(aws, () => "x"),
+      {},
+    );
     const lines: string[] = [];
     const fetched: unknown[] = [];
     const result = await p.reconcile({
@@ -307,10 +324,10 @@ describe("the route53 dns provider", () => {
         throw new Error("no network call is expected");
       }) as never,
     } as never);
-    expect(fetched).toEqual([]);
-    expect(result.created).toEqual([]);
-    expect(result.unchanged).toHaveLength(2);
-    expect(lines.join("\n")).toContain("wildcard");
+    assert.deepEqual(fetched, []);
+    assert.deepEqual(result.created, []);
+    assert.equal(result.unchanged.length, 2);
+    assert.ok(lines.join("\n").includes("wildcard"));
   });
 });
 
@@ -319,31 +336,37 @@ describe("schema refusals", () => {
     (HostSpecSchema.safeParse(input).error?.issues ?? []).map((i) => i.message);
 
   it("aws needs its block; route53 needs a hosted zone and the direct ingress", () => {
-    expect(
+    assert.ok(
       issues(
         awsInput({
           machine: { provider: "aws", firewall: { web: true } },
           runtime: "compose",
           transport: { provider: "ssh" },
         }),
-      ).join("\n"),
-    ).toContain("needs an `aws` block");
-    expect(
+      )
+        .join("\n")
+        .includes("needs an `aws` block"),
+    );
+    assert.ok(
       issues(
         awsInput({ dns: { provider: "route53", zones: ["acme.example"] } }),
-      ).join("\n"),
-    ).toContain("route53.hostedZoneId");
-    expect(
+      )
+        .join("\n")
+        .includes("route53.hostedZoneId"),
+    );
+    assert.ok(
       issues(
         awsInput({
           ingress: { provider: "cloudflare-tunnel", accountId: "a" },
         }),
-      ).join("\n"),
-    ).toContain("needs `ingress.provider: direct`");
+      )
+        .join("\n")
+        .includes("needs `ingress.provider: direct`"),
+    );
   });
 
   it("the state bucket and the instance share one region; direct ingress needs the web ports open", () => {
-    expect(
+    assert.ok(
       issues(
         awsInput({
           state: {
@@ -353,16 +376,20 @@ describe("schema refusals", () => {
             app: "a",
           },
         }),
-      ).join("\n"),
-    ).toContain("must be the instance's (eu-west-1)");
-    expect(
+      )
+        .join("\n")
+        .includes("must be the instance's (eu-west-1)"),
+    );
+    assert.ok(
       issues(
         awsInput({
           machine: { provider: "aws", aws: { region: "eu-west-1" } },
           runtime: "compose",
           transport: { provider: "ssh" },
         }),
-      ).join("\n"),
-    ).toContain("firewall.web");
+      )
+        .join("\n")
+        .includes("firewall.web"),
+    );
   });
 });

@@ -6,7 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { FrontendStore } from "../board/frontend-store.ts";
 import { ConnectionStore } from "../connect/store.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { PeerStore } from "../peers/store.ts";
 import { PushStore } from "../push/store.ts";
 import { migrate } from "../shared/sql.ts";

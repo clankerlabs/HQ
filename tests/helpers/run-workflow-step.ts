@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
+import { tempDir } from "@clankerlabs/common/testing";
 
-const ROOT = path.resolve(__dirname, "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 /** One step of a workflow job or of a composite action, as the YAML holds it. */
 type ActionStep = {
@@ -60,7 +60,7 @@ export function runWorkflowStep(
   step: { run?: string; actionPath?: string },
   env: Record<string, string>,
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-step-"));
+  const dir = tempDir("workflow-step-");
   const files = {
     GITHUB_OUTPUT: path.join(dir, "output"),
     GITHUB_ENV: path.join(dir, "env"),

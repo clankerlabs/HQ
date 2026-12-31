@@ -1,27 +1,27 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { readDevcontainer } from "../../src/devcontainer/read.js";
+import { readDevcontainer } from "../../src/devcontainer/read.ts";
 import {
   provision,
-  podSyncScript,
-  provisionPod,
   provisionScript,
   purge,
-  purgePod,
-  selectPod,
   sync,
-  syncPod,
   syncScript,
   teardown,
-  teardownPod,
-} from "../../src/container/lifecycle.js";
-import { crossCheck } from "../../src/validate.js";
-import { containerPaths, podPaths } from "../../src/container/layout.js";
-import { traefikProbeScript } from "../../src/container/verify.js";
-import { traefikToken } from "../../src/schema/safe.js";
-import { loadSpec } from "../helpers/specs.js";
-import type { PodEntry } from "../helpers/pod-read.js";
+} from "../../src/container/single-container.ts";
+import { podSyncScript, syncPod } from "../../src/container/pod-sync.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { purgePod, teardownPod } from "../../src/container/pod-teardown.ts";
+import { selectPod } from "../../src/container/pod-select.ts";
+import { crossCheck } from "../../src/validate/validate.ts";
+import { containerPaths, podPaths } from "../../src/container/layout.ts";
+import { traefikProbeScript } from "../../src/container/traefik-probe.ts";
+import { traefikToken } from "../../src/schema/safe.ts";
+import { loadSpec } from "../helpers/specs.ts";
+import type { PodEntry } from "../helpers/pod-read.ts";
 import {
   containerFake,
   podInputFor,
@@ -30,7 +30,7 @@ import {
   type Fake,
   type PodFixtureOptions,
   FIXTURES,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * The CANARY: every free-text field of a representative member file is filled,
@@ -572,64 +572,66 @@ function judge(scripts: string[]): string[] {
 
 describe("the canary: hostile text in a member file never reaches a shell, a compose file or a route as code", () => {
   it("the reader itself is sound: single-quoted and heredoc text is literal, double-quoted and bare text is not", () => {
-    expect(canaryOutsideQuotes(`echo '/tmp/pwn'`)).toBeUndefined();
-    expect(canaryOutsideQuotes(`echo 'a'\\''/tmp/pwn'`)).toBeUndefined();
-    expect(
+    assert.equal(canaryOutsideQuotes(`echo '/tmp/pwn'`), undefined);
+    assert.equal(canaryOutsideQuotes(`echo 'a'\\''/tmp/pwn'`), undefined);
+    assert.equal(
       canaryOutsideQuotes(`cat > f <<'EOF'\n$(touch /tmp/pwn)\nEOF\n`),
-    ).toBeUndefined();
-    expect(canaryOutsideQuotes(`echo "$(touch /tmp/pwn)"`)).toBeDefined();
-    expect(canaryOutsideQuotes(`echo hi; touch /tmp/pwn`)).toBeDefined();
-    expect(canaryOutsideQuotes(`echo hi\ntouch /tmp/pwn\n`)).toBeDefined();
-    expect(canaryOutsideQuotes(`echo "\\$(touch /tmp/pwn)"`)).toBeUndefined();
-    expect(canaryOutsideQuotes(`echo "x"; touch /tmp/pwn`)).toBeDefined();
-    expect(canaryOutsideQuotes(`echo "a; touch /tmp/pwn"`)).toBeUndefined();
-    expect(canaryOutsideQuotes(`# it's /tmp/pwn\necho ok`)).toBeUndefined();
+      undefined,
+    );
+    assert.notEqual(canaryOutsideQuotes(`echo "$(touch /tmp/pwn)"`), undefined);
+    assert.notEqual(canaryOutsideQuotes(`echo hi; touch /tmp/pwn`), undefined);
+    assert.notEqual(
+      canaryOutsideQuotes(`echo hi\ntouch /tmp/pwn\n`),
+      undefined,
+    );
+    assert.equal(canaryOutsideQuotes(`echo "\\$(touch /tmp/pwn)"`), undefined);
+    assert.notEqual(canaryOutsideQuotes(`echo "x"; touch /tmp/pwn`), undefined);
+    assert.equal(canaryOutsideQuotes(`echo "a; touch /tmp/pwn"`), undefined);
+    assert.equal(canaryOutsideQuotes(`# it's /tmp/pwn\necho ok`), undefined);
     // a nested script is read as a script of its own
-    expect(
+    assert.notEqual(
       canaryOutsideQuotes(`docker exec c sh -c 'echo $(touch /tmp/pwn)'`),
-    ).toBeDefined();
-    expect(
+      undefined,
+    );
+    assert.equal(
       canaryOutsideQuotes(`docker exec c sh -c 'echo '\\''/tmp/pwn'\\'''`),
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
   it("the control member provisions, so a refusal below is the boundary working and not a broken fixture", async () => {
     STOPS.length = 0;
     const pod = await renderAll(baseMember());
-    expect(STOPS).toEqual([]);
-    expect(pod).toBeDefined();
-    expect(pod!.length).toBeGreaterThan(5);
-    expect(judge(pod!)).toEqual([]);
+    assert.deepEqual(STOPS, []);
+    assert.notEqual(pod, undefined);
+    assert.ok(pod!.length > 5);
+    assert.deepEqual(judge(pod!), []);
     // the grammar check sees the control's rules (it is not vacuous)
-    expect(
-      pod!.flatMap((x) => [...x.matchAll(/^\s+rule: /gm)]).length,
-    ).toBeGreaterThanOrEqual(3);
-    expect(
+    assert.ok(pod!.flatMap((x) => [...x.matchAll(/^\s+rule: /gm)]).length >= 3);
+    assert.notDeepEqual(
       badRules(
         "    rule: Host(`a`) && (PathPrefix(`/x`) || PathRegexp(`a`) || Host(`b`))\n",
       ),
-    ).not.toEqual([]);
+      [],
+    );
     const single = await renderSingle(baseMember());
-    expect(STOPS).toEqual([]);
-    expect(single).toBeDefined();
-    expect(single!.length).toBeGreaterThanOrEqual(3);
-    expect(judge(single!)).toEqual([]);
-  }, 120_000);
+    assert.deepEqual(STOPS, []);
+    assert.notEqual(single, undefined);
+    assert.ok(single!.length >= 3);
+    assert.deepEqual(judge(single!), []);
+  });
 
-  it.each(
-    FIELDS.flatMap((f, i) =>
-      HOSTILE_TEXTS.map(
-        (h, k) =>
-          [
-            `${i} ${f.path.join(".")}${f.wrap ? " (wrapped)" : ""} [${k === 0 ? "spaced" : "tight"}]`,
-            f,
-            h,
-          ] as const,
-      ),
+  for (const [name, field, hostile] of FIELDS.flatMap((f, i) =>
+    HOSTILE_TEXTS.map(
+      (h, k) =>
+        [
+          `${i} ${f.path.join(".")}${f.wrap ? " (wrapped)" : ""} [${k === 0 ? "spaced" : "tight"}]`,
+          f,
+          h,
+        ] as const,
     ),
-  )(
-    "%s: refused at the boundary, or inert in every script of every verb",
-    async (_name, field, hostile) => {
+  ))
+    it(`${name}: refused at the boundary, or inert in every script of every verb`, async () => {
       const member = baseMember();
       field.prep?.(member);
       setPath(member, field.path, (field.wrap ?? ((h) => h))(hostile));
@@ -639,25 +641,15 @@ describe("the canary: hostile text in a member file never reaches a shell, a com
         ...(pod ? judge(pod) : []).map((p) => `pod: ${p}`),
         ...(single ? judge(single) : []).map((p) => `single: ${p}`),
       ];
-      if (process.env.CANARY_DEBUG)
-        console.log(
-          _name,
-          pod?.length,
-          single?.length,
-          (pod ?? []).filter((x) => x.includes("PWN")).length,
-        );
-      expect(problems).toEqual([]);
-    },
-    120_000,
-  );
+      assert.deepEqual(problems, []);
+    });
 });
 
 describe("the generators quote on their own: a hostile value handed to them directly (the schema bypassed) is still inert", () => {
   const spec = loadSpec(path.join(FIXTURES, "hosts", "acme-hel1.yml"));
 
-  it.each([HOSTILE_SPACED, HOSTILE_TIGHT])(
-    "sync, pod sync, provision and probe scripts: branch, project, service, repo user, URL and hostname",
-    (h) => {
+  for (const h of [HOSTILE_SPACED, HOSTILE_TIGHT])
+    it("sync, pod sync, provision and probe scripts: branch, project, service, repo user, URL and hostname", () => {
       const cp = containerPaths(spec, "dev-alice");
       const pp = podPaths(spec, "dev-alice");
       const scripts = [
@@ -696,37 +688,37 @@ describe("the generators quote on their own: a hostile value handed to them dire
         }),
         traefikProbeScript(`dev-alice.${h}`, "/healthz"),
       ];
-      expect(judge(scripts)).toEqual([]);
-    },
-  );
+      assert.deepEqual(judge(scripts), []);
+    });
 
-  it.each([HOSTILE_SPACED, HOSTILE_TIGHT])(
-    "a hooks.env name that is not a variable name stops the script from being written",
-    (h) => {
-      expect(() =>
-        syncScript({
-          paths: containerPaths(spec, "dev-alice"),
-          project: "dev-alice",
-          repoUser: "developer",
-          branch: "main",
-          hooksEnv: [h],
-        }),
-      ).toThrow(/not an environment variable name/);
-    },
-  );
+  for (const h of [HOSTILE_SPACED, HOSTILE_TIGHT])
+    it("a hooks.env name that is not a variable name stops the script from being written", () => {
+      assert.throws(
+        () =>
+          syncScript({
+            paths: containerPaths(spec, "dev-alice"),
+            project: "dev-alice",
+            repoUser: "developer",
+            branch: "main",
+            hooksEnv: [h],
+          }),
+        { message: /not an environment variable name/ },
+      );
+    });
 
-  it.each([HOSTILE_SPACED, HOSTILE_TIGHT])(
-    "a health path that is not a URL path never reaches a probe script",
-    (h) => {
-      expect(() =>
-        traefikProbeScript("dev-alice.acme.example", `/${h}`),
-      ).toThrow(/not a URL path/);
-    },
-  );
+  for (const h of [HOSTILE_SPACED, HOSTILE_TIGHT])
+    it("a health path that is not a URL path never reaches a probe script", () => {
+      assert.throws(
+        () => traefikProbeScript("dev-alice.acme.example", `/${h}`),
+        { message: /not a URL path/ },
+      );
+    });
 
   it("a Traefik rule argument with a backtick or a control character is refused at the one quoting function", () => {
-    expect(() => traefikToken("a`) || Host(`b")).toThrow(/backtick/);
-    expect(() => traefikToken("a\nb")).toThrow(/control/);
-    expect(traefikToken("/_expo")).toBe("`/_expo`");
+    assert.throws(() => traefikToken("a`) || Host(`b"), {
+      message: /backtick/,
+    });
+    assert.throws(() => traefikToken("a\nb"), { message: /control/ });
+    assert.equal(traefikToken("/_expo"), "`/_expo`");
   });
 });

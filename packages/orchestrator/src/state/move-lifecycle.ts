@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * `hq state move --host <id> --to <backend>`: a host's state carried from the home its spec names to
@@ -19,7 +19,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  * - `verified`: the stored secret names read back from the target are the ones the source held.
  * - `switched`: the spec names the target. The source is left as it was; removing it is the owner's.
  */
-export const stateMove = defineLifecycle<
+export const stateMoveLifecycle = defineLifecycle<
   | "requested"
   | "planned"
   | "prepared"

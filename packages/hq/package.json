@@ -1,8 +1,8 @@
 {
   "name": "@clankerlabs/hq",
-  "version": "4.2.2",
+  "version": "5.0.0",
   "type": "module",
-  "description": "hq, the one command of HQ: sign in to your team's gateway, read and post on its boards, serve them to your coding agent over MCP, and run the engine from your HQ. Plain JavaScript; a pod runs it as it is.",
+  "description": "hq, the one command of HQ: sign in to your team's gateway, read and post on its boards, serve them to your coding agent over MCP, and run the engine from your HQ.",
   "license": "Apache-2.0",
   "keywords": [
     "hq",
@@ -16,21 +16,26 @@
     "hq": "./bin/hq.mjs"
   },
   "files": [
-    "bin",
-    "src",
     "dist"
   ],
   "engines": {
     "node": ">=22.18"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "bin": {
+      "hq": "./dist/hq/bin/hq.mjs"
+    }
   },
   "scripts": {
-    "prepack": "node scripts/vendor-coordinator.mjs",
-    "test": "node --test --test-concurrency=4 \"test/**/*.test.mjs\""
+    "check:types": "tsc -p .",
+    "prepack": "node scripts/build-package.ts",
+    "test": "node --test --test-concurrency=4 \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@vercel/board": "0.64.0"
+  },
+  "devDependencies": {
+    "@clankerlabs/common": "workspace:*"
   }
 }

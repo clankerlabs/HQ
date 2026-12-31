@@ -2,7 +2,7 @@
 // about them (`GET /peers/v1/summary`). The board answers as the caller, so one that lets them read nothing says nothing.
 import { callBoard } from "../board/call.ts";
 import type { BoardCaller } from "../board/caller.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { at, list, readJson } from "../shared/json.ts";
 
 export interface BoardSummary {

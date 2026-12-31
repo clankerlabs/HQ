@@ -8,9 +8,10 @@
 //               until the team's OAuth app is saved. `setup` is there for a manager, where the service needs one: `making`
 //               is how much of it the service does itself, `install` that it is made and has no projects yet
 //               (src/integrations/team-app.ts for both).
+import { isObject } from "@clankerlabs/common/core/values";
 import { clean, fieldsOf, type FormField } from "../shared/fields.ts";
 import { fail, json, noContent } from "../shared/http.ts";
-import { at, isObject, type JsonObject, list, string } from "../shared/json.ts";
+import { at, type JsonObject, list, string } from "../shared/json.ts";
 import { appOf } from "./apps.ts";
 import {
   type Asked,

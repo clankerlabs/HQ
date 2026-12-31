@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
 
 /**
  * The in-place script RUNNING: `hq sandbox setup` renders the setup script of a small fleet, and the
@@ -126,7 +128,7 @@ function git(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): void {
 
 maybe("the in-place script, run twice in a fresh Ubuntu with no Docker", () => {
   const tmps: string[] = [];
-  afterAll(() => {
+  after(() => {
     for (const user of ["root", "dev"]) docker(["rm", "-f", NAME(user)]);
     for (const tmp of tmps) fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -140,9 +142,7 @@ maybe("the in-place script, run twice in a fresh Ubuntu with no Docker", () => {
     const name = NAME(user);
     // The containers share the host's network: an earlier scenario's database would hold the port.
     docker(["rm", "-f", NAME("root"), NAME("dev")]);
-    const tmp = fs.realpathSync(
-      fs.mkdtempSync(path.join(os.tmpdir(), "in-place-net-")),
-    );
+    const tmp = fs.realpathSync(tempDir("in-place-net-"));
     tmps.push(tmp);
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -172,7 +172,13 @@ maybe("the in-place script, run twice in a fresh Ubuntu with no Docker", () => {
     };
     make(hq, {
       ".hq/hosts/h.yml": fs.readFileSync(
-        path.join(__dirname, "fixtures", "manifests", "hosts", "acme-hel1.yml"),
+        path.join(
+          import.meta.dirname,
+          "fixtures",
+          "manifests",
+          "hosts",
+          "acme-hel1.yml",
+        ),
         "utf8",
       ),
       ".hq/factory.yml": `version: 1
@@ -211,7 +217,7 @@ repos:
       ],
       io,
     );
-    expect({ code, err }).toEqual({ code: 0, err: [] });
+    assert.deepEqual({ code, err }, { code: 0, err: [] });
     fs.rmSync(app, { recursive: true });
     fs.copyFileSync(script, path.join(hq, "sandbox-setup.sh"));
 
@@ -261,18 +267,18 @@ repos:
       "sleep",
       "infinity",
     ]);
-    expect(started.stderr).toBe("");
+    assert.equal(started.stderr, "");
     const sh = (cmd: string, timeout = 900_000) =>
       docker(["exec", name, "bash", "-c", cmd], { timeout });
     // No container runtime in it: that is the point.
-    expect(sh("command -v docker || echo none").stdout.trim()).toBe("none");
+    assert.equal(sh("command -v docker || echo none").stdout.trim(), "none");
     // What the platform's own image is: apt over https through the proxy (the sources are http in the image).
     const prelude = sh(
       `set -e
 printf 'Acquire::https::Proxy "%s";\\nAcquire::https::CaInfo "/ca.crt";\\n' "$HTTPS_PROXY" > /etc/apt/apt.conf.d/99egress
 sed -i 's#http://#https://#' /etc/apt/sources.list.d/ubuntu.sources`,
     );
-    expect(prelude.status).toBe(0);
+    assert.equal(prelude.status, 0);
 
     if (user === "dev") {
       // A platform whose agent is not root: a user with sudo, owning the folders it works in, and the
@@ -289,9 +295,12 @@ printf '[safe]\\n\\tdirectory = *\\n' > /etc/gitconfig
 chown -R dev:dev /work
 for f in /opt/node22/bin/*; do ln -s "$f" /usr/local/bin/; done`,
       );
-      expect({ status: account.status, err: account.stderr }).toMatchObject({
-        status: 0,
-      });
+      assertParts(
+        { status: account.status, err: account.stderr },
+        {
+          status: 0,
+        },
+      );
     }
     // The script is run by `user`; as dev it asks for root itself (sudo -E), which is the path under test.
     const as = (cmd: string, env = "") =>
@@ -304,7 +313,7 @@ for f in /opt/node22/bin/*; do ln -s "$f" /usr/local/bin/; done`,
     const first = setup();
     succeeded("the first run", first);
     const treeOne = sh(TREE).stdout;
-    expect(treeOne.length).toBeGreaterThan(1000);
+    assert.ok(treeOne.length > 1000);
     // Not vacuous: what the script made is in what is compared.
     for (const made of [
       "/usr/local/bin/tsx",
@@ -312,77 +321,84 @@ for f in /opt/node22/bin/*; do ln -s "$f" /usr/local/bin/; done`,
       "/var/lib/hq-sandbox/feature-python-",
       "/usr/lib/postgresql/16/bin/postgres",
     ])
-      expect(treeOne).toContain(made);
-    expect(sh("cat /work/app/.env.local").stdout).toContain(
-      "@localhost:15432/",
+      assert.ok(treeOne.includes(made), treeOne);
+    assert.ok(
+      sh("cat /work/app/.env.local").stdout.includes("@localhost:15432/"),
     );
 
     const second = setup();
     succeeded("the second run", second);
     // Nothing is installed or written the second time.
-    expect(second.stdout).toMatch(/feature python: already installed/);
-    expect(second.stdout).toMatch(/feature tsx: already installed/);
-    expect(second.stdout).not.toMatch(
+    assert.match(second.stdout, /feature python: already installed/);
+    assert.match(second.stdout, /feature tsx: already installed/);
+    assert.doesNotMatch(
+      second.stdout,
       /Unpacking|Setting up|Selecting previously/,
     );
-    expect(second.stdout).not.toMatch(/env file \/work\/app/);
+    assert.doesNotMatch(second.stdout, /env file \/work\/app/);
     const treeTwo = sh(TREE).stdout;
-    expect(treeTwo).toBe(treeOne);
+    assert.equal(treeTwo, treeOne);
     // Each run left its record, and the second one says nothing failed.
-    expect(
-      JSON.parse(sh("cat /var/lib/hq-sandbox/last.json").stdout),
-    ).toMatchObject({
+    assertParts(JSON.parse(sh("cat /var/lib/hq-sandbox/last.json").stdout), {
       status: "ok",
       repos: [{ name: "app", state: "ok" }],
     });
-    expect(sh("ls /var/lib/hq-sandbox/runs | wc -l").stdout.trim()).toBe("2");
+    assert.equal(sh("ls /var/lib/hq-sandbox/runs | wc -l").stdout.trim(), "2");
 
     // The secret is in the env file (0600) and in nothing the script printed.
-    expect(sh("stat -c '%a' /work/app/.env.local").stdout.trim()).toBe("600");
-    expect(first.stdout + second.stdout).not.toContain(
-      "token-from-the-sandbox",
+    assert.equal(sh("stat -c '%a' /work/app/.env.local").stdout.trim(), "600");
+    assert.ok(
+      !(first.stdout + second.stdout).includes("token-from-the-sandbox"),
     );
     // The clone, the env file and what the hook wrote belong to the user who ran the script.
-    expect(
+    assert.deepEqual(
       sh(
         "stat -c '%U' /work/app /work/app/.git /work/app/.env.local /work/app/.post-clone-ran",
       )
         .stdout.trim()
         .split("\n"),
-    ).toEqual([user, user, user, user]);
+      [user, user, user, user],
+    );
     // The post-clone hook ran once.
-    expect(sh("cat /work/app/.post-clone-ran").stdout.trim()).toBe(
+    assert.equal(
+      sh("cat /work/app/.post-clone-ran").stdout.trim(),
       "post-clone-ran",
     );
 
     // The repository's tests, on their own, after both runs, as that user.
     const tests = as("cd /work/app && bash tests/run.sh 2>&1");
-    expect({ status: tests.status, out: tests.stdout.trim() }).toEqual({
-      status: 0,
-      out: "repository tests passed",
-    });
+    assert.deepEqual(
+      { status: tests.status, out: tests.stdout.trim() },
+      {
+        status: 0,
+        out: "repository tests passed",
+      },
+    );
 
     // A rotated password reaches the role that already exists: the env file and the role agree again.
     const old =
       "PGPASSWORD=factory psql -h localhost -p 15432 -U factory -d app_dev -tAc 'select 1' 2>&1";
-    expect(sh(old).stdout.trim()).toBe("1");
+    assert.equal(sh(old).stdout.trim(), "1");
     const third = setup("FACTORY_PG_PASSWORD=rotated");
     succeeded("the third run, with a rotated password", third);
-    expect(third.stdout).toMatch(/env file \/work\/app/);
-    expect(sh(old).status).not.toBe(0);
+    assert.match(third.stdout, /env file \/work\/app/);
+    assert.notEqual(sh(old).status, 0);
     const rotated = as("cd /work/app && bash tests/run.sh 2>&1");
-    expect({ status: rotated.status, out: rotated.stdout.trim() }).toEqual({
-      status: 0,
-      out: "repository tests passed",
-    });
+    assert.deepEqual(
+      { status: rotated.status, out: rotated.stdout.trim() },
+      {
+        status: 0,
+        out: "repository tests passed",
+      },
+    );
     docker(["rm", "-f", name]);
   }
 
   it("leaves the same tree the second time, and the repository's tests pass in it", async () => {
     await scenario("root");
-  }, 1_800_000);
+  });
 
   it("run by a user with sudo, the same, and what it makes belongs to that user", async () => {
     await scenario("dev");
-  }, 1_800_000);
+  });
 });

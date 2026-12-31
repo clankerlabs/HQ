@@ -1,16 +1,17 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
-import { ENGINE_VERSION } from "../src/engine-range.js";
+import { ENGINE_VERSION } from "../src/replica/engine-range.ts";
 
 /**
  * `help` and `version` answer from the verb table alone: the handlers load lazily, so neither
  * pulls in the cloud SDKs or the schema and YAML libraries. A child node runs the CLI the way
- * `bin/orchestrator.js` does (tsx, the TypeScript sources) and reports every module it loaded.
- * esbuild is not in the list: tsx itself loads it to run the sources, whatever the verb.
+ * `bin/orchestrator.js` does and reports every module it loaded.
  */
 
-const PACKAGE = path.resolve(__dirname, "..");
-const HEAVY = ["@pulumi/pulumi", "yaml", "zod"];
+const PACKAGE = path.resolve(import.meta.dirname, "..");
+const HEAVY = ["@pulumi/pulumi", "esbuild", "yaml", "zod"];
 
 function startup(verb: string): {
   code: number;
@@ -18,14 +19,22 @@ function startup(verb: string): {
   modules: string[];
 } {
   const script = `
-    require("tsx/cjs");
+    import { registerHooks } from "node:module";
+    const modules = [];
+    registerHooks({
+      resolve(specifier, context, next) {
+        const found = next(specifier, context);
+        modules.push(found.url);
+        return found;
+      },
+    });
+    const { run } = await import(${JSON.stringify(path.join(PACKAGE, "src", "cli.ts"))});
     const out = [];
     const io = { out: (s) => out.push(s), err: (s) => out.push(s), env: {} };
-    require(${JSON.stringify(path.join(PACKAGE, "src", "cli.ts"))})
-      .run([${JSON.stringify(verb)}], io)
-      .then((code) => process.stdout.write(JSON.stringify({ code, out: out.join("\\n"), modules: Object.keys(require.cache) })));
+    const code = await run([${JSON.stringify(verb)}], io);
+    process.stdout.write(JSON.stringify({ code, out: out.join("\\n"), modules }));
   `;
-  const r = spawnSync(process.execPath, ["-e", script], {
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
     cwd: PACKAGE,
     encoding: "utf8",
   });
@@ -45,30 +54,31 @@ const packageOf = (file: string): string | undefined => {
 };
 
 describe("the engine's startup", () => {
-  it.each(["help", "version"])(
-    "`%s` loads no cloud SDK, schema or YAML library",
-    (verb) => {
+  for (const verb of ["help", "version"])
+    it(`\`${verb}\` loads no cloud SDK, schema or YAML library`, () => {
       const r = startup(verb);
-      expect(r.code).toBe(0);
+      assert.equal(r.code, 0);
       const loaded = new Set(
         r.modules.map(packageOf).filter((p) => p !== undefined),
       );
-      for (const heavy of HEAVY) expect(loaded).not.toContain(heavy);
-    },
-  );
+      for (const heavy of HEAVY) assert.ok(!loaded.has(heavy));
+    });
 
   it("`version` prints the engine's version", () => {
-    expect(startup("version").out.trim()).toBe(
+    assert.equal(
+      startup("version").out.trim(),
       `orchestrator ${ENGINE_VERSION}`,
     );
   });
 
   it("names the package a module path belongs to, scoped and under .pnpm", () => {
-    expect(packageOf("/x/node_modules/@pulumi/pulumi/index.js")).toBe(
+    assert.equal(
+      packageOf("/x/node_modules/@pulumi/pulumi/index.js"),
       "@pulumi/pulumi",
     );
-    expect(
+    assert.equal(
       packageOf("/x/node_modules/.pnpm/zod@3/node_modules/zod/lib/index.js"),
-    ).toBe("zod");
+      "zod",
+    );
   });
 });

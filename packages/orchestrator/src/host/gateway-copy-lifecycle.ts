@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * One run of `hq gateway backup` or `hq gateway restore` on a host (`host/gateway-data.ts`), as the
@@ -25,7 +28,7 @@ import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
  *
  * `bad_sum` and `declined` belong to a restore: a backup never sees them.
  */
-export const gatewayCopy = defineLifecycle<
+export const gatewayCopyLifecycle = defineLifecycle<
   | "inspecting"
   | "absent"
   | "too_old"
@@ -108,7 +111,7 @@ export const gatewayCopy = defineLifecycle<
   },
 });
 
-type GatewayCopyState = (typeof gatewayCopy.stateNames)[number];
+type GatewayCopyState = (typeof gatewayCopyLifecycle.stateNames)[number];
 
 /** Where a run ended: the state before `settled`, and whether the gateway was left as it was found. */
 export interface GatewayCopyEnd {
@@ -124,10 +127,10 @@ export function walkGatewayCopy(
   op: "backup" | "restore",
   events: readonly string[],
 ): GatewayCopyEnd {
-  let state: GatewayCopyState = gatewayCopy.initial;
+  let state: GatewayCopyState = gatewayCopyLifecycle.initial;
   let before: GatewayCopyState = state;
   for (const event of events) {
-    const r = transition(gatewayCopy, state, event, { op });
+    const r = transition(gatewayCopyLifecycle, state, event, { op });
     if (!r.ok)
       throw new Error(
         `gateway ${op}: the host's script reported ${event} in ${state} (${r.reason})`,

@@ -15,7 +15,7 @@
 // A board can also be tied to a GitHub team (GATEWAY_BOARD_TEAMS, src/board/teams.ts) and can admit GUESTS
 // (GATEWAY_BOARD_GUESTS, src/board/guests.ts): named logins that none of the gates admit, for that board only.
 import { guestBoardNames } from "../board/guests.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { bearer, errorAnswer, fail, json } from "../shared/http.ts";
 import { readObject, string } from "../shared/json.ts";
 import { AGENT_LABEL_RE, agentIdFor, WORKSPACE_NAME } from "../shared/names.ts";

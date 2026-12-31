@@ -10,7 +10,7 @@
 // and a MAC over it and the minute under a secret only the app and this server hold (GATEWAY_EDGE_SECRET). The address is
 // the visitor's only when the MAC verifies; a header without one, or with a wrong or stale one, is ignored. The web flow's
 // limits are generous (a bound, not a fairness rule) for as long as the app does not state the visitor.
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { hmacHex, sameHex } from "../shared/encoding.ts";
 import { fail } from "../shared/http.ts";
 import { authStore } from "./client.ts";
@@ -42,7 +42,7 @@ const LIMITS: ReadonlyMap<string, OpenLimit> = new Map([
 ]);
 const WINDOW_MS = 60_000;
 
-/** The headers the app's backend states the visitor's address in (apps/client/pages/_worker.js holds its own copy of the names). */
+/** The headers the app's backend states the visitor's address in (apps/client/pages/_worker.ts holds its own copy of the names). */
 const EDGE_ADDRESS_HEADER = "x-gateway-client-ip";
 const EDGE_MAC_HEADER = "x-gateway-client-mac";
 const EDGE_SECRET_MIN_LENGTH = 16;

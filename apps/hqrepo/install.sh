@@ -19,7 +19,10 @@ RELEASE_TAG=""
 RELEASE_COMMIT=""
 
 say() { printf 'hq: %s\n' "$*" >&2; }
-die() { printf 'hq: error: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'hq: error: %s\n' "$*" >&2
+  exit 1
+}
 
 # The newest vX.Y.Z tag of the repository.
 newest() {
@@ -46,8 +49,8 @@ main() {
   [ -n "${HOME:-}" ] || die "HOME is not set"
   command -v git >/dev/null 2>&1 || die "git is not installed"
   command -v node >/dev/null 2>&1 || die "Node.js is not installed: hq needs 22.18 or newer"
-  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' ||
-    die "Node.js $(node -v) is too old: hq needs 22.18 or newer"
+  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' \
+    || die "Node.js $(node -v) is too old: hq needs 22.18 or newer"
 
   from="${HQ_INSTALL_FROM:-https://github.com/$REPOSITORY.git}"
   home="${HQ_INSTALL_DIR:-$HOME/.local/share/hq}"
@@ -76,7 +79,7 @@ main() {
     fi
     say "installing what it needs"
     install_packages "$new" || die "the packages could not be installed"
-    : > "$new/.installed"
+    : >"$new/.installed"
     rm -rf "${home:?}/$tag"
     mv "$new" "$home/$tag"
   fi
@@ -85,7 +88,7 @@ main() {
   {
     printf '#!/bin/sh\n# Written by install.sh of HQ: run that again to move to a newer release.\n'
     printf 'HQ_INSTALLED=1 exec node %s "$@"\n' "'$(printf %s "$entry" | sed "s/'/'\\\\''/g")'"
-  } > "$bin/.hq.$$"
+  } >"$bin/.hq.$$"
   chmod 755 "$bin/.hq.$$"
   mv "$bin/.hq.$$" "$bin/hq"
   "$bin/hq" version >/dev/null || die "hq was installed and does not start"

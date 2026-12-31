@@ -1,23 +1,24 @@
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   REDIS_IMAGE,
   REDIS_REST_IMAGE,
   S3_BINARY,
   S3_IMAGE,
-} from "../src/pod/build.js";
+} from "../src/pod/build.ts";
 import {
   composeProject,
   recordFunctions,
   serviceFunctions,
-} from "../src/runtime/in-place/parts.js";
-import { servicePins } from "../src/runtime/in-place/pins.js";
-import type { InPlaceModel } from "../src/runtime/in-place/model.js";
-import { replicaRoot } from "../src/replica.js";
+} from "../src/runtime/in-place/parts.ts";
+import { servicePins } from "../src/runtime/in-place/pins.ts";
+import type { InPlaceModel } from "../src/runtime/in-place/model.ts";
+import { replicaRoot } from "../src/replica/replica.ts";
 
 /**
  * The parts of the sandbox script that run on their own: the services a repository declares (the same
@@ -46,7 +47,7 @@ const model = (over: Partial<InPlaceModel> = {}): InPlaceModel => ({
 
 let tmp: string;
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "in-place-services-"));
+  tmp = tempDir("in-place-services-");
 });
 afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -60,34 +61,36 @@ describe("the services of a sandbox", () => {
         { image: string; environment?: Record<string, string> }
       >;
     };
-    expect(project.services.redis?.image).toBe("${HQ_REDIS_IMAGE}");
-    expect(project.services["redis-rest"]?.image).toBe(
+    assert.equal(project.services.redis?.image, "${HQ_REDIS_IMAGE}");
+    assert.equal(
+      project.services["redis-rest"]?.image,
       "${HQ_REDIS_REST_IMAGE}",
     );
-    expect(project.services.s3?.image).toBe("${HQ_S3_IMAGE}");
-    expect(project.services["redis-rest"]?.environment).toMatchObject({
+    assert.equal(project.services.s3?.image, "${HQ_S3_IMAGE}");
+    assertParts(project.services["redis-rest"]?.environment, {
       SRH_PORT: "8079",
       SRH_CONNECTION_STRING: "redis://localhost:6379",
       SRH_TOKEN: "${HQ_REDIS_REST_TOKEN}",
     });
     // No secret is written into the file: Compose reads each from the environment of the command.
-    expect(JSON.stringify(project)).not.toMatch(/minted/);
+    assert.doesNotMatch(JSON.stringify(project), /minted/);
   });
 
   it("downloads the binary of the same release the pod's image holds, checked against its SHA-256", () => {
-    expect(S3_IMAGE).toContain(`:v${S3_BINARY.version}@`);
+    assert.ok(S3_IMAGE.includes(`:v${S3_BINARY.version}@`), S3_IMAGE);
     const script = serviceFunctions(model()).join("\n");
-    expect(script).toContain("sha256sum -c --quiet -");
+    assert.ok(script.includes("sha256sum -c --quiet -"), script);
     // The pins are asked of the engine when the script runs: it carries no digest of its own.
-    expect(script).toContain("hq sandbox setup --pins");
-    expect(script).not.toMatch(/[0-9a-f]{64}/);
+    assert.ok(script.includes("hq sandbox setup --pins"), script);
+    assert.doesNotMatch(script, /[0-9a-f]{64}/);
     const pins = new Map(servicePins());
-    expect(pins.get("HQ_REDIS_IMAGE")).toBe(REDIS_IMAGE);
-    expect(pins.get("HQ_REDIS_REST_IMAGE")).toBe(REDIS_REST_IMAGE);
-    expect(pins.get("HQ_S3_IMAGE")).toBe(S3_IMAGE);
-    expect(pins.get("S3_VERSION")).toBe(S3_BINARY.version);
+    assert.equal(pins.get("HQ_REDIS_IMAGE"), REDIS_IMAGE);
+    assert.equal(pins.get("HQ_REDIS_REST_IMAGE"), REDIS_REST_IMAGE);
+    assert.equal(pins.get("HQ_S3_IMAGE"), S3_IMAGE);
+    assert.equal(pins.get("S3_VERSION"), S3_BINARY.version);
     for (const arch of ["x86_64", "arm64"] as const)
-      expect(`sha256:${pins.get(`S3_SUM_${arch}`)}`).toBe(
+      assert.equal(
+        `sha256:${pins.get(`S3_SUM_${arch}`)}`,
         S3_BINARY.sha256[arch],
       );
   });
@@ -96,18 +99,18 @@ describe("the services of a sandbox", () => {
     const noRest = serviceFunctions(
       model({ redis: { usedBy: ["app"] }, s3: undefined }),
     ).join("\n");
-    expect(noRest).toContain("native_redis() {");
-    expect(noRest).not.toContain("native_redis_rest");
-    expect(noRest).not.toContain("native_s3");
-    expect(noRest).not.toContain("make_buckets");
+    assert.ok(noRest.includes("native_redis() {"), noRest);
+    assert.ok(!noRest.includes("native_redis_rest"), noRest);
+    assert.ok(!noRest.includes("native_s3"), noRest);
+    assert.ok(!noRest.includes("make_buckets"), noRest);
   });
 
   it("is a script bash reads", () => {
     const file = path.join(tmp, "services.sh");
     fs.writeFileSync(file, serviceFunctions(model()).join("\n"));
     const r = spawnSync("bash", ["-n", file], { encoding: "utf8" });
-    expect(r.stderr).toBe("");
-    expect(r.status).toBe(0);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 0);
   });
 });
 
@@ -146,9 +149,9 @@ describe("the record of a run", () => {
       "log 'about to stop'",
       "exit 1",
     ]);
-    expect(r.status).toBe(1);
-    expect(record.status).toBe("failed");
-    expect(record.repos).toEqual([
+    assert.equal(r.status, 1);
+    assert.equal(record.status, "failed");
+    assert.deepEqual(record.repos, [
       {
         name: "app",
         state: "failed",
@@ -156,19 +159,19 @@ describe("the record of a run", () => {
       },
       { name: "lib", state: "ok", why: "" },
     ]);
-    expect(record.warnings).toEqual(['one "quoted" warning']);
-    expect(Object.keys(record.steps as object)).toEqual(["app"]);
-    expect(fs.readFileSync(record.log as string, "utf8")).toContain(
-      "about to stop",
+    assert.deepEqual(record.warnings, ['one "quoted" warning']);
+    assert.deepEqual(Object.keys(record.steps as object), ["app"]);
+    assert.ok(
+      fs.readFileSync(record.log as string, "utf8").includes("about to stop"),
     );
   });
 
   it("says a run that ended well ended well, with nothing left out of the log", () => {
     const { r, record } = run(["log 'done'"]);
-    expect(r.status).toBe(0);
-    expect(record.status).toBe("ok");
-    expect(record.error).toBe("");
-    expect(record.repos).toEqual([]);
+    assert.equal(r.status, 0);
+    assert.equal(record.status, "ok");
+    assert.equal(record.error, "");
+    assert.deepEqual(record.repos, []);
   });
 });
 
@@ -204,15 +207,15 @@ const haveFlock = spawnSync("flock", ["--version"]).status === 0;
       ],
       { encoding: "utf8" },
     );
-    expect(first.status).toBe(0);
+    assert.equal(first.status, 0);
     const left = Number(fs.readFileSync(path.join(tmp, "left.pid"), "utf8"));
     try {
       const second = spawnSync("bash", [script(["take_lock", "echo got it"])], {
         encoding: "utf8",
         timeout: 10_000,
       });
-      expect(second.stdout).toBe("got it\n");
-      expect(second.stderr).toBe("");
+      assert.equal(second.stdout, "got it\n");
+      assert.equal(second.stderr, "");
       // While one holds it, the next says it waits.
       const held = spawnSync(
         "bash",
@@ -222,8 +225,8 @@ const haveFlock = spawnSync("flock", ["--version"]).status === 0;
         ],
         { encoding: "utf8", timeout: 10_000 },
       );
-      expect(held.stdout).toBe("after\n");
-      expect(held.stderr).toContain("waiting for it");
+      assert.equal(held.stdout, "after\n");
+      assert.ok(held.stderr.includes("waiting for it"), held.stderr);
     } finally {
       process.kill(left);
     }
@@ -325,42 +328,44 @@ describe("the Redis REST proxy of a sandbox", () => {
   };
 
   it("answers a command, a pipeline and a transaction as Upstash does", async () => {
-    expect(await post("/", ["SET", "k", "né"])).toEqual({
+    assert.deepEqual(await post("/", ["SET", "k", "né"]), {
       status: 200,
       body: { result: "OK" },
     });
-    expect(await post("/", ["GET", "k"])).toEqual({
+    assert.deepEqual(await post("/", ["GET", "k"]), {
       status: 200,
       body: { result: "né" },
     });
-    expect(
+    assert.deepEqual(
       await post("/pipeline", [["GET", "missing"], ["NOPE"], ["INCR", "n"]]),
-    ).toEqual({
-      status: 200,
-      body: [
-        { result: null },
-        { error: "ERR unknown command 'NOPE'" },
-        { result: 1 },
-      ],
-    });
-    expect(
+      {
+        status: 200,
+        body: [
+          { result: null },
+          { error: "ERR unknown command 'NOPE'" },
+          { result: 1 },
+        ],
+      },
+    );
+    assert.deepEqual(
       await post("/multi-exec", [
         ["INCR", "n"],
         ["GET", "k"],
       ]),
-    ).toEqual({
-      status: 200,
-      body: [{ result: 2 }, { result: "né" }],
-    });
+      {
+        status: 200,
+        body: [{ result: 2 }, { result: "né" }],
+      },
+    );
   });
 
   it("answers strings in base64 when asked, but never OK", async () => {
     const h = { "upstash-encoding": "base64" };
     await post("/", ["SET", "k", "v"], h);
-    expect((await post("/", ["GET", "k"], h)).body).toEqual({
+    assert.deepEqual((await post("/", ["GET", "k"], h)).body, {
       result: Buffer.from("v").toString("base64"),
     });
-    expect((await post("/", ["SET", "k", "w"], h)).body).toEqual({
+    assert.deepEqual((await post("/", ["SET", "k", "w"], h)).body, {
       result: "OK",
     });
   });
@@ -371,6 +376,6 @@ describe("the Redis REST proxy of a sandbox", () => {
       headers: { authorization: "Bearer other" },
       body: '["GET","k"]',
     });
-    expect(r.status).toBe(401);
+    assert.equal(r.status, 401);
   });
 });

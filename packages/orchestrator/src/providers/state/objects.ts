@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { signV4, type SigV4Credentials } from "../secrets/aws-sigv4.js";
+import { sha256 } from "../../shared/values.ts";
+import { signV4, type SigV4Credentials } from "../secrets/aws-sigv4.ts";
 
 export interface StateObject {
   key: string;
@@ -241,7 +241,7 @@ export function s3Objects(o: S3ObjectsOptions): StateObjects {
       method,
       url,
       headers: {
-        "x-amz-content-sha256": createHash("sha256").update(body).digest("hex"),
+        "x-amz-content-sha256": sha256(body),
       },
       body,
       region: o.region,

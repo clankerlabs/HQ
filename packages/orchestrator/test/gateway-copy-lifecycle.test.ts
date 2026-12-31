@@ -1,8 +1,10 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
-  gatewayCopy,
+  gatewayCopyLifecycle,
   walkGatewayCopy,
-} from "../src/host/gateway-copy-lifecycle.js";
+} from "../src/host/gateway-copy-lifecycle.ts";
 
 /** Every (state, event) pair of the gateway copy lifecycle is decided here. */
 describe("the gateway copy lifecycle", () => {
@@ -25,7 +27,7 @@ describe("the gateway copy lifecycle", () => {
   const settleRestarting = { to: "settled", effects: restart } as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(gatewayCopy, {
+    const decided = expectTable(gatewayCopyLifecycle, {
       inspecting: {
         ...none,
         missing: { to: "absent" },
@@ -60,62 +62,69 @@ describe("the gateway copy lifecycle", () => {
       copied: { ...none, settled: settleRestarting },
       settled: { ...none },
     });
-    expect(decided).toBe(90);
+    assert.equal(decided, 90);
   });
 
   it("walks to the state before `settled`", () => {
-    expect(
+    assert.deepEqual(
       walkGatewayCopy("backup", [
         "image_ok",
         "counted",
         "copy_done",
         "settled",
       ]),
-    ).toEqual({ state: "copied", settled: true });
-    expect(
+      { state: "copied", settled: true },
+    );
+    assert.deepEqual(
       walkGatewayCopy("restore", ["image_ok", "bad_sum", "settled"]),
-    ).toEqual({ state: "damaged", settled: true });
+      { state: "damaged", settled: true },
+    );
   });
 
   it("reports a run that never settled, and an empty one", () => {
-    expect(walkGatewayCopy("backup", ["image_ok", "counted"])).toEqual({
+    assert.deepEqual(walkGatewayCopy("backup", ["image_ok", "counted"]), {
       state: "stopped",
       settled: false,
     });
-    expect(walkGatewayCopy("backup", [])).toEqual({
+    assert.deepEqual(walkGatewayCopy("backup", []), {
       state: "inspecting",
       settled: false,
     });
   });
 
   it("refuses an event the state does not answer, naming the state", () => {
-    expect(() => walkGatewayCopy("restore", ["image_ok", "copy_done"])).toThrow(
-      "gateway restore: the host's script reported copy_done in ready (no-transition)",
-    );
+    assert.throws(() => walkGatewayCopy("restore", ["image_ok", "copy_done"]), {
+      message:
+        /gateway restore: the host's script reported copy_done in ready \(no-transition\)/,
+    });
     // The archive's check comes before the stop: a damaged sum after the count is not legal.
-    expect(() =>
-      walkGatewayCopy("restore", ["image_ok", "counted", "bad_sum"]),
-    ).toThrow("bad_sum in stopped");
+    assert.throws(
+      () => walkGatewayCopy("restore", ["image_ok", "counted", "bad_sum"]),
+      { message: /bad_sum in stopped/ },
+    );
   });
 
   it("refuses a restore's event in a backup", () => {
-    expect(() => walkGatewayCopy("backup", ["image_ok", "bad_sum"])).toThrow(
-      "gateway backup: the host's script reported bad_sum in ready (guard-refused)",
+    assert.throws(() => walkGatewayCopy("backup", ["image_ok", "bad_sum"]), {
+      message:
+        /gateway backup: the host's script reported bad_sum in ready \(guard-refused\)/,
+    });
+    assert.throws(
+      () => walkGatewayCopy("backup", ["image_ok", "counted", "declined"]),
+      { message: /declined in stopped \(guard-refused\)/ },
     );
-    expect(() =>
-      walkGatewayCopy("backup", ["image_ok", "counted", "declined"]),
-    ).toThrow("declined in stopped (guard-refused)");
   });
 
   it("refuses a word that is no event", () => {
-    expect(() => walkGatewayCopy("backup", ["exploded"])).toThrow(
-      "exploded in inspecting (unknown-event)",
-    );
+    assert.throws(() => walkGatewayCopy("backup", ["exploded"]), {
+      message: /exploded in inspecting \(unknown-event\)/,
+    });
   });
 
   it("leaves nothing after settled", () => {
-    expect(() =>
-      walkGatewayCopy("backup", ["missing", "settled", "settled"]),
-    ).toThrow("settled in settled");
+    assert.throws(
+      () => walkGatewayCopy("backup", ["missing", "settled", "settled"]),
+      { message: /settled in settled/ },
+    );
   });
 });

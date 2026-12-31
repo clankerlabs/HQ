@@ -1,5 +1,5 @@
-import { sharedMasker } from "../providers/secrets/mask.js";
-import type { HostSpec } from "../schema/host.js";
+import { sharedMasker } from "../providers/secrets/mask.ts";
+import type { HostSpec } from "../schema/host.ts";
 
 /**
  * The git token of a host with no gateway (an agent's sandbox, a CI runner).

@@ -1,19 +1,18 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { localHost } from "./helpers/specs.ts";
 import {
   machineDown,
   machineDownSteps,
   renderMachineDown,
-} from "../src/host/machine-down.js";
-import type { SshRunner, SshTarget } from "../src/transport/ssh.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import {
-  HostSpecSchema,
-  type HostSpec,
-  type HostSpecInput,
-} from "../src/schema/host.js";
+} from "../src/host/machine-down.ts";
+import type { SshRunner, SshTarget } from "../src/transport/ssh.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
+import { type HostSpec } from "../src/schema/host.ts";
 
 /**
  * `host down` of a host that is this machine: nothing in its stack is a server, so the removal is
@@ -21,20 +20,6 @@ import {
  * container is still provisioned. Found by the live run: the stack removal planned 0 steps and
  * printed "host local is down" with Traefik still running.
  */
-const thisMachine = (over: Record<string, unknown> = {}): HostSpec =>
-  HostSpecSchema.parse({
-    id: "local",
-    namePrefix: "local",
-    machine: { provider: "existing" },
-    runtime: "compose",
-    transport: { provider: "local" },
-    ingress: { provider: "none" },
-    access: { provider: "none" },
-    secrets: { provider: "orchestrator" },
-    state: { backend: "file" },
-    image: { namespace: "localhost/hq" },
-    ...over,
-  } as HostSpecInput);
 
 /**
  * Run the rendered script with a `docker` on PATH that logs its argv. `psOut` is the containers it
@@ -42,7 +27,7 @@ const thisMachine = (over: Record<string, unknown> = {}): HostSpec =>
  * prints that container's label, the two questions that hold on Docker and on Podman alike.
  */
 function runWithFakeDocker(script: string, psOut: string) {
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "machine-down-"));
+  const bin = tempDir("machine-down-");
   const log = path.join(bin, "calls");
   const ps = path.join(bin, "ps");
   fs.writeFileSync(ps, psOut);
@@ -71,14 +56,14 @@ esac
 
 describe("host down on this machine", () => {
   it("lists the services host up started, the gateway first when there is one", () => {
-    expect(machineDownSteps(thisMachine()).map((s) => s[2])).toEqual([
-      "traefik",
-      "traefik-public",
-    ]);
+    assert.deepEqual(
+      machineDownSteps(localHost()).map((s) => s[2]),
+      ["traefik", "traefik-public"],
+    );
   });
 
   it("removes the gateway's tailnet device before the network, and keeps its state", () => {
-    const spec = thisMachine({
+    const spec = localHost({
       ingress: {
         provider: "tailnet",
         tailnet: { domain: "tail1234.ts.net", tag: "tag:dev-env" },
@@ -90,80 +75,82 @@ describe("host down on this machine", () => {
         app: { serve: "host" },
       },
     });
-    expect(machineDownSteps(spec).map((s) => s[2])).toEqual([
-      "gateway",
-      "tailnet-gateway",
-      "traefik",
-      "traefik-public",
-    ]);
+    assert.deepEqual(
+      machineDownSteps(spec).map((s) => s[2]),
+      ["gateway", "tailnet-gateway", "traefik", "traefik-public"],
+    );
     const script = renderMachineDown(spec);
-    expect(script).toContain("tailnet-gateway-state");
-    expect(script).not.toContain("volume rm");
+    assert.ok(script.includes("tailnet-gateway-state"), script);
+    assert.ok(!script.includes("volume rm"), script);
     const r = runWithFakeDocker(script, "");
-    expect(r.status).toBe(0);
+    assert.equal(r.status, 0);
     const calls = r.calls.split("\n");
-    expect(calls).toContain("rm -f tailnet-gateway");
-    expect(calls.indexOf("rm -f tailnet-gateway")).toBeLessThan(
-      calls.indexOf("network rm traefik-public"),
+    assert.ok(calls.includes("rm -f tailnet-gateway"));
+    assert.ok(
+      calls.indexOf("rm -f tailnet-gateway") <
+        calls.indexOf("network rm traefik-public"),
     );
   });
 
   it("does not touch a device on a host that declares none", () => {
-    expect(
-      runWithFakeDocker(renderMachineDown(thisMachine()), "").calls,
-    ).not.toContain("tailnet-gateway");
+    assert.ok(
+      !runWithFakeDocker(renderMachineDown(localHost()), "").calls.includes(
+        "tailnet-gateway",
+      ),
+    );
   });
 
   it("fails when the network cannot be removed, naming who holds it, and says nothing of success", () => {
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "machine-down-net-"));
+    const bin = tempDir("machine-down-net-");
     fs.writeFileSync(
       path.join(bin, "docker"),
       `#!/bin/sh\ncase "$1 $2" in\n  "network rm") exit 1 ;;\n  "network inspect") echo some-container ;;\n  ps) ;;\n  inspect) echo local ;;\nesac\n`,
       { mode: 0o755 },
     );
     const r = spawnSync("bash", ["-s"], {
-      input: renderMachineDown(thisMachine()),
+      input: renderMachineDown(localHost()),
       encoding: "utf8",
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     });
     fs.rmSync(bin, { recursive: true, force: true });
-    expect(r.status).toBe(4);
-    expect(r.stderr).toMatch(/still in use by/);
-    expect(r.stderr).toContain("some-container");
-    expect(r.stdout).not.toMatch(/are stopped/);
+    assert.equal(r.status, 4);
+    assert.match(r.stderr, /still in use by/);
+    assert.ok(r.stderr.includes("some-container"), r.stderr);
+    assert.doesNotMatch(r.stdout, /are stopped/);
   });
 
   it("stops Traefik by its compose project and removes the network", () => {
-    const r = runWithFakeDocker(renderMachineDown(thisMachine()), "");
-    expect(r.status).toBe(0);
-    expect(r.calls).toMatch(/^compose -p local down --remove-orphans$/m);
-    expect(r.calls).toMatch(/^network rm traefik-public$/m);
+    const r = runWithFakeDocker(renderMachineDown(localHost()), "");
+    assert.equal(r.status, 0);
+    assert.match(r.calls, /^compose -p local down --remove-orphans$/m);
+    assert.match(r.calls, /^network rm traefik-public$/m);
   });
 
   it("refuses while a container is still provisioned, naming it, and stops nothing", () => {
-    const dir = machineProvider(thisMachine()).hostDir(thisMachine());
+    const dir = machineProvider(localHost()).hostDir(localHost());
     const r = runWithFakeDocker(
-      renderMachineDown(thisMachine()),
+      renderMachineDown(localHost()),
       `${dir}/containers/alice-hello\talice-hello-app-1\n/elsewhere\tother-1\n`,
     );
-    expect(r.status).toBe(3);
-    expect(r.stderr).toMatch(/container teardown/);
-    expect(r.stderr).toMatch(/alice-hello-app-1/);
-    expect(r.stderr).not.toMatch(/other-1/);
-    expect(r.calls).not.toMatch(/down|network rm/);
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /container teardown/);
+    assert.match(r.stderr, /alice-hello-app-1/);
+    assert.doesNotMatch(r.stderr, /other-1/);
+    assert.doesNotMatch(r.calls, /down|network rm/);
   });
 
   it("reads each container's label with inspect, a question both Docker and Podman answer (ps --format has no .Label on Podman)", () => {
-    const dir = machineProvider(thisMachine()).hostDir(thisMachine());
+    const dir = machineProvider(localHost()).hostDir(localHost());
     const r = runWithFakeDocker(
-      renderMachineDown(thisMachine()),
+      renderMachineDown(localHost()),
       `${dir}/containers/a\ta-app-1\n`,
     );
-    expect(r.calls).toMatch(
+    assert.match(
+      r.calls,
       /^ps -a --filter label=com\.docker\.compose\.project\.working_dir --format \{\{\.Names\}\}$/m,
     );
-    expect(r.calls).toMatch(/^inspect --format .* a-app-1$/m);
-    expect(renderMachineDown(thisMachine())).not.toContain(".Label ");
+    assert.match(r.calls, /^inspect --format .* a-app-1$/m);
+    assert.ok(!renderMachineDown(localHost()).includes(".Label "));
   });
 
   it("runs on this machine with no key, and a dry run runs nothing", async () => {
@@ -172,19 +159,21 @@ describe("host down on this machine", () => {
       run: async (t) => (calls.push(t), ""),
       waitReady: async () => {},
     };
-    await machineDown(thisMachine(), { ssh, log: () => {} }, { dryRun: true });
-    expect(calls).toHaveLength(0);
-    await machineDown(thisMachine(), { ssh, log: () => {} });
-    expect(calls).toEqual([
-      expect.objectContaining({ transport: "local", privateKey: "" }),
-    ]);
+    await machineDown(localHost(), { ssh, log: () => {} }, { dryRun: true });
+    assert.equal(calls.length, 0);
+    await machineDown(localHost(), { ssh, log: () => {} });
+    assert.equal(calls.length, 1);
+    assertParts(calls[0]!, {
+      transport: "local",
+      privateKey: "",
+    });
   });
 });
 
 /** A person's own server over ssh: the engine does not delete it, so it must leave nothing serving on it. */
 describe("host down on a person's own server", () => {
   const ownServer = (over: Record<string, unknown> = {}): HostSpec =>
-    thisMachine({
+    localHost({
       id: "srv",
       namePrefix: "srv",
       transport: {
@@ -207,29 +196,31 @@ describe("host down on a person's own server", () => {
       script.replace("DIR='/opt/factory'", "DIR='/nonexistent'"),
       "",
     );
-    expect(r.status).toBe(0);
-    expect(r.calls).toMatch(/^compose -p local down --remove-orphans$/m);
-    expect(script).toContain("DIR='/opt/factory'");
-    expect(script).toMatch(
+    assert.equal(r.status, 0);
+    assert.match(r.calls, /^compose -p local down --remove-orphans$/m);
+    assert.ok(script.includes("DIR='/opt/factory'"), script);
+    assert.match(
+      script,
       /^rm -rf "\$DIR\/gateway-secrets" "\$DIR\/gateway\.env"/m,
     );
-    expect(script).not.toMatch(/volume rm|--volumes| -v\b/);
+    assert.doesNotMatch(script, /volume rm|--volumes| -v\b/);
   });
 
   it("stops what faces the internet, by the ingress the spec names, and touches no other container", () => {
     const steps = (spec: HostSpec) => machineDownSteps(spec).map((s) => s[2]);
-    expect(steps(ownServer())).toEqual(["traefik", "traefik-public"]);
-    expect(renderMachineDown(ownServer())).not.toMatch(
+    assert.deepEqual(steps(ownServer()), ["traefik", "traefik-public"]);
+    assert.doesNotMatch(
+      renderMachineDown(ownServer()),
       /docker rm -f (caddy|cloudflared)/,
     );
     const caddy = ownServer({
       ingress: { provider: "caddy-direct", tls: { email: "ops@example.com" } },
     });
-    expect(steps(caddy)[0]).toBe("caddy");
-    expect(renderMachineDown(caddy)).toContain("docker rm -f caddy ");
+    assert.equal(steps(caddy)[0], "caddy");
+    assert.ok(renderMachineDown(caddy).includes("docker rm -f caddy "));
   });
 
   it("this machine keeps its folder as it was", () => {
-    expect(renderMachineDown(thisMachine())).not.toContain("gateway-secrets");
+    assert.ok(!renderMachineDown(localHost()).includes("gateway-secrets"));
   });
 });

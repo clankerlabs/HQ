@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ReplicaDeclaration } from "../replicator-config.js";
-import { renderTemplate } from "../init.js";
-import { templatePath, type StandardLike } from "./load.js";
+import type { ReplicaDeclaration } from "../replicator/targets.ts";
+import { renderTemplate } from "../init/init.ts";
+import { templatePath, type StandardLike } from "./load.ts";
 
 /**
  * The replicas pipeline of the `repo` standard: `replicas.yml`, rendered ONLY for a repository whose

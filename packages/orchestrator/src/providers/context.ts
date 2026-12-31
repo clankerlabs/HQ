@@ -1,5 +1,5 @@
-import type { HostSpec } from "../schema/host.js";
-import { cloudNames, logicalNames, type LogicalNames } from "../host/layout.js";
+import type { HostSpec } from "../schema/host.ts";
+import { cloudNames, logicalNames, type LogicalNames } from "../host/layout.ts";
 
 /**
  * What every Pulumi-side provider receives. Built once by `program.ts`
@@ -20,7 +20,7 @@ export interface ProgramOptions {
   /**
    * `host up`'s FIRST apply on a host that is not yet on the tailnet: open
    * TCP/22 publicly for the one converge that joins it, then apply again
-   * without this flag so the firewall closes (host/engine.ts `hostUp`).
+   * without this flag so the firewall closes (host/up.ts `hostUp`).
    * Never set by `host converge`, never persisted: the committed spec is the
    * closed state.
    */
@@ -46,7 +46,7 @@ export interface ProviderContext {
   zoneIds: Readonly<Record<string, string>>;
   options: ProgramOptions;
   /** The owner's own DNS provider module, already loaded (`dns.provider: custom`, providers/custom.ts). */
-  custom?: Partial<Record<"dns", import("../index.js").HostProvider>>;
+  custom?: Partial<Record<"dns", import("../index.ts").HostProvider>>;
   /**
    * The machine a program handed over (`machine.provider: exec`), as the runner asked for it before the
    * program ran; absent while the program holds none (a preview, a removal).

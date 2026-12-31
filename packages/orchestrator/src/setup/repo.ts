@@ -1,44 +1,44 @@
-import { repositoryFromRemote } from "../replicator-config.js";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { FleetTarget } from "../fleet/list.js";
-import { initDevcontainer } from "../init-devcontainer.js";
-import { checkoutRelease, type EngineRelease } from "../engine-pin.js";
-import { slugOf } from "../init.js";
-import { REPLICA, replicaRoot } from "../replica.js";
-import { devcontainerIn, devcontainersIn } from "../devcontainer/find.js";
+import { sha256 } from "../shared/values.ts";
+import { repositoryFromRemote } from "../replicator/targets.ts";
+import type { FleetTarget } from "../fleet/list.ts";
+import { initDevcontainer } from "../init/init-devcontainer.ts";
+import { checkoutRelease, type EngineRelease } from "../replica/engine-pin.ts";
+import { slugOf } from "../init/init.ts";
+import { REPLICA, replicaRoot } from "../replica/replica.ts";
+import { devcontainerIn, devcontainersIn } from "../devcontainer/find.ts";
 import {
   buildInPlaceModel,
   type InPlaceModel,
-} from "../runtime/in-place/model.js";
+} from "../runtime/in-place/model.ts";
 import {
   renderSetupScript,
   STARTER_SCRIPT,
-} from "../runtime/in-place/render.js";
+} from "../runtime/in-place/render.ts";
 import {
   DEFAULT_DEVCONTAINER_PATH,
   normaliseRepoUrl,
-} from "../schema/fleet.js";
+} from "../schema/fleet.ts";
 import {
   emit,
   flagString,
   flagValues,
   UsageError,
   type VerbContext,
-} from "../verb-io.js";
-import { CHECK_FILE, isOurCheck, renderCheck } from "./repo-check.js";
-import { openPullRequest } from "./repo-pull-request.js";
+} from "../commands/context.ts";
+import { CHECK_FILE, isOurCheck, renderCheck } from "./repo-check.ts";
+import { openPullRequest } from "./repo-pull-request.ts";
 import {
   isOurScript,
   isShort,
   readMade,
   renderShortScript,
   servesShortScript,
-  sha256,
   withMade,
   type Made,
-} from "./repo-script.js";
+} from "./repo-script.ts";
 
 /**
  * `setup repo [<folder>] [--write]`: ONE repository set up for a cloud agent's sandbox, with no HQ, no

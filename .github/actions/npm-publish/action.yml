@@ -140,6 +140,6 @@ runs:
         if [ -n "$REPOSITORY" ]; then args+=(--repository "$REPOSITORY"); fi
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
         status=0
-        node "${FACTORY_ROOT:-.factory}/scripts/publish-cli.mjs" "${args[@]}" || status=$?
+        node "${FACTORY_ROOT:-.factory}/scripts/publish-cli.ts" "${args[@]}" || status=$?
         rm -rf "$TOKEN_DIR"
         exit "$status"

@@ -5,7 +5,7 @@ import {
   memberName,
   normaliseRepoUrl,
   type Fleet,
-} from "../schema/fleet.js";
+} from "../schema/fleet.ts";
 import {
   entryDir,
   gitRead,
@@ -15,13 +15,13 @@ import {
   resolveHq,
   type GitRead,
   type HQ,
-} from "./hq.js";
-import { agentDirectories, resolveLayout, type LayoutInput } from "./layout.js";
-import { parseFleetText } from "./read.js";
-import { readDevcontainer } from "../devcontainer/read.js";
-import { credentialsOf } from "../runtime/in-place/credentials.js";
-import type { FleetList, FleetListRow } from "../schema/fleet-list.js";
-import { teamOf } from "./team.js";
+} from "./hq.ts";
+import { agentDirectories, resolveLayout, type LayoutInput } from "./layout.ts";
+import { parseFleetText } from "./read.ts";
+import { readDevcontainer } from "../devcontainer/read.ts";
+import { credentialsOf } from "../runtime/in-place/credentials.ts";
+import type { FleetList, FleetListRow } from "../schema/fleet-list.ts";
+import { teamOf } from "./team.ts";
 
 /**
  * `orchestrator fleet list`: the repositories of the fleet file as the HQ

@@ -1,26 +1,27 @@
 // The gate refuses each planted violation, naming its rule, and accepts a clean copy (break-then-fix).
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { check, verify } from "./engine";
-import { fixtureSource } from "./fixture-source";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import * as check from "../../src/replicator/lib/check.ts";
+import * as verify from "../../../../scripts/verify.ts";
+import { fixtureSource } from "./fixture-source.ts";
 
 const { checkCopy, runSteps } = check;
 const { plan } = verify;
 
 const SHA = "a".repeat(40);
 function copy(files = {}) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-check-"));
+  const dir = tempDir("cn-check-");
   const all = {
     ".replica/source.json": JSON.stringify({
       source: { tag: "v1.0.0" },
@@ -210,7 +211,7 @@ test("a link is carried when it stays inside the copy; one that leaves it, or da
       [],
       "the skills link is not a file of this deployment",
     );
-    const outside = mkdtempSync(path.join(os.tmpdir(), "cn-check-out-"));
+    const outside = tempDir("cn-check-out-");
     symlinkSync(outside, path.join(dir, "elsewhere"));
     symlinkSync("../nothing", path.join(dir, ".claude/dangling"));
     assert.deepEqual(
@@ -294,13 +295,13 @@ test("the settings and hooks of this deployment's agent folder stay out; the fol
 
 /** A tree with the folders of a copy (no site; the landing page app is there) and their installs in place. */
 function copyTree() {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-run-"));
+  const dir = tempDir("cn-run-");
   for (const d of [
     "apps/gateway",
     "apps/client",
     "apps/hqrepo",
     "packages/coordinator",
-    "packages/orchestrator/deploy",
+    "packages/orchestrator",
   ]) {
     mkdirSync(path.join(dir, d, "node_modules"), { recursive: true });
   }
@@ -316,7 +317,7 @@ test("--run runs what the copy's own `pnpm run verify` runs, beside the installs
     const verifies = plan(null, true, dir)
       .filter((s) => s.run)
       .flatMap((s) => s.cmds)
-      .filter(([, args]) => args[0] !== "scripts/audit.mjs")
+      .filter(([, args]) => args[0] !== "scripts/audit.ts")
       .map(([cmd, args, d]) => line(d ?? ".", cmd, args));
     const runs = runSteps(dir)
       .filter(([, , args]) => !isInstall(args))
@@ -330,12 +331,12 @@ test("--run runs what the copy's own `pnpm run verify` runs, beside the installs
       "pnpm run lint",
       "pnpm run knip",
       "pnpm run check:format",
-      "pnpm run schema:check",
+      "pnpm run check:schema",
       "apps/gateway: pnpm test",
       "apps/client: pnpm test",
       "apps/hqrepo: pnpm run knip",
       "apps/hqrepo: pnpm run verify",
-      "packages/coordinator: node --test --test-concurrency=4 test/**/*.test.mjs",
+      "packages/coordinator: node --test --test-concurrency=4 test/**/*.test.ts",
     ])
       assert.ok(runs.includes(want), `--run lacks: ${want}`);
     // Each unit that has its own lockfile is installed before it is checked.
@@ -368,12 +369,12 @@ test("--run refuses a copy that lacks a part it is meant to check", () => {
 
 test("--checked-tree leaves the copy's own checks out for that very tree and no other, never the gate", () => {
   const dir = copy({ ".gitignore": "ignored\n", ignored: "still counted\n" });
-  const out = path.join(mkdtempSync(path.join(os.tmpdir(), "cn-tree-")), "id");
+  const out = path.join(tempDir("cn-tree-"), "id");
   const cli = (...args: string[]) => {
     const r = spawnSync(
       process.execPath,
       [
-        path.resolve(__dirname, "../../replicator/check.mjs"),
+        path.resolve(import.meta.dirname, "../../src/replicator/check.ts"),
         dir,
         "--source",
         SOURCE,
@@ -384,14 +385,14 @@ test("--checked-tree leaves the copy's own checks out for that very tree and no 
     return { status: r.status, text: r.stdout + r.stderr };
   };
   try {
-    expect(cli("--write-tree", out).status).toBe(0);
+    assert.equal(cli("--write-tree", out).status, 0);
     const tree = readFileSync(out, "utf8").trim();
-    expect(tree).toMatch(/^[0-9a-f]{40}$/);
+    assert.match(tree, /^[0-9a-f]{40}$/);
 
     const same = cli("--run", "--checked-tree", tree);
-    expect(same).toMatchObject({ status: 0 });
-    expect(same.text).toContain("static gate passed");
-    expect(same.text).toContain("already passed its own checks");
+    assertParts(same, { status: 0 });
+    assert.ok(same.text.includes("static gate passed"), same.text);
+    assert.ok(same.text.includes("already passed its own checks"), same.text);
 
     // Any other tree is checked: this small copy has none of the parts the checks need, and that is an error.
     for (const change of [
@@ -403,15 +404,17 @@ test("--checked-tree leaves the copy's own checks out for that very tree and no 
     ]) {
       change();
       const other = cli("--run", "--checked-tree", tree);
-      expect(other.status).not.toBe(0);
-      expect(other.text).toMatch(/the copy has no /);
+      assert.notEqual(other.status, 0);
+      assert.match(other.text, /the copy has no /);
     }
     chmodSync(path.join(dir, "README.md"), 0o644);
     writeFileSync(path.join(dir, "leak.md"), "see initech/CoreKit\n");
-    expect(cli("--run", "--checked-tree", tree).text).toContain(
-      "nothing is published",
+    assert.ok(
+      cli("--run", "--checked-tree", tree).text.includes(
+        "nothing is published",
+      ),
     );
-    expect(cli("--run", "--checked-tree", "main").status).not.toBe(0);
+    assert.notEqual(cli("--run", "--checked-tree", "main").status, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(path.dirname(out), { recursive: true, force: true });

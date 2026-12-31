@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * One rollout of the gateway release on a host, as the converge script runs it
@@ -23,7 +23,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  * `hasPrevious` (the guard's context) is true when a previous release's files are kept AND its
  * image is still on the host.
  */
-export const gatewayRollout = defineLifecycle<
+export const gatewayRolloutLifecycle = defineLifecycle<
   | "current"
   | "staged"
   | "rolling"

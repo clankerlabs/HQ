@@ -18,7 +18,7 @@
 import { authStore } from "../auth/client.ts";
 import { AuthError } from "../auth/errors.ts";
 import { isPerson, type Principal, requirePerson } from "../auth/principal.ts";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import {
   base64url,
   concat,
@@ -27,6 +27,7 @@ import {
   sha256,
   unbase64Text,
   utf8,
+  base64urlJson,
 } from "../shared/encoding.ts";
 import { errorAnswer, fail, json } from "../shared/http.ts";
 import { at, parseJson, readObject, string } from "../shared/json.ts";
@@ -108,12 +109,9 @@ function signingKey(env: Settings): Promise<SigningKey> {
   return kept.key;
 }
 
-const encoded = (value: object): string =>
-  base64url(utf8(JSON.stringify(value)));
-
 async function idToken(env: Settings, claims: object): Promise<string> {
   const { privateKey, jwk } = await signingKey(env);
-  const head = `${encoded({ alg: "EdDSA", typ: "JWT", kid: jwk.kid })}.${encoded(claims)}`;
+  const head = `${base64urlJson({ alg: "EdDSA", typ: "JWT", kid: jwk.kid })}.${base64urlJson(claims)}`;
   return `${head}.${base64url(await crypto.subtle.sign("Ed25519", privateKey, utf8(head)))}`;
 }
 
@@ -213,7 +211,7 @@ export async function signInCode(
       "bad_request",
       "the sign-in request is not a code request with PKCE S256",
     );
-  const details = encoded({
+  const details = base64urlJson({
     challenge: value("code_challenge"),
     nonce: value("nonce"),
   });

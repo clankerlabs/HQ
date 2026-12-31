@@ -1,15 +1,17 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * The one engine run that needs the network: `plan host` installs the infrastructure providers
  * (a download from their release host) before it plans. `pnpm test` runs with no network but loopback
  * (scripts/loopback.sh), so this file is in the network lane (`*.net.test.ts`, `pnpm run test:net`).
  */
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hq-root-"));
+const tmp = () => tempDir("hq-root-");
 const BIN = path.join(
   REPO_ROOT,
   "packages",
@@ -56,14 +58,15 @@ describe("orchestrator in the `.hq/` folder of a repository (network)", () => {
     fs.copyFileSync(EXAMPLE, path.join(hq, ".hq", "hosts", "mine.yml"));
 
     const early = orchestrator(hq, ["plan", "host", "mine"], config);
-    expect(early.status).toBe(1);
-    expect(early.stderr).not.toMatch(/not found/);
-    expect(early.stderr).toMatch(
+    assert.equal(early.status, 1);
+    assert.doesNotMatch(early.stderr, /not found/);
+    assert.match(
+      early.stderr,
       /machine\.provider is existing, so the root key/,
     );
-    expect(early.stderr).toMatch(/hq secrets set hostSshPrivateKey/);
+    assert.match(early.stderr, /hq secrets set hostSshPrivateKey/);
     // The state a person fixes is an error line, not a stack.
-    expect(early.stderr).not.toMatch(/\n\s+at /);
+    assert.doesNotMatch(early.stderr, /\n\s+at /);
 
     for (const name of ["hostSshPrivateKey", "hostSshPublicKey"]) {
       const set = orchestrator(
@@ -72,11 +75,11 @@ describe("orchestrator in the `.hq/` folder of a repository (network)", () => {
         config,
         `${name}-value\n`,
       );
-      expect(set.status).toBe(0);
+      assert.equal(set.status, 0);
     }
     const plan = orchestrator(hq, ["plan", "host", "mine"], config);
-    expect(plan.stderr).toBe("");
-    expect(plan.stdout).toMatch(/planned step/);
-    expect(plan.status).toBe(0);
-  }, 240000);
+    assert.equal(plan.stderr, "");
+    assert.match(plan.stdout, /planned step/);
+    assert.equal(plan.status, 0);
+  });
 });

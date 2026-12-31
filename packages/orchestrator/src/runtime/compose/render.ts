@@ -1,10 +1,10 @@
-import { ownHosts } from "./own-hosts.js";
+import { ownHosts } from "./own-hosts.ts";
 import * as yaml from "yaml";
 import {
   FRONT_LABEL,
   FRONT_NETWORK,
   frontNetwork,
-} from "../../container/front-network.js";
+} from "../../container/front-network.ts";
 import type {
   ContainerNetwork,
   EnvValue,
@@ -12,12 +12,12 @@ import type {
   PodModel,
   PodMount,
   PodNetwork,
-} from "../../pod/model.js";
+} from "../../pod/model.ts";
 import {
   SINGLE_CONTAINER_SERVICE,
   s3Containers,
   s3RootCredentialEnv,
-} from "../../pod/build.js";
+} from "../../pod/build.ts";
 
 /**
  * THE COMPOSE RUNTIME's renderer: the portable pod model (`pod/model.ts`) as a Compose

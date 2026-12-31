@@ -1,21 +1,21 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { STDIN_DRAINING_DOCKER } from "../helpers/docker-stub.js";
-import {
-  provisionPod,
-  syncPod,
-  teardownPod,
-  type PodRecord,
-} from "../../src/container/lifecycle.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { STDIN_DRAINING_DOCKER } from "../helpers/docker-stub.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { syncPod } from "../../src/container/pod-sync.ts";
+import { teardownPod } from "../../src/container/pod-teardown.ts";
+import { type PodRecord } from "../../src/container/pod-record.ts";
 import {
   containerFake,
   findScript,
   heredocFile,
   podInputFor,
   podRecordFixture,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * The DNS names a pod owes are written into its record BEFORE
@@ -91,10 +91,11 @@ describe("a provision writes the names it drops into the record before it calls 
             : undefined,
       ],
     });
-    await expect(provisionPod(podInputFor(f), f.deps)).rejects.toThrow();
+    await assert.rejects(provisionPod(podInputFor(f), f.deps));
     // The members' provision hooks call the pod's own public names at boot, so a name that
     // cannot be added is a failed provision before compose, not a pod that boots without it.
-    expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-selected=")),
       false,
     );
   });
@@ -105,15 +106,16 @@ describe("a provision writes the names it drops into the record before it calls 
       records: TAGGED,
       extraRoutes: [DNS_DOWN],
     });
-    await expect(provisionPod(podInputFor(f), f.deps)).rejects.toThrow();
+    await assert.rejects(provisionPod(podInputFor(f), f.deps));
     // The crash window: the script ran, DNS did not take it.
     const script = findScript(f, "pod-selected=");
     const owed = installedRecord(script);
-    expect(owed.pod.dns?.pendingPrune).toEqual([OLD]);
+    assert.deepEqual(owed.pod.dns?.pendingPrune, [OLD]);
     // Nothing cleared it: no patch ran.
-    expect(
+    assert.equal(
       f.sshScripts.some((s) => s.script.includes("pod-record-patched=1")),
-    ).toBe(false);
+      false,
+    );
   });
 
   it("the next run finishes it: the departed name is removed and the record stops owing it", async () => {
@@ -123,21 +125,23 @@ describe("a provision writes the names it drops into the record before it calls 
       records: TAGGED,
       extraRoutes: [DNS_DOWN],
     });
-    await expect(
-      provisionPod(podInputFor(crashed), crashed.deps),
-    ).rejects.toThrow();
+    await assert.rejects(provisionPod(podInputFor(crashed), crashed.deps));
     const left = installedRecord(findScript(crashed, "pod-selected="));
 
     const next = await containerFake({ hostRecord: left, records: TAGGED });
     await provisionPod(podInputFor(next), next.deps);
-    expect(calls(next, "DELETE").map((c) => c.url.split("/").pop())).toEqual([
-      "old",
-    ]);
+    assert.deepEqual(
+      calls(next, "DELETE").map((c) => c.url.split("/").pop()),
+      ["old"],
+    );
     const patch = next.sshScripts.find((s) =>
       s.script.includes("pod-record-patched=1"),
     )!;
-    expect(patch.script).toContain("del(.pod.dns.pendingPrune)");
-    expect(patch.script).toContain('"published"');
+    assert.ok(
+      patch.script.includes("del(.pod.dns.pendingPrune)"),
+      patch.script,
+    );
+    assert.ok(patch.script.includes('"published"'), patch.script);
   });
 
   it("a provision that drops nothing writes no `dns` into a record that had none, and runs no patch", async () => {
@@ -145,12 +149,14 @@ describe("a provision writes the names it drops into the record before it calls 
       hostRecord: await podRecordFixture(),
     });
     await provisionPod(podInputFor(f), f.deps);
-    expect(installedRecord(findScript(f, "pod-selected=")).pod.dns).toBe(
+    assert.equal(
+      installedRecord(findScript(f, "pod-selected=")).pod.dns,
       undefined,
     );
-    expect(
+    assert.equal(
       f.sshScripts.some((s) => s.script.includes("pod-record-patched=1")),
-    ).toBe(false);
+      false,
+    );
   });
 });
 
@@ -164,12 +170,14 @@ describe("sync finishes what an earlier run owed", () => {
     });
     const f = await containerFake({ hostRecord: owing, records: TAGGED });
     await syncPod(podInputFor(f), f.deps);
-    expect(calls(f, "DELETE").map((c) => c.url.split("/").pop())).toEqual([
-      "old",
-    ]);
-    expect(
+    assert.deepEqual(
+      calls(f, "DELETE").map((c) => c.url.split("/").pop()),
+      ["old"],
+    );
+    assert.equal(
       f.sshScripts.some((s) => s.script.includes("del(.pod.dns.pendingPrune)")),
-    ).toBe(true);
+      true,
+    );
   });
 });
 
@@ -181,15 +189,22 @@ describe("a teardown whose DNS removal fails leaves the pod owing its names", ()
       records: TAGGED,
       extraRoutes: [DNS_DOWN],
     });
-    await expect(teardownPod(podInputFor(f), f.deps)).rejects.toThrow();
+    await assert.rejects(teardownPod(podInputFor(f), f.deps));
     const script = findScript(f, "down --remove-orphans");
     // The names are written into the record by the script, under the flock, before DNS.
-    expect(script).toContain(".pod.dns.pendingPrune");
-    expect(script).toContain(
-      JSON.stringify(["dev-alice.acme.example", "docs-dev-alice.acme.example"]),
+    assert.ok(script.includes(".pod.dns.pendingPrune"), script);
+    assert.ok(
+      script.includes(
+        JSON.stringify([
+          "dev-alice.acme.example",
+          "docs-dev-alice.acme.example",
+        ]),
+      ),
+      script,
     );
     // The record was NOT removed: the finish script never ran.
-    expect(f.sshScripts.some((s) => s.script.includes("pod-removed=1"))).toBe(
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-removed=1")),
       false,
     );
 
@@ -204,10 +219,12 @@ describe("a teardown whose DNS removal fails leaves the pod owing its names", ()
     };
     const next = await containerFake({ hostRecord: tomb, records: TAGGED });
     await teardownPod(podInputFor(next), next.deps);
-    expect(calls(next, "DELETE").map((c) => c.url.split("/").pop())).toContain(
-      "old",
+    assert.ok(
+      calls(next, "DELETE")
+        .map((c) => c.url.split("/").pop())
+        .includes("old"),
     );
-    expect(next.sshScripts.at(-1)!.script).toContain("pod-removed=1");
+    assert.ok(next.sshScripts.at(-1)!.script.includes("pod-removed=1"));
   });
 });
 
@@ -221,7 +238,7 @@ describe("the tombstone's pending set, executed", () => {
     const f = await containerFake({ hostRecord: record, records: TAGGED });
     await teardownPod(podInputFor(f), f.deps);
     const script = findScript(f, "down --remove-orphans");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-dns-down-"));
+    const dir = tempDir("pod-dns-down-");
     try {
       const root = path.join(dir, "opt", "factory");
       const live = path.join(root, "containers", "dev-alice");
@@ -244,12 +261,13 @@ describe("the tombstone's pending set, executed", () => {
           env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
         },
       );
-      expect(r.status).toBe(0);
+      assert.equal(r.status, 0);
       const tomb = JSON.parse(
         fs.readFileSync(path.join(live, "container.json"), "utf8"),
       ) as PodRecord;
-      expect(tomb.phase).toBe("tearing-down");
-      expect(tomb.pod.dns?.pendingPrune).toEqual(
+      assert.equal(tomb.phase, "tearing-down");
+      assert.deepEqual(
+        tomb.pod.dns?.pendingPrune,
         [
           "dev-alice.acme.example",
           "docs-dev-alice.acme.example",

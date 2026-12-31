@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
+
 import { parse } from "yaml";
-import { run, type Io } from "../src/cli.js";
-import { renderCheck } from "../src/setup/repo-check.js";
-import { renderShortScript } from "../src/setup/repo-script.js";
+import { run, type Io } from "../src/cli.ts";
+import { renderCheck } from "../src/setup/repo-check.ts";
+import { renderShortScript } from "../src/setup/repo-script.ts";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * What a maintainer sees when a repository takes HQ in and lets it go: the short script and its one pinned
@@ -43,7 +45,7 @@ const tree = () =>
   sh("git", ["ls-files", "--cached", "--others"]).split("\n").sort();
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "setup-repo-adopt-"));
+  tmp = tempDir("setup-repo-adopt-");
   dir = path.join(tmp, "shop");
   env = {
     ...process.env,
@@ -71,34 +73,27 @@ afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 async function setup(...args: string[]) {
   const out: string[] = [];
   const io: Io = { out: (s) => out.push(s), err: (s) => out.push(s), env };
-  // The verb's own git reads `origin` with this process's environment.
-  const before = { ...process.env };
-  Object.assign(process.env, env);
-  try {
-    const code = await run(["setup", "repo", dir, ...args], io);
-    return { code, text: out.join("\n") };
-  } finally {
-    for (const k of Object.keys(env))
-      if (before[k] === undefined) delete process.env[k];
-      else process.env[k] = before[k];
-  }
+  const code = await run(["setup", "repo", dir, ...args], io);
+  return { code, text: out.join("\n") };
 }
 
 describe("--remove", () => {
   it("after a setup, leaves the repository as it was", async () => {
     const before = tree();
-    expect((await setup("--write", "--script", "whole")).code).toBe(0);
-    expect([CONTAINER, SCRIPT, SETTINGS, CHECK].map(has)).toEqual(
+    assert.equal((await setup("--write", "--script", "whole")).code, 0);
+    assert.deepEqual(
+      [CONTAINER, SCRIPT, SETTINGS, CHECK].map(has),
       Array(4).fill(true),
     );
     const shown = await setup("--remove");
-    expect(shown.text).toMatch(/nothing was removed yet/);
-    expect(has(SCRIPT)).toBe(true);
-    expect((await setup("--remove", "--write")).code).toBe(0);
-    expect(tree()).toEqual(before);
+    assert.match(shown.text, /nothing was removed yet/);
+    assert.equal(has(SCRIPT), true);
+    assert.equal((await setup("--remove", "--write")).code, 0);
+    assert.deepEqual(tree(), before);
     for (const d of [".devcontainer", ".claude", ".github"])
-      expect([d, has(d)]).toEqual([d, false]);
-    expect((await setup("--remove", "--write")).text).toMatch(
+      assert.deepEqual([d, has(d)], [d, false]);
+    assert.match(
+      (await setup("--remove", "--write")).text,
       /nothing of HQ's to remove/,
     );
   });
@@ -112,22 +107,22 @@ describe("--remove", () => {
     // A later run keeps the record of what was made.
     await setup("--write");
     const r = await setup("--remove", "--write");
-    expect(r.text).toMatch(/keep +\S+devcontainer\.json +it was edited/);
-    expect(get(CONTAINER)).toContain("// ours now");
-    expect(get(SETTINGS)).toBe(mine);
-    expect(get(".gitignore")).toBe("dist\n");
-    expect([SCRIPT, CHECK].map(has)).toEqual([false, false]);
+    assert.match(r.text, /keep +\S+devcontainer\.json +it was edited/);
+    assert.ok(get(CONTAINER).includes("// ours now"));
+    assert.equal(get(SETTINGS), mine);
+    assert.equal(get(".gitignore"), "dist\n");
+    assert.deepEqual([SCRIPT, CHECK].map(has), [false, false]);
   });
 
   it("never touches a dev-container file or a script it did not write", async () => {
     put(CONTAINER, "{}\n");
     await setup("--write", "--script", "whole");
     await setup("--remove", "--write");
-    expect(get(CONTAINER)).toBe("{}\n");
+    assert.equal(get(CONTAINER), "{}\n");
     put(SCRIPT, "#!/bin/sh\necho mine\n");
     const r = await setup("--remove", "--write");
-    expect(r.text).toMatch(/it is not the script HQ wrote/);
-    expect(has(SCRIPT)).toBe(true);
+    assert.match(r.text, /it is not the script HQ wrote/);
+    assert.equal(has(SCRIPT), true);
   });
 
   it("keeps git ignoring an env file that is still there", async () => {
@@ -135,27 +130,30 @@ describe("--remove", () => {
     const line = get(".gitignore").trim();
     put(line, "DATABASE_URL='x'\n");
     const r = await setup("--remove", "--write");
-    expect(get(".gitignore")).toBe(`${line}\n`);
-    expect(r.text).toMatch(/delete the file, then its line/);
+    assert.equal(get(".gitignore"), `${line}\n`);
+    assert.match(r.text, /delete the file, then its line/);
   });
 });
 
 describe("the check", () => {
   it("is a workflow that can only read, runs the script, and is left out with --no-check", async () => {
     await setup("--write", "--script", "whole", "--no-check");
-    expect(has(CHECK)).toBe(false);
+    assert.equal(has(CHECK), false);
     await setup("--write");
     const flow = parse(get(CHECK));
-    expect(flow.permissions).toEqual({ contents: "read" });
-    expect(flow.on.pull_request.paths).toEqual([
+    assert.deepEqual(flow.permissions, { contents: "read" });
+    assert.deepEqual(flow.on.pull_request.paths, [
       ".devcontainer/**",
       CHECK,
       "package-lock.json",
     ]);
     const steps = flow.jobs.setup.steps as { uses?: string; run?: string }[];
     for (const s of steps.filter((x) => x.uses))
-      expect(s.uses).toMatch(/@[0-9a-f]{40}$/);
-    expect(steps.some((s) => s.run === `bash ${SCRIPT}`)).toBe(true);
+      assert.match(s.uses!, /@[0-9a-f]{40}$/);
+    assert.equal(
+      steps.some((s) => s.run === `bash ${SCRIPT}`),
+      true,
+    );
   });
 
   it("with secrets: reads them by name, and does not run for a fork, which gets none", () => {
@@ -166,19 +164,19 @@ describe("the check", () => {
         secrets: ["STRIPE_KEY"],
       }),
     );
-    expect(flow.jobs.setup.if).toMatch(/fork != true/);
+    assert.match(flow.jobs.setup.if, /fork != true/);
     const set = flow.jobs.setup.steps.filter((s: { env?: unknown }) => s.env);
-    expect(set).toHaveLength(2);
-    expect(set[0].env).toEqual({ STRIPE_KEY: "${{ secrets.STRIPE_KEY }}" });
+    assert.equal(set.length, 2);
+    assert.deepEqual(set[0].env, { STRIPE_KEY: "${{ secrets.STRIPE_KEY }}" });
   });
 
   it("another workflow of that name is left alone", async () => {
     put(CHECK, "name: mine\n");
     const r = await setup("--write", "--script", "whole");
-    expect(get(CHECK)).toBe("name: mine\n");
-    expect(r.text).toMatch(/is not HQ's/);
+    assert.equal(get(CHECK), "name: mine\n");
+    assert.match(r.text, /is not HQ's/);
     await setup("--remove", "--write");
-    expect(get(CHECK)).toBe("name: mine\n");
+    assert.equal(get(CHECK), "name: mine\n");
   });
 });
 
@@ -218,9 +216,15 @@ console.log('echo "args: $*"; echo "root: $(cd "$(dirname "$0")/.." && pwd -P)";
       devcontainer: ".devcontainer.json",
       made: {},
     });
-    expect(script).toContain('sha256sum < "$repo/.devcontainer.json"');
-    expect(script).toContain("--devcontainer .devcontainer.json --print");
-    expect(short("0".repeat(40))).not.toContain("--devcontainer");
+    assert.ok(
+      script.includes('sha256sum < "$repo/.devcontainer.json"'),
+      script,
+    );
+    assert.ok(
+      script.includes("--devcontainer .devcontainer.json --print"),
+      script,
+    );
+    assert.ok(!short("0".repeat(40)).includes("--devcontainer"));
   });
   const runScript = (...args: string[]) =>
     spawnSync("bash", [SCRIPT, ...args], {
@@ -236,39 +240,49 @@ console.log('echo "args: $*"; echo "root: $(cd "$(dirname "$0")/.." && pwd -P)";
 
   it("is short enough to read", () => {
     const lines = short("a".repeat(40)).split("\n");
-    expect(lines.length).toBeLessThan(75);
-    expect(Math.max(...lines.map((l) => l.length))).toBeLessThan(180);
+    assert.ok(lines.length < 75);
+    assert.ok(Math.max(...lines.map((l) => l.length)) < 180);
   });
 
   it("gets the commit it names, once, and hands the words on; a changed dev-container file is read again", () => {
     const commit = engine();
     put(SCRIPT, short(commit));
     const first = runScript("--in", "shop", "make test");
-    expect([first.status, first.stderr]).toEqual([0, ""]);
-    expect(first.stdout).toContain("args: --in shop make test\n");
-    expect(first.stdout).toContain(`root: ${fs.realpathSync(dir)}\n`);
-    expect(first.stdout).toContain(
-      `setup repo ${fs.realpathSync(dir)} --name shop --print`,
+    assert.deepEqual([first.status, first.stderr], [0, ""]);
+    assert.ok(
+      first.stdout.includes("args: --in shop make test\n"),
+      first.stdout,
     );
-    expect(sh("git", ["rev-parse", "HEAD"], `${tmp}/state/hq-${commit}`)).toBe(
+    assert.ok(
+      first.stdout.includes(`root: ${fs.realpathSync(dir)}\n`),
+      first.stdout,
+    );
+    assert.ok(
+      first.stdout.includes(
+        `setup repo ${fs.realpathSync(dir)} --name shop --print`,
+      ),
+      first.stdout,
+    );
+    assert.equal(
+      sh("git", ["rev-parse", "HEAD"], `${tmp}/state/hq-${commit}`),
       commit,
     );
-    expect(runScript().status).toBe(0);
+    assert.equal(runScript().status, 0);
     const count = (f: string) => fs.readFileSync(`${tmp}/${f}`, "utf8");
-    expect(count("installs")).toMatch(/^pnpm install .*--ignore-scripts.*\n$/);
-    expect(count("prints")).toBe("x");
+    assert.match(count("installs"), /^pnpm install .*--ignore-scripts.*\n$/);
+    assert.equal(count("prints"), "x");
     put(CONTAINER, '{ "name": "x" }\n');
     runScript();
-    expect(count("prints")).toBe("xx");
+    assert.equal(count("prints"), "xx");
   });
 
   it("stops, and leaves nothing half done, when the commit is not there", () => {
     engine();
     put(SCRIPT, short("b".repeat(40)));
     const r = runScript();
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toMatch(/could not be fetched/);
-    expect(fs.readdirSync(`${tmp}/state`)).toEqual([]);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /could not be fetched/);
+    assert.deepEqual(fs.readdirSync(`${tmp}/state`), []);
   });
 });
 
@@ -277,10 +291,10 @@ describe("--print", () => {
     put(CONTAINER, "{}\n");
     fs.rmSync(path.join(dir, ".git"), { recursive: true });
     const r = await setup("--print", "--name", "shop");
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
     const bash = spawnSync("bash", ["-n"], { input: r.text, encoding: "utf8" });
-    expect([bash.status, bash.stderr]).toEqual([0, ""]);
-    expect((await setup("--print", "--write")).code).toBe(2);
+    assert.deepEqual([bash.status, bash.stderr], [0, ""]);
+    assert.equal((await setup("--print", "--write")).code, 2);
   });
 });
 
@@ -294,12 +308,10 @@ describe("--pull-request", () => {
   it("bare, says what it would open and where, and pushes nothing", async () => {
     stub("gh", `touch ${tmp}/asked`);
     const r = await open();
-    expect([r.code, r.text]).toEqual([
-      0,
-      expect.stringMatching(/in acme\/shop, from a branch hq-setup/),
-    ]);
-    expect(remote("branch", "--list")).toBe("* main");
-    expect(fs.existsSync(`${tmp}/asked`)).toBe(false);
+    assert.equal(r.code, 0);
+    assert.match(r.text, /in acme\/shop, from a branch hq-setup/);
+    assert.equal(remote("branch", "--list"), "* main");
+    assert.equal(fs.existsSync(`${tmp}/asked`), false);
   });
 
   it("opens one in origin, from the default branch, and leaves the checkout as it is", async () => {
@@ -308,32 +320,37 @@ describe("--pull-request", () => {
     put("package.json", '{ "dependencies": {} }\n');
     const before = git("status", "--porcelain", "--branch");
     const r = await open("--write");
-    expect([r.code, r.text]).toEqual([0, expect.stringContaining(PR)]);
-    expect(git("status", "--porcelain", "--branch")).toBe(before);
-    expect(git("worktree", "list").split("\n")).toHaveLength(1);
-    expect(
+    assert.equal(r.code, 0);
+    assert.ok(r.text.includes(PR), r.text);
+    assert.equal(git("status", "--porcelain", "--branch"), before);
+    assert.equal(git("worktree", "list").split("\n").length, 1);
+    assert.deepEqual(
       remote("diff", "--name-only", "main", "hq-setup").split("\n"),
-    ).toEqual([SETTINGS, CONTAINER, SCRIPT, CHECK, ".gitignore"].sort());
+      [SETTINGS, CONTAINER, SCRIPT, CHECK, ".gitignore"].sort(),
+    );
     // Made from the default branch, which depends on pg, not from the edit in the checkout.
-    expect(remote("show", `hq-setup:${CONTAINER}`)).toContain("postgres");
+    assert.ok(remote("show", `hq-setup:${CONTAINER}`).includes("postgres"));
     const asked = fs.readFileSync(`${tmp}/asked`, "utf8");
-    expect(asked).toMatch(/^api\nrepos\/acme\/shop\/pulls\n/);
-    expect(asked).toMatch(/base=main/);
-    expect(asked).toMatch(/The way out/);
+    assert.match(asked, /^api\nrepos\/acme\/shop\/pulls\n/);
+    assert.match(asked, /base=main/);
+    assert.match(asked, /The way out/);
 
     const again = await open("--write");
-    expect(again.code).toBe(1);
-    expect(again.text).toMatch(/already has a branch hq-setup/);
+    assert.equal(again.code, 1);
+    assert.match(again.text, /already has a branch hq-setup/);
   });
 
   it("without gh, pushes the branch and gives the page that opens it", async () => {
     stub("gh", "echo 'not signed in' >&2; exit 4");
     const r = await open("--write");
-    expect(r.code).toBe(0);
-    expect(r.text).toContain(
-      "https://github.com/acme/shop/compare/main...hq-setup?expand=1",
+    assert.equal(r.code, 0);
+    assert.ok(
+      r.text.includes(
+        "https://github.com/acme/shop/compare/main...hq-setup?expand=1",
+      ),
+      r.text,
     );
-    expect(r.text).toContain("not signed in");
+    assert.ok(r.text.includes("not signed in"), r.text);
   });
 
   it("--remove goes the same way", async () => {
@@ -343,19 +360,19 @@ describe("--pull-request", () => {
     git("commit", "-q", "-m", "hq");
     git("push", "-q", "origin", "main");
     const r = await setup("--remove", "--pull-request", "--write");
-    expect([r.code, r.text]).toEqual([0, expect.stringContaining(PR)]);
-    expect(has(SCRIPT)).toBe(true);
-    expect(
+    assert.equal(r.code, 0);
+    assert.ok(r.text.includes(PR), r.text);
+    assert.equal(has(SCRIPT), true);
+    assert.deepEqual(
       remote("ls-tree", "-r", "--name-only", "hq-remove").split("\n"),
-    ).toEqual(["package-lock.json", "package.json"]);
+      ["package-lock.json", "package.json"],
+    );
   });
 
   it("refuses a repository that is not on GitHub", async () => {
     git("remote", "set-url", "origin", "https://git.example.com/acme/shop.git");
     const r = await open("--write");
-    expect([r.code, r.text]).toEqual([
-      1,
-      expect.stringContaining("not a repository on GitHub"),
-    ]);
+    assert.equal(r.code, 1);
+    assert.ok(r.text.includes("not a repository on GitHub"), r.text);
   });
 });

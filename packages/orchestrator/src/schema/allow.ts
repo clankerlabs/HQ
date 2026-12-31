@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { ResolvedManifest } from "./resolved.js";
-import { EnvName, SecretRef, Slug } from "./refs.js";
-import { EgressDomain, registryHost } from "./safe.js";
-import { FLEET_FILE } from "../fleet/fleet-file.js";
+import type { ResolvedManifest } from "./resolved.ts";
+import { EnvName, SecretRef, Slug } from "./refs.ts";
+import { EgressDomain, registryHost } from "./safe.ts";
+import { FLEET_FILE } from "../fleet/fleet-file.ts";
 
 /**
  * `repos[].allow` — what the HOST OWNER grants one fleet entry.

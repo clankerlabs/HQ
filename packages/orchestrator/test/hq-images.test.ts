@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { run } from "../src/cli.js";
-import { hqImages } from "../src/hq-images.js";
-import { REPLICA } from "../src/replica.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
+import { hqImages } from "../src/init/hq-images.ts";
+import { REPLICA } from "../src/replica/replica.ts";
 
 /**
  * WHOSE IMAGES A NEWCOMER'S SERVER RUNS. The project publishes none, so a host file that named the engine's
@@ -16,7 +18,7 @@ const remote = (url: string | null) => () => url;
 
 /** An HQ folder whose `origin` is `url`; none when absent. */
 function hq(url?: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-images-"));
+  const dir = tempDir("hq-images-");
   spawnSync("git", ["init", "-q", dir]);
   if (url) spawnSync("git", ["-C", dir, "remote", "add", "origin", url]);
   return dir;
@@ -46,46 +48,51 @@ async function init(dir: string, ...more: string[]) {
 }
 
 describe("the HQ's own images", () => {
-  it.each([
+  for (const [url] of [
     ["https://github.com/Acme/HQ.git"],
     ["git@github.com:Acme/HQ.git"],
     ["http://proxy@127.0.0.1:4000/git/Acme/HQ"],
-  ])("are its GitHub owner's, signed by its own workflow (%s)", (url) => {
-    expect(hqImages("/", remote(url))).toEqual({
-      namespace: "ghcr.io/acme",
-      signer: "Acme/HQ@main",
+  ] as [string][])
+    it(`are its GitHub owner's, signed by its own workflow (${url})`, () => {
+      assert.deepEqual(hqImages("/", remote(url)), {
+        namespace: "ghcr.io/acme",
+        signer: "Acme/HQ@main",
+      });
     });
-  });
 
-  it.each([
+  for (const [name, url] of [
     ["no remote", null],
     ["a clone of the engine", `https://github.com/${REPLICA.engineRepository}`],
     ["another forge", "https://gitlab.com/acme/hq.git"],
-  ])("are not guessed for %s", (_name, url) => {
-    expect(hqImages("/", remote(url))).toBeUndefined();
-  });
+  ] as [string, string | null][])
+    it(`are not guessed for ${name}`, () => {
+      assert.equal(hqImages("/", remote(url)), undefined);
+    });
 });
 
 describe("init host, for a server", () => {
   it("names the HQ's own registry and signer, with the token that reads its private packages", async () => {
     const r = await init(hq("https://github.com/acme/hq.git"));
-    expect(r.code).toBe(0);
-    expect(r.image).toEqual({
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.image, {
       namespace: "ghcr.io/acme",
       signedBy: "acme/hq@main",
       pull: { tokenFrom: "secret:ghcrPullToken" },
     });
-    expect(r.text).toContain(
-      "https://github.com/acme/hq/actions/workflows/images.yml",
+    assert.ok(
+      r.text.includes(
+        "https://github.com/acme/hq/actions/workflows/images.yml",
+      ),
+      r.text,
     );
   });
 
   it("says first that an HQ with no repository of its own has no images yet", async () => {
     const r = await init(hq());
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
     const step = r.text.indexOf("the project publishes none");
-    expect(step).toBeGreaterThan(-1);
-    expect(step).toBeLessThan(r.text.indexOf("hq host up --host dev"));
+    assert.ok(step > -1);
+    assert.ok(step < r.text.indexOf("hq host up --host dev"));
   });
 
   it("keeps the registry a person names", async () => {
@@ -94,7 +101,7 @@ describe("init host, for a server", () => {
       ...["--image-namespace", "registry.example.com/team"],
       ...["--image-signer", "acme/images@main"],
     );
-    expect(r.image).toEqual({
+    assert.deepEqual(r.image, {
       namespace: "registry.example.com/team",
       signedBy: "acme/images@main",
     });

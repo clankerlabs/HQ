@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import { loadDefinition } from "../../packages/orchestrator/src/infra/repo";
-import { buildStaticContract } from "../../packages/orchestrator/src/infra/static-contract";
-import { toolkitVersion } from "../../packages/orchestrator/src/init";
+import { loadDefinition } from "../../packages/orchestrator/src/infra/repo.ts";
+import { buildStaticContract } from "../../packages/orchestrator/src/infra/static-contract.ts";
+import { toolkitVersion } from "../../packages/orchestrator/src/init/init.ts";
 
 /**
  * This repository's own static-site contract, built the way every job builds it: from the `static`
@@ -12,7 +12,7 @@ export type Contract = Record<string, any>;
 
 export async function ownContract(): Promise<Contract> {
   const def = await loadDefinition(
-    path.resolve(__dirname, "..", "..", "orchestrator.config.ts"),
+    path.resolve(import.meta.dirname, "..", "..", "orchestrator.config.ts"),
   );
   const contract = buildStaticContract(def, toolkitVersion());
   if (!contract) throw new Error("orchestrator.config.ts has no static block");

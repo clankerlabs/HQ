@@ -11,8 +11,14 @@ set -euo pipefail
 version="${VERSION:?the version option is empty}"
 acp="${ACPVERSION:?the acpVersion option is empty}"
 exact='^[0-9]+\.[0-9]+\.[0-9]+$'
-[[ $version =~ $exact && $acp =~ $exact ]] || { echo "claude-code: versions are exact (x.y.z), got $version and $acp" >&2; exit 1; }
-command -v pnpm >/dev/null || { echo "claude-code: pnpm is not in this image (the factory base image carries Node and pnpm)" >&2; exit 1; }
+[[ $version =~ $exact && $acp =~ $exact ]] || {
+  echo "claude-code: versions are exact (x.y.z), got $version and $acp" >&2
+  exit 1
+}
+command -v pnpm >/dev/null || {
+  echo "claude-code: pnpm is not in this image (the factory base image carries Node and pnpm)" >&2
+  exit 1
+}
 
 tools="${FACTORY_TOOLS_DIR:-/opt/factory/tools}"
 # A tool's own install script runs only when named here: nothing else executes at build time.

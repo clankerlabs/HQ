@@ -1,11 +1,14 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { machineImages, renderMachineImageBuild } from "../src/host/images.js";
-import { machineEgress, buildEgress } from "../src/pod/egress.js";
-import { localRunner } from "../src/transport/local.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { machineImages, renderMachineImageBuild } from "../src/host/images.ts";
+import { machineEgress, buildEgress } from "../src/pod/egress.ts";
+import { localRunner } from "../src/transport/local.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
 
 /**
  * `hq host images` on a machine that reaches the internet only through a proxy of its own (an
@@ -55,7 +58,7 @@ if (!ready)
     `host-images-egress: ${!haveDocker ? "no Docker" : !egress.proxy || !egress.caFile ? "no proxy and CA in the engine's environment" : `none of ${BASES.join(", ")} on this machine`}, the build behind the machine's proxy was not run`,
   );
 
-const ROOT = path.resolve(__dirname, "../../..");
+const ROOT = path.resolve(import.meta.dirname, "../../..");
 const NAMESPACE = `localhost/hq-egress-test-${process.pid}`;
 
 /** The base Dockerfile's egress prologue: from its `ARG NODE_EXTRA_CA_CERTS` to the end of the RUN that follows. */
@@ -70,9 +73,9 @@ function egressPrologue(): string {
 }
 
 describe("`hq host images` behind the machine's proxy (Docker, the engine's environment)", () => {
-  const engineRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hq-images-net-"));
-  afterAll(() => {
-    docker(["image", "rm", "-f", `${NAMESPACE}/factory-base:4`]);
+  const engineRoot = tempDir("hq-images-net-");
+  after(() => {
+    docker(["image", "rm", "-f", `${NAMESPACE}/factory-base:5`]);
     fs.rmSync(engineRoot, { recursive: true, force: true });
   });
 
@@ -122,35 +125,40 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         renderMachineImageBuild(images, engineRoot, buildEgress(egress)),
         { log: (l) => lines.push(l) },
       );
-      expect(images.map((i) => i.ref)).toEqual([`${NAMESPACE}/factory-base:4`]);
-      const log = lines.join("\n");
-      expect(log).toContain("the build trusts the machine's CA");
-      expect(log).toContain(
-        "the build reaches the internet through the machine's proxy",
+      assert.deepEqual(
+        images.map((i) => i.ref),
+        [`${NAMESPACE}/factory-base:5`],
       );
-      expect(log).toContain(`built ${NAMESPACE}/factory-base:4`);
+      const log = lines.join("\n");
+      assert.ok(log.includes("the build trusts the machine's CA"), log);
+      assert.ok(
+        log.includes(
+          "the build reaches the internet through the machine's proxy",
+        ),
+        log,
+      );
+      assert.ok(log.includes(`built ${NAMESPACE}/factory-base:5`), log);
       // The request went through the proxy (its CONNECT answered 200) and TLS held with the
       // store the CA joined (curl printed a status, so it did not fail the check).
-      expect(log).toMatch(/egress-proof connect=200 status=[1-5]\d\d/);
-      expect(log).not.toContain(egress.proxy!.url);
+      assert.match(log, /egress-proof connect=200 status=[1-5]\d\d/);
+      assert.ok(!log.includes(egress.proxy!.url), log);
       // The proxy's variables are build arguments Docker keeps out of the image.
       const history = docker([
         "image",
         "history",
         "--no-trunc",
-        `${NAMESPACE}/factory-base:4`,
+        `${NAMESPACE}/factory-base:5`,
       ]);
-      expect(history.status).toBe(0);
-      expect(history.stdout).not.toContain(egress.proxy!.url);
+      assert.equal(history.status, 0);
+      assert.ok(!history.stdout.includes(egress.proxy!.url), history.stdout);
       const config = docker([
         "image",
         "inspect",
         "--format",
         "{{json .Config.Env}}",
-        `${NAMESPACE}/factory-base:4`,
+        `${NAMESPACE}/factory-base:5`,
       ]);
-      expect(config.stdout).not.toMatch(/PROXY/i);
+      assert.doesNotMatch(config.stdout, /PROXY/i);
     },
-    600_000,
   );
 });

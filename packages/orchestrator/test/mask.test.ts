@@ -1,63 +1,66 @@
 /**
  * The shared secret-value masker and the ssh output path through it.
  */
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   MASK_MIN,
   MASK_TOKEN,
   createMasker,
   maskFragments,
   sharedMasker,
-} from "../src/providers/secrets/mask.js";
-import { maskInCi } from "../src/providers/secrets/types.js";
-import { defaultSshRunner } from "../src/transport/ssh.js";
+} from "../src/providers/secrets/mask.ts";
+import { maskInCi } from "../src/providers/secrets/types.ts";
+import { defaultSshRunner } from "../src/transport/ssh.ts";
 
 const VALUE = "s3cr3t-value-0123456789abcdef";
 
 describe("createMasker", () => {
   it("stars out a held value wherever it sits in a line", () => {
     const m = createMasker([VALUE]);
-    expect(m.mask(`token=${VALUE};`)).toBe(`token=${MASK_TOKEN};`);
-    expect(m.mask(`${VALUE} ${VALUE}`)).toBe(`${MASK_TOKEN} ${MASK_TOKEN}`);
+    assert.equal(m.mask(`token=${VALUE};`), `token=${MASK_TOKEN};`);
+    assert.equal(m.mask(`${VALUE} ${VALUE}`), `${MASK_TOKEN} ${MASK_TOKEN}`);
   });
 
   it("holds a multi-line value per line, trimmed, like maskInCi", () => {
     const pem = `-----BEGIN KEY-----\n  ${VALUE}  \nshort\n-----END KEY-----`;
     const m = createMasker([pem]);
-    expect(m.mask(`a ${VALUE} b`)).toBe(`a ${MASK_TOKEN} b`);
-    expect(m.mask("-----BEGIN KEY-----")).toBe(MASK_TOKEN);
+    assert.equal(m.mask(`a ${VALUE} b`), `a ${MASK_TOKEN} b`);
+    assert.equal(m.mask("-----BEGIN KEY-----"), MASK_TOKEN);
     // A fragment under the minimum is never held: it would star out ordinary words.
-    expect(m.mask("short")).toBe("short");
-    expect(MASK_MIN).toBe(8);
-    expect(maskFragments("1234567")).toEqual([]);
-    expect(maskFragments("12345678")).toEqual(["12345678"]);
+    assert.equal(m.mask("short"), "short");
+    assert.equal(MASK_MIN, 8);
+    assert.deepEqual(maskFragments("1234567"), []);
+    assert.deepEqual(maskFragments("12345678"), ["12345678"]);
   });
 
   it("also holds the JSON-escaped form a wrangler.json line carries", () => {
     const withQuote = 'pa"ss-word-1234567';
     const m = createMasker([withQuote]);
-    expect(m.mask(`{"a":${JSON.stringify(withQuote)}}`)).toBe(
+    assert.equal(
+      m.mask(`{"a":${JSON.stringify(withQuote)}}`),
       `{"a":"${MASK_TOKEN}"}`,
     );
   });
 
   it("masks the longer of two overlapping values whole", () => {
     const m = createMasker(["abcdefgh", "abcdefghijkl"]);
-    expect(m.mask("x abcdefghijkl y")).toBe(`x ${MASK_TOKEN} y`);
+    assert.equal(m.mask("x abcdefghijkl y"), `x ${MASK_TOKEN} y`);
   });
 
   it("wrapLog masks each line before it is handed on", () => {
     const seen: string[] = [];
     createMasker([VALUE]).wrapLog((l) => seen.push(l))(`leak ${VALUE}`);
-    expect(seen).toEqual([`leak ${MASK_TOKEN}`]);
+    assert.deepEqual(seen, [`leak ${MASK_TOKEN}`]);
   });
 
   it("maskInCi feeds the shared masker outside CI too", () => {
     const v = "another-shared-value-9876543210";
     maskInCi([v]);
-    expect(sharedMasker.mask(`x ${v}`)).toBe(`x ${MASK_TOKEN}`);
+    assert.equal(sharedMasker.mask(`x ${v}`), `x ${MASK_TOKEN}`);
   });
 });
 
@@ -72,7 +75,7 @@ describe("the ssh runner's log passes the shared masker", () => {
 
   /** A stand-in `ssh` that prints `chunks` (split mid-value) and exits 0. */
   function fakeSsh(script: string): void {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-ssh-"));
+    const dir = tempDir("fake-ssh-");
     dirs.push(dir);
     fs.writeFileSync(
       path.join(dir, "ssh"),
@@ -109,11 +112,11 @@ describe("the ssh runner's log passes the shared masker", () => {
       "true",
       { log: (l) => lines.push(l) },
     );
-    expect(lines.length).toBeGreaterThanOrEqual(3);
-    for (const l of lines) expect(l).not.toContain(VALUE);
-    expect(lines).toContain(`deploy ok key=${MASK_TOKEN} done`);
-    expect(lines).toContain(`second ${MASK_TOKEN}`);
-    expect(lines).toContain(`err ${MASK_TOKEN}`);
+    assert.ok(lines.length >= 3);
+    for (const l of lines) assert.ok(!l.includes(VALUE), l);
+    assert.ok(lines.includes(`deploy ok key=${MASK_TOKEN} done`));
+    assert.ok(lines.includes(`second ${MASK_TOKEN}`));
+    assert.ok(lines.includes(`err ${MASK_TOKEN}`));
   });
 
   it("keeps the returned output exactly as the host wrote it", async () => {
@@ -132,6 +135,6 @@ describe("the ssh runner's log passes the shared masker", () => {
       "true",
       { log: () => undefined },
     );
-    expect(out).toBe(`${VALUE}\n`);
+    assert.equal(out, `${VALUE}\n`);
   });
 });

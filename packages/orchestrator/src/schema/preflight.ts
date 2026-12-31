@@ -1,12 +1,12 @@
-import { accessProvider } from "../providers/access/index.js";
-import { dnsProvider } from "../providers/dns/index.js";
-import { ingressProvider } from "../providers/ingress/index.js";
-import type { ResolvedManifest } from "./resolved.js";
-import type { HostSpec } from "./host.js";
-import { sshSettings } from "./host.js";
-import { gatewayFieldValue, gatewayRefEntriesFor } from "./gateway-config.js";
-import { secretName } from "./refs.js";
-import { machineProvider } from "../providers/machine/index.js";
+import { accessProvider } from "../providers/access/index.ts";
+import { dnsProvider } from "../providers/dns/index.ts";
+import { ingressProvider } from "../providers/ingress/index.ts";
+import type { ResolvedManifest } from "./resolved.ts";
+import type { HostSpec } from "./host.ts";
+import { sshSettings } from "./host.ts";
+import { gatewayFieldValue, gatewayRefEntriesFor } from "./gateway-config.ts";
+import { secretName } from "./refs.ts";
+import { machineProvider } from "../providers/machine/index.ts";
 
 /**
  * Which secret NAMES a provision will read from the host's secrets provider,

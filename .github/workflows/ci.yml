@@ -62,5 +62,5 @@ jobs:
       - name: CI (the standard check, the install and the scripts)
         uses: ./.factory/.github/actions/ci
         with:
-          commands: check:lockfile,lint,knip,check:format,typecheck,schema:check,test
+          commands: check:lockfile,lint,knip,check:format,check:types,check:schema,test
           git-token: ${{ secrets.FACTORY_GITHUB_TOKEN }}

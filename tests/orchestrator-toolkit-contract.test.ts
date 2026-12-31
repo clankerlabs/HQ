@@ -4,13 +4,14 @@
  * token the job environment holds. The retired Pulumi source is gone, so
  * nothing here may install a Pulumi CLI or name a Pulumi stack.
  */
-import { describe, it, expect } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ownContract } from "./helpers/own-contract";
+import { ROOT, read } from "./helpers/repository.ts";
+import { ownContract } from "./helpers/own-contract.ts";
 
-const ROOT = path.resolve(__dirname, "..");
-const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
 // A repository's own contract is built from the `static` block of its `orchestrator.config.ts`. The
 // published copy's config declares the standard and no static site (an adopter writes theirs), so
 // there the examples are the whole subject.
@@ -22,15 +23,15 @@ const hasOwnConfig =
 
 describe("the toolkit's credential source is the orchestrator", () => {
   it("every example contract and this repository's own contract name the orchestrator source in every environment, and no other", async () => {
-    const dir = path.join(ROOT, "packages/orchestrator/deploy/examples");
+    const dir = path.join(ROOT, "packages/orchestrator/src/deploy/examples");
     const files = [
       ...fs
         .readdirSync(dir)
         .filter((f) => f.endsWith(".json"))
-        .map((f) => path.join("packages/orchestrator/deploy/examples", f)),
+        .map((f) => path.join("packages/orchestrator/src/deploy/examples", f)),
       ...(hasOwnConfig ? [OWN] : []),
     ];
-    expect(files.length).toBeGreaterThan(hasOwnConfig ? 1 : 0);
+    assert.ok(files.length > (hasOwnConfig ? 1 : 0));
     const own = hasOwnConfig ? await ownContract() : undefined;
     for (const f of files) {
       const c =
@@ -43,29 +44,38 @@ describe("the toolkit's credential source is the orchestrator", () => {
           { pulumi?: unknown; orchestrator?: { tokenEnv: string } }
         >,
       )) {
-        expect({ file: f, env, pulumi: release.pulumi }).toEqual({
-          file: f,
-          env,
-          pulumi: undefined,
-        });
-        expect({
-          file: f,
-          env,
-          tokenEnv: release.orchestrator?.tokenEnv,
-        }).toEqual({ file: f, env, tokenEnv: "REPLICATOR_STATE_TOKEN" });
+        assert.deepEqual(
+          { file: f, env, pulumi: release.pulumi },
+          {
+            file: f,
+            env,
+            pulumi: undefined,
+          },
+        );
+        assert.deepEqual(
+          {
+            file: f,
+            env,
+            tokenEnv: release.orchestrator?.tokenEnv,
+          },
+          { file: f, env, tokenEnv: "REPLICATOR_STATE_TOKEN" },
+        );
       }
     }
   });
 
   it("the action installs no Pulumi CLI and pipes nothing into a shell", () => {
     const action = read(".github/actions/static-site/action.yml");
-    expect(action).not.toMatch(/pulumi/i);
-    expect(action).not.toMatch(/\|\s*sh\b/);
+    assert.doesNotMatch(action, /pulumi/i);
+    assert.doesNotMatch(action, /\|\s*sh\b/);
   });
 
   it("the toolkit has no Pulumi module", () => {
-    expect(
-      fs.existsSync(path.join(ROOT, "packages/orchestrator/deploy/pulumi.mjs")),
-    ).toBe(false);
+    assert.equal(
+      fs.existsSync(
+        path.join(ROOT, "packages/orchestrator/src/deploy/pulumi.ts"),
+      ),
+      false,
+    );
   });
 });

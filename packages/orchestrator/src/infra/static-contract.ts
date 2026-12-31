@@ -1,4 +1,4 @@
-import type { AppDefinition } from "../index.js";
+import type { AppDefinition } from "../index.ts";
 
 /** The Wrangler the toolkit uploads with: one pin for every repository, moved with the toolkit. */
 export const WRANGLER_VERSION = "4.107.0";

@@ -1,24 +1,30 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { run, type Io } from "../src/cli.js";
-import { HOST_PROFILES, initHost, manualDnsRecords } from "../src/init-host.js";
-import { hostInitOptions } from "../src/init-verbs.js";
-import { edgeAccountFromEnv } from "../src/providers/edge-account.js";
-import { ENGINE_VERSION } from "../src/engine-range.js";
-import { HostSpecSchema } from "../src/schema/host.js";
-import { stateFor } from "../src/infra/state.js";
-import { loadHostSpec } from "../src/host/engine.js";
-import { fakeDeps } from "./helpers/fake-engine.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
+import {
+  HOST_PROFILES,
+  initHost,
+  manualDnsRecords,
+} from "../src/init/init-host.ts";
+import { hostInitOptions } from "../src/commands/init.ts";
+import { edgeAccountFromEnv } from "../src/providers/edge-account.ts";
+import { ENGINE_VERSION } from "../src/replica/engine-range.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
+import { stateFor } from "../src/infra/state.ts";
+import { loadHostSpec } from "../src/host/spec-file.ts";
+import { fakeDeps } from "./helpers/fake-engine.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * `orchestrator init host` writes one host spec per profile. The acceptance is
  * that what it writes is a spec the engine accepts, of the shape the profile
  * names, and that the steps it prints are the spec's own needs.
  */
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "init-host-"));
+const tmp = () => tempDir("init-host-");
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const read = (dir: string, id: string) =>
   HostSpecSchema.parse(
@@ -37,19 +43,19 @@ describe("orchestrator init host", () => {
       sshUser: "ubuntu",
       email: "ops@acme.example",
     });
-    expect(r.errors).toEqual([]);
-    expect(r.written).toEqual([path.join("hosts", "box.yml")]);
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(r.written, [path.join("hosts", "box.yml")]);
     const spec = read(dir, "box");
-    expect(spec.machine.provider).toBe("existing");
-    expect(spec.ingress.provider).toBe("direct");
-    expect(spec.dns.provider).toBe("manual");
-    expect(stateFor(spec, {}).backend).toBe("file");
+    assert.equal(spec.machine.provider, "existing");
+    assert.equal(spec.ingress.provider, "direct");
+    assert.equal(spec.dns.provider, "manual");
+    assert.equal(stateFor(spec, {}).backend, "file");
     const next = r.next.join("\n");
     // The credentials are the plan's (`setup plan`): the file names no secret itself.
-    expect(next).toContain("hq setup plan --host box");
-    expect(next).not.toContain("secrets set");
-    expect(next).toContain("`*.dev.acme.example`");
-    expect(next).not.toMatch(/REPLICATOR_STATE_TOKEN|AWS/);
+    assert.ok(next.includes("hq setup plan --host box"), next);
+    assert.ok(!next.includes("secrets set"), next);
+    assert.ok(next.includes("`*.dev.acme.example`"), next);
+    assert.doesNotMatch(next, /REPLICATOR_STATE_TOKEN|AWS/);
   });
 
   it("ssh keeps its state where it is told: a folder, or a bucket in either account", () => {
@@ -60,7 +66,7 @@ describe("orchestrator init host", () => {
       email: "ops@acme.example",
     };
     const a = tmp();
-    expect(
+    assert.deepEqual(
       initHost({
         ...base,
         dir: a,
@@ -69,8 +75,9 @@ describe("orchestrator init host", () => {
         region: "eu-west-1",
         stateBucket: "acme-state",
       }).errors,
-    ).toEqual([]);
-    expect(read(a, "a").state).toMatchObject({
+      [],
+    );
+    assertParts(read(a, "a").state, {
       backend: "s3",
       region: "eu-west-1",
     });
@@ -82,15 +89,16 @@ describe("orchestrator init host", () => {
       state: "r2",
       account: ACCOUNT,
     });
-    expect(viaBucket.errors).toEqual([]);
-    expect(read(c, "c").state.accountId).toBe(ACCOUNT);
-    expect(viaBucket.next.join("\n")).toContain("REPLICATOR_STATE_TOKEN");
-    expect(
+    assert.deepEqual(viaBucket.errors, []);
+    assert.equal(read(c, "c").state.accountId, ACCOUNT);
+    assert.ok(viaBucket.next.join("\n").includes("REPLICATOR_STATE_TOKEN"));
+    assert.deepEqual(
       initHost({ ...base, dir: tmp(), id: "x", state: "s3" }).errors,
-    ).toEqual([
-      "--region is required for --state s3",
-      "--state-bucket is required for --state s3",
-    ]);
+      [
+        "--region is required for --state s3",
+        "--state-bucket is required for --state s3",
+      ],
+    );
   });
 
   it("aws: one account, no stored credential, nothing of another vendor", () => {
@@ -105,16 +113,16 @@ describe("orchestrator init host", () => {
       hostedZone: "Z0123456789ABCDEFGHIJ",
       email: "ops@acme.example",
     });
-    expect(r.errors).toEqual([]);
+    assert.deepEqual(r.errors, []);
     const spec = read(dir, "cloud");
-    expect(spec.machine.aws).toMatchObject({
+    assertParts(spec.machine.aws, {
       region: "eu-west-1",
       instanceType: "t3.large",
     });
-    expect(spec.dns.route53?.hostedZoneId).toBe("Z0123456789ABCDEFGHIJ");
-    expect(stateFor(spec, {}).backend).toBe("s3");
-    expect(r.next.join("\n")).not.toContain("secrets set");
-    expect(r.next[0]).toContain("AWS credentials in the environment");
+    assert.equal(spec.dns.route53?.hostedZoneId, "Z0123456789ABCDEFGHIJ");
+    assert.equal(stateFor(spec, {}).backend, "s3");
+    assert.ok(!r.next.join("\n").includes("secrets set"));
+    assert.ok(r.next[0]?.includes("AWS credentials in the environment"));
   });
 
   it("hetzner: the reference host; the credentials it needs are the plan's to list", () => {
@@ -126,42 +134,47 @@ describe("orchestrator init host", () => {
       zone: "dev.acme.example",
       account: ACCOUNT,
     });
-    expect(r.errors).toEqual([]);
+    assert.deepEqual(r.errors, []);
     const spec = read(dir, "ref");
-    expect(spec.machine.provider).toBe("hetzner");
-    expect(spec.ingress.provider).toBe("cloudflare-tunnel");
-    expect(spec.access.provider).toBe("tailscale");
+    assert.equal(spec.machine.provider, "hetzner");
+    assert.equal(spec.ingress.provider, "cloudflare-tunnel");
+    assert.equal(spec.access.provider, "tailscale");
     const next = r.next.join("\n");
-    expect(next).toContain("REPLICATOR_STATE_TOKEN");
-    expect(next).toContain("hq setup plan --host ref");
-    expect(next).not.toContain("secrets set");
-    expect(next).not.toContain("secrets import");
+    assert.ok(next.includes("REPLICATOR_STATE_TOKEN"), next);
+    assert.ok(next.includes("hq setup plan --host ref"), next);
+    assert.ok(!next.includes("secrets set"), next);
+    assert.ok(!next.includes("secrets import"), next);
   });
 
   it("refuses what it cannot write well, names every missing flag at once, and never overwrites", () => {
-    expect(
-      initHost({ dir: tmp(), id: "a", zone: "a.example" }).errors[0],
-    ).toContain(HOST_PROFILES.join(", "));
-    expect(
-      initHost({ dir: tmp(), profile: "aws", id: "A b", zone: "nope" }).errors,
-    ).toEqual([
-      expect.stringContaining("--id is required"),
-      expect.stringContaining("--zone is required"),
-      "--region is required for --profile aws",
-      "--state-bucket is required for --profile aws",
-      "--hosted-zone is required for --profile aws",
-      "--email is required for --profile aws",
-    ]);
-    expect(
-      initHost({
-        dir: tmp(),
-        profile: "hetzner",
-        id: "h",
-        zone: "a.example",
-        account: ACCOUNT,
-        state: "file",
-      }).errors,
-    ).toEqual([expect.stringContaining("--state belongs to --profile ssh")]);
+    assert.ok(
+      initHost({ dir: tmp(), id: "a", zone: "a.example" }).errors[0]?.includes(
+        HOST_PROFILES.join(", "),
+      ),
+    );
+    const got = initHost({
+      dir: tmp(),
+      profile: "aws",
+      id: "A b",
+      zone: "nope",
+    }).errors;
+    assert.equal(got.length, 6);
+    assert.ok(got[0]!.includes("--id is required"), got[0]!);
+    assert.ok(got[1]!.includes("--zone is required"), got[1]!);
+    assert.equal(got[2]!, "--region is required for --profile aws");
+    assert.equal(got[3]!, "--state-bucket is required for --profile aws");
+    assert.equal(got[4]!, "--hosted-zone is required for --profile aws");
+    assert.equal(got[5]!, "--email is required for --profile aws");
+    const got2 = initHost({
+      dir: tmp(),
+      profile: "hetzner",
+      id: "h",
+      zone: "a.example",
+      account: ACCOUNT,
+      state: "file",
+    }).errors;
+    assert.equal(got2.length, 1);
+    assert.ok(got2[0]!.includes("--state belongs to --profile ssh"), got2[0]!);
 
     const dir = tmp();
     const args = {
@@ -171,12 +184,13 @@ describe("orchestrator init host", () => {
       zone: "dev.acme.example",
       account: ACCOUNT,
     };
-    expect(initHost(args).ok).toBe(true);
+    assert.equal(initHost(args).ok, true);
     const before = fs.readFileSync(path.join(dir, "hosts", "ref.yml"), "utf8");
     const again = initHost({ ...args, zone: "other.example" });
-    expect(again.ok).toBe(false);
-    expect(again.errors[0]).toContain("refusing to overwrite");
-    expect(fs.readFileSync(path.join(dir, "hosts", "ref.yml"), "utf8")).toBe(
+    assert.equal(again.ok, false);
+    assert.ok(again.errors[0]?.includes("refusing to overwrite"));
+    assert.equal(
+      fs.readFileSync(path.join(dir, "hosts", "ref.yml"), "utf8"),
       before,
     );
   });
@@ -184,16 +198,17 @@ describe("orchestrator init host", () => {
   it("dryRun renders and checks the file and writes nothing, not even over a file that is there", () => {
     const dir = tmp();
     const r = initHost({ dir, profile: "docker", dryRun: true });
-    expect(r.ok).toBe(true);
-    expect(r.written).toEqual([]);
-    expect(r.spec?.id).toBe("local");
-    expect(fs.readdirSync(dir)).toEqual([]);
-    expect(initHost({ dir, profile: "docker" }).ok).toBe(true);
-    expect(initHost({ dir, profile: "docker", dryRun: true }).ok).toBe(true);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.written, []);
+    assert.equal(r.spec?.id, "local");
+    assert.deepEqual(fs.readdirSync(dir), []);
+    assert.equal(initHost({ dir, profile: "docker" }).ok, true);
+    assert.equal(initHost({ dir, profile: "docker", dryRun: true }).ok, true);
     // A refusal is still a refusal.
-    expect(
+    assert.equal(
       initHost({ dir, profile: "docker", dryRun: true, zone: "a.example" }).ok,
-    ).toBe(false);
+      false,
+    );
   });
 
   it("a value the schema refuses is reported and nothing is written", () => {
@@ -208,9 +223,9 @@ describe("orchestrator init host", () => {
       hostedZone: "Z0123456789ABCDEFGHIJ",
       email: "ops@acme.example",
     });
-    expect(r.ok).toBe(false);
-    expect(r.errors.join("\n")).toContain("an AWS region");
-    expect(fs.existsSync(path.join(dir, "hosts"))).toBe(false);
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.join("\n").includes("an AWS region"));
+    assert.equal(fs.existsSync(path.join(dir, "hosts")), false);
   });
 
   it("the shipped examples ARE its output (examples/.hq/hosts/aws.yml, ssh.yml, docker.yml)", () => {
@@ -245,48 +260,53 @@ describe("orchestrator init host", () => {
       );
     const written = (id: string) =>
       fs.readFileSync(path.join(dir, "hosts", `${id}.yml`), "utf8");
-    expect(example("aws.yml")).toBe(written("acme-aws"));
-    expect(example("ssh.yml")).toBe(written("acme-own"));
+    assert.equal(example("aws.yml"), written("acme-aws"));
+    assert.equal(example("ssh.yml"), written("acme-own"));
     initHost({ dir, profile: "docker" });
-    expect(example("docker.yml")).toBe(written("local"));
+    assert.equal(example("docker.yml"), written("local"));
   });
 
   it("docker: no zone, no server, no key, no registry; names under localhost and the next steps on this machine", () => {
     const dir = tmp();
     const r = initHost({ dir, profile: "docker" });
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     // No --id: the host is `local`, the file `hosts/local.yml`.
-    expect(r.written).toEqual([path.join("hosts", "local.yml")]);
-    expect(r.spec!.id).toBe("local");
+    assert.deepEqual(r.written, [path.join("hosts", "local.yml")]);
+    assert.equal(r.spec!.id, "local");
     const spec = r.spec!;
-    expect(spec.machine.provider).toBe("existing");
-    expect(spec.runtime).toBe("compose");
-    expect(spec.transport.provider).toBe("local");
-    expect(spec.ingress.provider).toBe("none");
-    expect(spec.access.provider).toBe("none");
-    expect(spec.dns.zones).toEqual(["localhost"]);
-    expect(spec.image?.namespace).toBe("localhost/hq");
-    expect(spec.state.backend).toBe("file");
-    expect(manualDnsRecords(spec, "127.0.0.1")).toEqual([]);
+    assert.equal(spec.machine.provider, "existing");
+    assert.equal(spec.runtime, "compose");
+    assert.equal(spec.transport.provider, "local");
+    assert.equal(spec.ingress.provider, "none");
+    assert.equal(spec.access.provider, "none");
+    assert.deepEqual(spec.dns.zones, ["localhost"]);
+    assert.equal(spec.image?.namespace, "localhost/hq");
+    assert.equal(spec.state.backend, "file");
+    assert.deepEqual(manualDnsRecords(spec, "127.0.0.1"), []);
     // Without --gateway, as for every other profile: no sign-in, so nothing a person approves in a
     // browser, and the steps go straight from the images to one container of a public repository.
-    expect(spec.gateway).toBeUndefined();
-    expect(
+    assert.equal(spec.gateway, undefined);
+    assert.doesNotMatch(
       fs.readFileSync(path.join(dir, "hosts", "local.yml"), "utf8"),
-    ).not.toMatch(/^gateway:/m);
-    expect(r.next).toEqual([
-      expect.stringContaining("`hq host images --host local`"),
-      expect.stringContaining("`hq host up --host local`"),
-      expect.stringMatching(
-        /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:4.*repo\.url.*Procfile\.dev.*HTTP 200/,
-      ),
-      expect.stringContaining(
+      /^gateway:/m,
+    );
+    assert.equal(r.next.length, 5);
+    assert.ok(r.next[0]!.includes("`hq host images --host local`"), r.next[0]!);
+    assert.ok(r.next[1]!.includes("`hq host up --host local`"), r.next[1]!);
+    assert.match(
+      r.next[2]!,
+      /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:5.*repo\.url.*Procfile\.dev.*HTTP 200/,
+    );
+    assert.ok(
+      r.next[3]!.includes(
         "`hq container provision --host local --user <your GitHub login> --repo ../<repo>/.devcontainer/devcontainer.json`",
       ),
-      expect.stringContaining("--gateway"),
-    ]);
+      r.next[3]!,
+    );
+    assert.ok(r.next[4]!.includes("--gateway"), r.next[4]!);
     const steps = r.next.join("\n");
-    expect(steps).not.toMatch(
+    assert.doesNotMatch(
+      steps,
       /record|REPLICATOR_STATE_TOKEN|ssh-keygen|setup github-app|setup plan|app\.localhost|--fleet/,
     );
 
@@ -296,11 +316,14 @@ describe("orchestrator init host", () => {
       profile: "docker",
       gateway: true,
     });
-    expect(signed.spec!.gateway?.host).toBe("gateway.localhost");
+    assert.equal(signed.spec!.gateway?.host, "gateway.localhost");
     const signedSteps = signed.next.join("\n");
-    expect(signedSteps).toContain("hq setup github-app --host local");
-    expect(signedSteps).toContain("hq host images --host local");
-    expect(signedSteps).toContain("open http://app.localhost");
+    assert.ok(
+      signedSteps.includes("hq setup github-app --host local"),
+      signedSteps,
+    );
+    assert.ok(signedSteps.includes("hq host images --host local"), signedSteps);
+    assert.ok(signedSteps.includes("open http://app.localhost"), signedSteps);
 
     const ported = initHost({
       dir: tmp(),
@@ -309,15 +332,17 @@ describe("orchestrator init host", () => {
       port: "8080",
       gateway: true,
     });
-    expect(ported.spec!.transport.local?.port).toBe(8080);
-    expect(ported.next.join("\n")).toContain("open http://app.localhost:8080");
-    expect(
+    assert.equal(ported.spec!.transport.local?.port, 8080);
+    assert.ok(
+      ported.next.join("\n").includes("open http://app.localhost:8080"),
+    );
+    assert.ok(
       initHost({
         dir: tmp(),
         profile: "docker",
         gatewayTag: "v2.0.0",
-      }).errors,
-    ).toContain("--gateway-tag belongs to --gateway");
+      }).errors.includes("--gateway-tag belongs to --gateway"),
+    );
 
     const refused = initHost({
       dir: tmp(),
@@ -326,13 +351,14 @@ describe("orchestrator init host", () => {
       address: "203.0.113.10",
       port: "http",
     });
-    expect(refused.ok).toBe(false);
-    expect(refused.errors.join("\n")).toMatch(
+    assert.equal(refused.ok, false);
+    assert.match(
+      refused.errors.join("\n"),
       /--zone belongs to the profiles with a server/,
     );
-    expect(refused.errors.join("\n")).toMatch(/--address belongs/);
-    expect(refused.errors.join("\n")).toMatch(/--port `http` is not a port/);
-    expect(
+    assert.match(refused.errors.join("\n"), /--address belongs/);
+    assert.match(refused.errors.join("\n"), /--port `http` is not a port/);
+    assert.ok(
       initHost({
         dir: tmp(),
         profile: "ssh",
@@ -341,18 +367,20 @@ describe("orchestrator init host", () => {
         address: "203.0.113.10",
         email: "a@b.example",
         port: "8080",
-      }).errors,
-    ).toContain("--port belongs to --profile docker");
+      }).errors.includes("--port belongs to --profile docker"),
+    );
   });
 
   it("docker: --id names the host instead (a second person's computer in the same HQ)", () => {
     const dir = tmp();
-    expect(initHost({ dir, profile: "docker" }).ok).toBe(true);
+    assert.equal(initHost({ dir, profile: "docker" }).ok, true);
     const second = initHost({ dir, profile: "docker", id: "bobs-laptop" });
-    expect(second.errors).toEqual([]);
-    expect(second.written).toEqual([path.join("hosts", "bobs-laptop.yml")]);
-    expect(initHost({ dir, profile: "docker" }).errors[0]).toContain(
-      "refusing to overwrite: hosts/local.yml",
+    assert.deepEqual(second.errors, []);
+    assert.deepEqual(second.written, [path.join("hosts", "bobs-laptop.yml")]);
+    assert.ok(
+      initHost({ dir, profile: "docker" }).errors[0]?.includes(
+        "refusing to overwrite: hosts/local.yml",
+      ),
     );
   });
 
@@ -367,18 +395,23 @@ describe("orchestrator init host", () => {
           }
         : { errors: r.errors.join("\n") };
     };
-    expect(backend({}).backend).toBe("file");
+    assert.equal(backend({}).backend, "file");
     const ci = backend({ ci: true });
-    expect(ci.backend).toBe("ephemeral");
-    expect(ci.text).toContain(
-      "ends with it, unless\n  # `hq state export` takes it along",
+    assert.equal(ci.backend, "ephemeral");
+    assert.ok(
+      ci.text?.includes(
+        "ends with it, unless\n  # `hq state export` takes it along",
+      ),
+      ci.text,
     );
-    expect(backend({ ci: true, state: "file" }).backend).toBe("file");
-    expect(backend({ state: "ephemeral" }).backend).toBe("ephemeral");
-    expect(backend({ state: "r2" }).errors).toContain(
-      "--state `r2` is not one of file, ephemeral",
+    assert.equal(backend({ ci: true, state: "file" }).backend, "file");
+    assert.equal(backend({ state: "ephemeral" }).backend, "ephemeral");
+    assert.ok(
+      backend({ state: "r2" }).errors?.includes(
+        "--state `r2` is not one of file, ephemeral",
+      ),
     );
-    expect(
+    assert.ok(
       initHost({
         dir: tmp(),
         profile: "ssh",
@@ -387,8 +420,8 @@ describe("orchestrator init host", () => {
         address: "203.0.113.10",
         email: "a@b.example",
         state: "ephemeral",
-      }).errors,
-    ).toContain("--state `ephemeral` is not one of file, s3, r2");
+      }).errors.includes("--state `ephemeral` is not one of file, s3, r2"),
+    );
   });
 
   it("manualDnsRecords: the record `host up` prints, per zone, for a host whose names you write", () => {
@@ -400,10 +433,10 @@ describe("orchestrator init host", () => {
       address: "203.0.113.10",
       email: "ops@example.com",
     }).spec!;
-    expect(manualDnsRecords(own, "203.0.113.10")).toEqual([
+    assert.deepEqual(manualDnsRecords(own, "203.0.113.10"), [
       "*.dev.example.com  A  203.0.113.10",
     ]);
-    expect(manualDnsRecords(own, "2001:db8::1")[0]).toContain("  AAAA  ");
+    assert.ok(manualDnsRecords(own, "2001:db8::1")[0]?.includes("  AAAA  "));
     const ref = initHost({
       dir: tmp(),
       profile: "hetzner",
@@ -411,7 +444,7 @@ describe("orchestrator init host", () => {
       zone: "dev.example.com",
       account: "0123456789abcdef0123456789abcdef",
     }).spec!;
-    expect(manualDnsRecords(ref, "203.0.113.10")).toEqual([]);
+    assert.deepEqual(manualDnsRecords(ref, "203.0.113.10"), []);
   });
 
   it("the verb: `orchestrator init host …` prints the file and the steps; a refusal exits 1", async () => {
@@ -423,7 +456,7 @@ describe("orchestrator init host", () => {
       err: (s) => err.push(s),
       env: {} as NodeJS.ProcessEnv,
     };
-    expect(
+    assert.equal(
       await run(
         [
           "init",
@@ -443,13 +476,15 @@ describe("orchestrator init host", () => {
         ],
         io,
       ),
-    ).toBe(0);
-    expect(out.join("\n")).toContain("wrote hosts/box.yml");
-    expect(out.join("\n")).toContain("hq plan host box");
-    expect(
+      0,
+    );
+    assert.ok(out.join("\n").includes("wrote hosts/box.yml"));
+    assert.ok(out.join("\n").includes("hq plan host box"));
+    assert.equal(
       await run(["init", "host", "--profile", "aws", "--dir", dir], io),
-    ).toBe(1);
-    expect(err.join("\n")).toContain("--region is required");
+      1,
+    );
+    assert.ok(err.join("\n").includes("--region is required"));
   });
 });
 
@@ -462,20 +497,21 @@ describe("init host writes where the host verbs read", () => {
       err: (s) => out.push(s),
       env: { FACTORY_ROOT: repo } as NodeJS.ProcessEnv,
     };
-    expect(await run(["init", "host", "--profile", "docker"], io)).toBe(0);
-    expect(fs.existsSync(path.join(repo, ".hq", "hosts", "local.yml"))).toBe(
+    assert.equal(await run(["init", "host", "--profile", "docker"], io), 0);
+    assert.equal(
+      fs.existsSync(path.join(repo, ".hq", "hosts", "local.yml")),
       true,
     );
-    expect(fs.existsSync(path.join(repo, "hosts"))).toBe(false);
-    expect(loadHostSpec("local", path.join(repo, ".hq")).id).toBe("local");
+    assert.equal(fs.existsSync(path.join(repo, "hosts")), false);
+    assert.equal(loadHostSpec("local", path.join(repo, ".hq")).id, "local");
   });
 });
 
 describe("init host reads the Cloudflare account from the token", () => {
   const accounts = (rows: unknown[], ok = true) =>
     (async (url: string, init?: { headers?: Record<string, string> }) => {
-      expect(url).toBe("https://api.cloudflare.com/client/v4/accounts");
-      expect(init?.headers?.Authorization).toBe("Bearer TOKEN-CANARY");
+      assert.equal(url, "https://api.cloudflare.com/client/v4/accounts");
+      assert.equal(init?.headers?.Authorization, "Bearer TOKEN-CANARY");
       return {
         ok,
         status: ok ? 200 : 403,
@@ -484,13 +520,14 @@ describe("init host reads the Cloudflare account from the token", () => {
     }) as never;
 
   it("answers the account when the token sees exactly one, and nothing otherwise", async () => {
-    expect(
+    assert.deepEqual(
       await edgeAccountFromEnv(
         { CLOUDFLARE_API_TOKEN: "TOKEN-CANARY" } as NodeJS.ProcessEnv,
         accounts([{ id: ACCOUNT, name: "Acme" }]),
       ),
-    ).toEqual({ id: ACCOUNT, name: "Acme" });
-    expect(
+      { id: ACCOUNT, name: "Acme" },
+    );
+    assert.equal(
       await edgeAccountFromEnv(
         { CLOUDFLARE_API_TOKEN: "TOKEN-CANARY" } as NodeJS.ProcessEnv,
         accounts([
@@ -498,19 +535,22 @@ describe("init host reads the Cloudflare account from the token", () => {
           { id: ACCOUNT.replace(/0/g, "1"), name: "b" },
         ]),
       ),
-    ).toBeUndefined();
-    expect(
+      undefined,
+    );
+    assert.equal(
       await edgeAccountFromEnv(
         { CLOUDFLARE_API_TOKEN: "TOKEN-CANARY" } as NodeJS.ProcessEnv,
         accounts([], false),
       ),
-    ).toBeUndefined();
-    expect(
+      undefined,
+    );
+    assert.equal(
       await edgeAccountFromEnv(
         { CLOUDFLARE_API_TOKEN: "TOKEN-CANARY" } as NodeJS.ProcessEnv,
         accounts([{ id: "nope", name: "x" }]),
       ),
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
   it("the verb takes it when --account is absent, says so, and never prints the token", async () => {
@@ -525,7 +565,7 @@ describe("init host reads the Cloudflare account from the token", () => {
       env: { CLOUDFLARE_API_TOKEN: "TOKEN-CANARY" } as NodeJS.ProcessEnv,
       engineDeps: deps,
     };
-    expect(
+    assert.equal(
       await run(
         [
           "init",
@@ -541,18 +581,21 @@ describe("init host reads the Cloudflare account from the token", () => {
         ],
         io,
       ),
-    ).toBe(0);
-    expect(err.join("\n")).toContain(
-      "using the one Cloudflare account this token sees: Acme",
+      0,
     );
-    expect(read(dir, "box").state.accountId).toBe(ACCOUNT);
-    expect([...out, ...err].join("\n")).not.toContain("TOKEN-CANARY");
+    assert.ok(
+      err
+        .join("\n")
+        .includes("using the one Cloudflare account this token sees: Acme"),
+    );
+    assert.equal(read(dir, "box").state.accountId, ACCOUNT);
+    assert.ok(![...out, ...err].join("\n").includes("TOKEN-CANARY"));
   });
 });
 
 describe("init host --gateway", () => {
   const make = (extra: Record<string, unknown>) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "init-gw-"));
+    const dir = tempDir("init-gw-");
     const r = initHost({
       dir,
       id: "h1",
@@ -574,8 +617,8 @@ describe("init host --gateway", () => {
       },
     ]) {
       const { r } = make({ ...extra, gateway: true });
-      expect(r.ok).toBe(true);
-      expect(r.spec!.gateway).toMatchObject({
+      assert.equal(r.ok, true);
+      assertParts(r.spec!.gateway, {
         host: "api.example.com",
         imageTag: `v${ENGINE_VERSION}`,
         app: { serve: "host" },
@@ -588,8 +631,10 @@ describe("init host --gateway", () => {
       gatewayTag: "v9.9.9",
     });
     // The reference host publishes the app elsewhere: no `serve: host` unasked.
-    expect(tagged.r.spec!.gateway).toMatchObject({ imageTag: "v9.9.9" });
-    expect(tagged.r.spec!.gateway!.app?.serve).not.toBe("host");
+    assertParts(tagged.r.spec!.gateway, {
+      imageTag: "v9.9.9",
+    });
+    assert.notEqual(tagged.r.spec!.gateway!.app?.serve, "host");
   });
 
   it("names who manages it, or says that somebody has to be named", () => {
@@ -600,13 +645,15 @@ describe("init host --gateway", () => {
       gateway: true,
     };
     const named = make({ ...ssh, managers: ["alice", "bob"] }).r;
-    expect(named.spec!.gateway!.defaultManagers).toEqual(["alice", "bob"]);
-    expect(named.next.join("\n")).not.toContain("defaultManagers");
-    expect(make(ssh).r.next.join("\n")).toContain("defaultManagers");
+    assert.deepEqual(named.spec!.gateway!.defaultManagers, ["alice", "bob"]);
+    assert.ok(!named.next.join("\n").includes("defaultManagers"));
+    assert.ok(make(ssh).r.next.join("\n").includes("defaultManagers"));
     const flags = (more: Record<string, unknown>) =>
       hostInitOptions({ gateway: true, ...more } as never, "/hq", {}).managers;
-    expect(flags({ users: ["alice,bob"] })).toEqual(["alice"]);
-    expect(flags({ users: ["alice"], managers: ["carol"] })).toEqual(["carol"]);
+    assert.deepEqual(flags({ users: ["alice,bob"] }), ["alice"]);
+    assert.deepEqual(flags({ users: ["alice"], managers: ["carol"] }), [
+      "carol",
+    ]);
   });
 
   it("leaves the file as it was without the flag, and refuses a tag without it or a bad one", () => {
@@ -615,20 +662,21 @@ describe("init host --gateway", () => {
       address: "203.0.113.10",
       email: "a@b.co",
     });
-    expect(r.spec!.gateway).toBeUndefined();
-    expect(r.next.join("\n")).toContain("re-run with `--gateway`");
+    assert.equal(r.spec!.gateway, undefined);
+    assert.ok(r.next.join("\n").includes("re-run with `--gateway`"));
     for (const bad of [
       { gatewayTag: "v1.0.0" },
       { gateway: true, gatewayTag: "not a tag" },
     ])
-      expect(
+      assert.equal(
         make({
           profile: "ssh",
           address: "203.0.113.10",
           email: "a@b.co",
           ...bad,
         }).r.ok,
-      ).toBe(false);
+        false,
+      );
   });
 
   it("leaves the sign-in secrets to the plan, which names the two commands that make them", () => {
@@ -639,21 +687,21 @@ describe("init host --gateway", () => {
       gateway: true,
     });
     const next = r.next.join("\n");
-    expect(next).toContain("hq setup plan --host h1");
+    assert.ok(next.includes("hq setup plan --host h1"), next);
     for (const name of [
       "gatewayAppId",
       "gatewayAppPrivateKey",
       "gatewayGithubClientId",
       "gatewayGithubClientSecret",
     ])
-      expect(next).not.toContain(`store \`${name}\``);
+      assert.ok(!next.includes(`store \`${name}\``), next);
   });
 });
 
 describe("init host --private-images", () => {
   const make = (extra: Record<string, unknown>) =>
     initHost({
-      dir: fs.mkdtempSync(path.join(os.tmpdir(), "init-priv-")),
+      dir: tempDir("init-priv-"),
       id: "h1",
       zone: "example.com",
       profile: "ssh",
@@ -664,15 +712,15 @@ describe("init host --private-images", () => {
 
   it("adds the registry read token the host's pulls need (the plan lists it)", () => {
     const r = make({ privateImages: true, gateway: true });
-    expect(r.ok).toBe(true);
-    expect(r.spec!.image?.pull?.tokenFrom).toBe("secret:ghcrPullToken");
-    expect(r.next.join("\n")).not.toContain("ghcrPullToken");
+    assert.equal(r.ok, true);
+    assert.equal(r.spec!.image?.pull?.tokenFrom, "secret:ghcrPullToken");
+    assert.ok(!r.next.join("\n").includes("ghcrPullToken"));
   });
 
   it("is absent without the flag", () => {
     const r = make({});
-    expect(r.spec!.image?.pull).toBeUndefined();
-    expect(r.next.join("\n")).not.toContain("ghcrPullToken");
+    assert.equal(r.spec!.image?.pull, undefined);
+    assert.ok(!r.next.join("\n").includes("ghcrPullToken"));
   });
 });
 
@@ -705,19 +753,21 @@ describe("init host --profile ssh: the server is in a Terraform folder", () => {
       "lib/outputs.tf": IP,
     });
     const r = initHost({ ...FLAGS, dir, checkouts: [at] });
-    expect(r.errors).toEqual([]);
+    assert.deepEqual(r.errors, []);
     const spec = read(dir, "box");
-    expect(spec.machine.provider).toBe("terraform");
-    expect(spec.machine.terraform).toMatchObject({
+    assert.equal(spec.machine.provider, "terraform");
+    assertParts(spec.machine.terraform, {
       folder: "infra",
       addressOutput: "server_ip",
       apply: false,
     });
-    expect(path.resolve(dir, "hosts", spec.terraform.infra!.dir)).toBe(
+    assert.equal(
+      path.resolve(dir, "hosts", spec.terraform.infra!.dir),
       path.join(at, "infra"),
     );
-    expect(spec.transport.ssh?.address).toBeUndefined();
-    expect(r.next[0]).toMatch(
+    assert.equal(spec.transport.ssh?.address, undefined);
+    assert.match(
+      r.next[0]!,
       /runs `terraform output` in it, reads `server_ip` and applies nothing/,
     );
   });
@@ -725,29 +775,33 @@ describe("init host --profile ssh: the server is in a Terraform folder", () => {
   it("two folders, or two addresses, are a person's choice: it lists them", () => {
     const two = checkout({ "a/main.tf": ROOT + IP, "b/main.tf": ROOT + IP });
     const many = initHost({ ...FLAGS, dir: tmp(), checkouts: [two] });
-    expect(many.errors.join()).toMatch(/say where the server is.*\/a .*\/b /);
+    assert.match(many.errors.join(), /say where the server is.*\/a .*\/b /);
     const dir = tmp();
     const named = { ...FLAGS, dir, terraform: path.join(two, "b") };
     fs.appendFileSync(path.join(two, "b/main.tf"), 'output "app_ip" {}\n');
-    expect(initHost(named).errors.join()).toMatch(
+    assert.match(
+      initHost(named).errors.join(),
       /--terraform-output <name>.*server_ip, app_ip/,
     );
-    expect(
+    assert.match(
       initHost({ ...named, terraformOutput: "nope" }).errors.join(),
-    ).toMatch(/not an output/);
-    expect(initHost({ ...named, terraformOutput: "app_ip" }).errors).toEqual(
+      /not an output/,
+    );
+    assert.deepEqual(
+      initHost({ ...named, terraformOutput: "app_ip" }).errors,
       [],
     );
-    expect(read(dir, "box").machine.terraform?.addressOutput).toBe("app_ip");
+    assert.equal(read(dir, "box").machine.terraform?.addressOutput, "app_ip");
   });
 
   it("an address and a folder are two answers, and a folder belongs to ssh alone", () => {
     const at = checkout({ "main.tofu": ROOT + IP });
-    expect(
+    assert.equal(
       initHost({ ...FLAGS, dir: tmp(), address: "203.0.113.9", terraform: at })
-        .errors,
-    ).toHaveLength(1);
-    expect(
+        .errors.length,
+      1,
+    );
+    assert.match(
       initHost({
         ...FLAGS,
         profile: "docker",
@@ -756,10 +810,13 @@ describe("init host --profile ssh: the server is in a Terraform folder", () => {
         dir: tmp(),
         terraform: at,
       }).errors.join(),
-    ).toMatch(/--terraform belongs/);
+      /--terraform belongs/,
+    );
     const dir = tmp();
-    expect(initHost({ ...FLAGS, dir, terraform: at }).errors).toEqual([]);
-    expect(read(dir, "box").terraform.infra?.dir).toContain(path.basename(at));
+    assert.deepEqual(initHost({ ...FLAGS, dir, terraform: at }).errors, []);
+    assert.ok(
+      read(dir, "box").terraform.infra?.dir?.includes(path.basename(at)),
+    );
   });
 
   it("the command looks in the HQ and in the checkouts of its fleet file", async () => {
@@ -784,11 +841,10 @@ describe("init host --profile ssh: the server is in a Terraform folder", () => {
       ],
       io,
     );
-    expect([code, said.join("\n")]).toEqual([
-      0,
-      expect.stringContaining("wrote"),
-    ]);
-    expect(read(path.join(hq, ".hq"), "box").terraform.infra?.dir).toBe(
+    assert.equal(code, 0);
+    assert.ok(said.join("\n").includes("wrote"), said.join("\n"));
+    assert.equal(
+      read(path.join(hq, ".hq"), "box").terraform.infra?.dir,
       "../../terraform",
     );
   });

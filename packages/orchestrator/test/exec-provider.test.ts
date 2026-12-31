@@ -1,17 +1,17 @@
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { ActionNeededError } from "../src/action-needed.js";
-import { rememberSpecDir } from "../src/providers/custom.js";
-import {
-  hostConverge,
-  hostDown,
-  hostUp,
-  targetFromOutputs,
-} from "../src/host/engine.js";
-import { HOST_KEY_SECRET } from "../src/host/hostkey.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { resolve, runProgram } from "./helpers/pulumi-monitor.ts";
+import { ActionNeededError } from "../src/shared/action-needed.ts";
+import { rememberSpecDir } from "../src/providers/custom.ts";
+import { hostConverge } from "../src/host/converge-run.ts";
+import { hostDown } from "../src/host/down.ts";
+import { hostUp } from "../src/host/up.ts";
+import { targetFromOutputs } from "../src/host/stack.ts";
+import { HOST_KEY_SECRET } from "../src/host/hostkey.ts";
 import {
   EXEC_MAX_OUTPUT_BYTES,
   EXEC_PROTOCOL_VERSION,
@@ -28,36 +28,32 @@ import {
   type ExecContext,
   type ExecIdentity,
   type ExecProcessResult,
-} from "../src/providers/machine/exec.js";
-import { machineProvider } from "../src/providers/machine/index.js";
-import { buildHostProgram } from "../src/program.js";
-import { assertWithinBudget } from "../src/host/cost.js";
-import { profilesOf } from "../src/profiles.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { requiredSecrets } from "../src/schema/preflight.js";
-import { handedOverEngine } from "./helpers/handed-over-engine.js";
-import {
-  installMocks,
-  resolve,
-  runProgram,
-} from "./helpers/host-pulumi-mock.js";
-import { freshSpec, REPO_ROOT, TEST_SECRETS } from "./helpers/specs.js";
+} from "../src/providers/machine/exec.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
+import { buildHostProgram } from "../src/host/program.ts";
+import { assertWithinBudget } from "../src/host/cost.ts";
+import { profilesOf } from "../src/host/profiles.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { requiredSecrets } from "../src/schema/preflight.ts";
+import { handedOverEngine } from "./helpers/handed-over-engine.ts";
+import { installMocks } from "./helpers/host-pulumi-mock.ts";
+import { freshSpec, REPO_ROOT, TEST_SECRETS } from "./helpers/specs.ts";
 
 /**
  * `machine.provider: exec`: a machine a program of the owner's hands over, over versioned JSON on stdio. The
- * program here is a real script (`helpers/exec-machine-program.mjs`) that keeps its inventory in a file, so the
+ * program here is a real script (`helpers/exec-machine-program.ts`) that keeps its inventory in a file, so the
  * protocol is spoken for real; the engine's other seams (the stack, ssh, the store) are the fakes of
  * `host-engine.test.ts`.
  */
-const HELPERS = path.join(__dirname, "helpers");
+const HELPERS = path.join(import.meta.dirname, "helpers");
 const TOKEN = "fake-provider-token-LEAK-CANARY";
 const SECRETS: Record<string, string> = { ...TEST_SECRETS, fakeToken: TOKEN };
 
 let tmp: string;
-beforeAll(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "exec-provider-"));
+before(() => {
+  tmp = tempDir("exec-provider-");
 });
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 interface World {
   spec: HostSpec;
@@ -99,7 +95,7 @@ function world(
     machine: {
       provider: "exec",
       exec: {
-        command: o.command ?? ["node", "exec-machine-program.mjs"],
+        command: o.command ?? ["node", "exec-machine-program.ts"],
         env: { FAKE_TOKEN: "secret:fakeToken" },
         settings: {
           state,
@@ -157,54 +153,60 @@ describe("the protocol, against a real program", () => {
   it("doctor, acquire, resolve, list and release speak version 1 and name the host", async () => {
     const w = world();
     const ctx = ctxOf(w);
-    expect(await execDoctor(ctx)).toEqual({ message: "fake provider ready" });
-    expect(await execResolve(ctx)).toBeUndefined();
-    expect(await execList(ctx)).toEqual([]);
+    assert.deepEqual(await execDoctor(ctx), { message: "fake provider ready" });
+    assert.equal(await execResolve(ctx), undefined);
+    assert.deepEqual(await execList(ctx), []);
 
     const made = await execAcquire(ctx);
-    expect(made.created).toBe(true);
-    expect(made.address).toBe("198.51.100.7");
-    expect(made.identity).toEqual({
+    assert.equal(made.created, true);
+    assert.equal(made.address, "198.51.100.7");
+    assert.deepEqual(made.identity, {
       hostId: w.spec.id,
       name: execMachineName(w.spec),
       cloudId: "fake-1",
     });
-    expect(execMachineName(w.spec)).toBe(w.spec.namePrefix);
+    assert.equal(execMachineName(w.spec), w.spec.namePrefix);
 
     const found = await execResolve(ctx);
-    expect(found?.identity).toEqual(made.identity);
-    expect(found?.created).toBe(false);
-    expect(await execList(ctx)).toEqual([made.identity]);
+    assert.deepEqual(found?.identity, made.identity);
+    assert.equal(found?.created, false);
+    assert.deepEqual(await execList(ctx), [made.identity]);
 
     await execRelease(ctx, made.identity);
-    expect(w.inventory()).toEqual([]);
-    expect(await execList(ctx)).toEqual([]);
+    assert.deepEqual(w.inventory(), []);
+    assert.deepEqual(await execList(ctx), []);
 
     // Every request carried the version, the operation, the host and its own config.
     const sent = w.requests().map((r) => r.request);
-    expect(sent.map((r) => r.operation)).toEqual([
-      "doctor",
-      "resolve",
-      "list",
-      "acquire",
-      "resolve",
-      "list",
-      "release",
-      "list",
-    ]);
+    assert.deepEqual(
+      sent.map((r) => r.operation),
+      [
+        "doctor",
+        "resolve",
+        "list",
+        "acquire",
+        "resolve",
+        "list",
+        "release",
+        "list",
+      ],
+    );
     for (const r of sent) {
-      expect(r.protocolVersion).toBe(EXEC_PROTOCOL_VERSION);
-      expect(r.host).toEqual({ id: w.spec.id, namePrefix: w.spec.namePrefix });
-      expect(r.config.state).toBe(w.state);
+      assert.equal(r.protocolVersion, EXEC_PROTOCOL_VERSION);
+      assert.deepEqual(r.host, {
+        id: w.spec.id,
+        namePrefix: w.spec.namePrefix,
+      });
+      assert.equal(r.config.state, w.state);
     }
     const acquire = sent.find((r) => r.operation === "acquire")!;
-    expect(acquire.desired).toEqual({
+    assert.deepEqual(acquire.desired, {
       hostId: w.spec.id,
       name: w.spec.namePrefix,
       ssh: { user: "ubuntu", publicKey: TEST_SECRETS.hostSshPublicKey },
     });
     const release = sent.find((r) => r.operation === "release")!;
-    expect(release.identity).toEqual(made.identity);
+    assert.deepEqual(release.identity, made.identity);
   });
 
   it("acquire is idempotent on the host id: asked twice, one machine and `created` only the first time", async () => {
@@ -212,10 +214,10 @@ describe("the protocol, against a real program", () => {
     const ctx = ctxOf(w);
     const first = await execAcquire(ctx);
     const second = await execAcquire(ctx);
-    expect(first.created).toBe(true);
-    expect(second.created).toBe(false);
-    expect(second.identity).toEqual(first.identity);
-    expect(w.inventory()).toHaveLength(1);
+    assert.equal(first.created, true);
+    assert.equal(second.created, false);
+    assert.deepEqual(second.identity, first.identity);
+    assert.equal(w.inventory().length, 1);
   });
 
   it("a program's machines of OTHER hosts are never this host's: list leaves them out", async () => {
@@ -239,10 +241,13 @@ describe("the protocol, against a real program", () => {
     // One inventory shared by two hosts, as a real account is.
     fs.copyFileSync(other.state, w.state);
     const ctx = ctxOf(w);
-    expect(await execList(ctx)).toEqual([]);
+    assert.deepEqual(await execList(ctx), []);
     await execAcquire(ctx);
-    expect((await execList(ctx)).map((i) => i.hostId)).toEqual([w.spec.id]);
-    expect(w.inventory()).toHaveLength(2);
+    assert.deepEqual(
+      (await execList(ctx)).map((i) => i.hostId),
+      [w.spec.id],
+    );
+    assert.equal(w.inventory().length, 2);
   });
 });
 
@@ -256,44 +261,49 @@ describe("a release names the full identity, and a wrong one is refused", () => 
 
   it("the program refuses a cloudId it does not hold, and nothing is removed", async () => {
     const { w, ctx, identity } = await held();
-    await expect(
+    await assert.rejects(
       execRelease(ctx, { ...identity, cloudId: "fake-99" }),
-    ).rejects.toThrow(/refusing: no machine is held under/);
-    expect(w.inventory()).toHaveLength(1);
+      { message: /refusing: no machine is held under/ },
+    );
+    assert.equal(w.inventory().length, 1);
     // The right one still goes.
     await execRelease(ctx, identity);
-    expect(w.inventory()).toHaveLength(0);
+    assert.equal(w.inventory().length, 0);
   });
 
   it("the engine refuses another host's machine, a wrong name and an incomplete identity before the program runs", async () => {
     const { w, ctx, identity } = await held();
     const before = w.ops().length;
-    await expect(
+    await assert.rejects(
       execRelease(ctx, { ...identity, hostId: "other-host" }),
-    ).rejects.toThrow(/for host `other-host`, not for `acme-hel1`/);
-    await expect(
+      { message: /for host `other-host`, not for `acme-hel1`/ },
+    );
+    await assert.rejects(
       execRelease(ctx, { ...identity, name: "someone-elses" }),
-    ).rejects.toThrow(/is named `someone-elses`/);
-    await expect(
+      { message: /is named `someone-elses`/ },
+    );
+    await assert.rejects(
       execRelease(ctx, {
         hostId: identity.hostId,
         name: identity.name,
       } as never),
-    ).rejects.toThrow(/full identity/);
-    await expect(
+      { message: /full identity/ },
+    );
+    await assert.rejects(
       execRelease(ctx, { ...identity, extra: "x" } as never),
-    ).rejects.toThrow(/full identity/);
-    expect(w.ops()).toHaveLength(before);
-    expect(w.inventory()).toHaveLength(1);
+      { message: /full identity/ },
+    );
+    assert.equal(w.ops().length, before);
+    assert.equal(w.inventory().length, 1);
   });
 
   it("a program that says it released something else is caught", async () => {
     const w = world({ fault: { release: "echo" } });
     const ctx = ctxOf(w);
     const made = await execAcquire(ctx);
-    await expect(execRelease(ctx, made.identity)).rejects.toThrow(
-      /does not say `released: true` for exactly `fake-1`/,
-    );
+    await assert.rejects(execRelease(ctx, made.identity), {
+      message: /does not say `released: true` for exactly `fake-1`/,
+    });
   });
 });
 
@@ -304,42 +314,42 @@ describe("what a program may get wrong, named", () => {
   ) => f(ctxOf(world({ fault })));
 
   it("an answer that is not JSON; a wrong version; an exit code; a machine of another host", async () => {
-    await expect(ask({ resolve: "badjson" }, execResolve)).rejects.toThrow(
-      /did not answer with one JSON object/,
-    );
-    await expect(ask({ doctor: "version" }, execDoctor)).rejects.toThrow(
-      /protocol version 2, and this engine speaks 1/,
-    );
-    await expect(ask({ doctor: "exit" }, execDoctor)).rejects.toThrow(
-      /machine\.exec doctor: .* exited 3/,
-    );
-    await expect(ask({ acquire: "otherhost" }, execAcquire)).rejects.toThrow(
-      /for host `someone-else`, not for `acme-hel1`/,
-    );
+    await assert.rejects(ask({ resolve: "badjson" }, execResolve), {
+      message: /did not answer with one JSON object/,
+    });
+    await assert.rejects(ask({ doctor: "version" }, execDoctor), {
+      message: /protocol version 2, and this engine speaks 1/,
+    });
+    await assert.rejects(ask({ doctor: "exit" }, execDoctor), {
+      message: /machine\.exec doctor: .* exited 3/,
+    });
+    await assert.rejects(ask({ acquire: "otherhost" }, execAcquire), {
+      message: /for host `someone-else`, not for `acme-hel1`/,
+    });
   });
 
   it("`list` must be an array: a missing or null one proves nothing", async () => {
-    await expect(ask({ list: "nonarray" }, execList)).rejects.toThrow(
-      /`machines` must be an array/,
-    );
-    await expect(ask({ list: "missing" }, execList)).rejects.toThrow(
-      /`machines` must be an array/,
-    );
+    await assert.rejects(ask({ list: "nonarray" }, execList), {
+      message: /`machines` must be an array/,
+    });
+    await assert.rejects(ask({ list: "missing" }, execList), {
+      message: /`machines` must be an array/,
+    });
   });
 
   it("a program that hangs is stopped at its deadline; one that floods; one that is not there", async () => {
     const hang = world({ fault: { doctor: "hang" }, timeoutSeconds: 1 });
-    await expect(execDoctor(ctxOf(hang))).rejects.toThrow(
-      /did not answer in 1 s \(`machine\.exec\.timeoutSeconds`\)/,
-    );
-    await expect(ask({ doctor: "flood" }, execDoctor)).rejects.toThrow(
-      new RegExp(`more than ${EXEC_MAX_OUTPUT_BYTES} bytes`),
-    );
+    await assert.rejects(execDoctor(ctxOf(hang)), {
+      message: /did not answer in 1 s \(`machine\.exec\.timeoutSeconds`\)/,
+    });
+    await assert.rejects(ask({ doctor: "flood" }, execDoctor), {
+      message: new RegExp(`more than ${EXEC_MAX_OUTPUT_BYTES} bytes`),
+    });
     const gone = world({ command: ["no-such-program-clanker"] });
-    await expect(execDoctor(ctxOf(gone))).rejects.toThrow(
-      /no-such-program-clanker could not be started/,
-    );
-    expect(
+    await assert.rejects(execDoctor(ctxOf(gone)), {
+      message: /no-such-program-clanker could not be started/,
+    });
+    assertParts(
       await spawnProgram({
         command: "node",
         args: ["-e", "process.exit(0)"],
@@ -348,8 +358,9 @@ describe("what a program may get wrong, named", () => {
         stdin: "",
         timeoutMs: 5000,
       }),
-    ).toMatchObject({ end: "exited", code: 0, stdout: "" });
-    expect(ExecProviderError.name).toBe("ExecProviderError");
+      { end: "exited", code: 0, stdout: "" },
+    );
+    assert.equal(ExecProviderError.name, "ExecProviderError");
   });
 
   it("the deadline holds for a program whose child keeps its output open, and the child is stopped too", async () => {
@@ -362,7 +373,7 @@ describe("what a program may get wrong, named", () => {
       stdin: "",
       timeoutMs: 700,
     });
-    expect(hung.end).toBe("timed-out");
+    assert.equal(hung.end, "timed-out");
     // A program that exits while a descendant still holds the pipe is stopped at the deadline as well.
     const orphan = await spawnProgram({
       command: "sh",
@@ -372,17 +383,19 @@ describe("what a program may get wrong, named", () => {
       stdin: "",
       timeoutMs: 700,
     });
-    expect(orphan.end).toBe("timed-out");
-    expect(Date.now() - started).toBeLessThan(10_000);
+    assert.equal(orphan.end, "timed-out");
+    assert.ok(Date.now() - started < 10_000);
   });
 
   it("an error answer is the program's own words, with the secret values starred out", async () => {
     const lines: string[] = [];
     const w = world({ fault: { doctor: "exit" } });
-    await expect(execDoctor(ctxOf(w, { lines }))).rejects.toThrow(/exited 3/);
+    await assert.rejects(execDoctor(ctxOf(w, { lines })), {
+      message: /exited 3/,
+    });
     const said = lines.join("\n");
-    expect(said).toContain("cannot reach the account");
-    expect(said).not.toContain(TOKEN);
+    assert.ok(said.includes("cannot reach the account"), said);
+    assert.ok(!said.includes(TOKEN), said);
   });
 
   it('a program that answers {"error"} is a failure with that message', async () => {
@@ -392,9 +405,9 @@ describe("what a program may get wrong, named", () => {
       stdout: JSON.stringify({ error: `no quota for ${TOKEN}` }),
       stderr: "",
     });
-    await expect(execDoctor(ctxOf(world(), { run }))).rejects.toThrow(
-      /machine\.exec doctor: no quota for \*+/,
-    );
+    await assert.rejects(execDoctor(ctxOf(world(), { run })), {
+      message: /machine\.exec doctor: no quota for \*+/,
+    });
   });
 });
 
@@ -413,26 +426,27 @@ describe("what the program is run with", () => {
       }),
     );
     const { env, cwd } = w.requests()[0]!;
-    expect(env.FAKE_TOKEN).toBe(TOKEN);
-    expect(env.HOME).toBe("/home/x");
-    expect(env.HTTPS_PROXY).toBe("http://proxy.invalid:3128");
-    expect(JSON.stringify(env)).not.toContain("must-not-leak");
-    expect(Object.keys(env)).not.toContain("AWS_SECRET_ACCESS_KEY");
-    expect(fs.realpathSync(cwd)).toBe(fs.realpathSync(HELPERS));
+    assert.equal(env.FAKE_TOKEN, TOKEN);
+    assert.equal(env.HOME, "/home/x");
+    assert.equal(env.HTTPS_PROXY, "http://proxy.invalid:3128");
+    assert.ok(!JSON.stringify(env).includes("must-not-leak"));
+    assert.ok(!Object.keys(env).includes("AWS_SECRET_ACCESS_KEY"));
+    assert.equal(fs.realpathSync(cwd), fs.realpathSync(HELPERS));
   });
 
   it("an argument list: a path with a slash is the spec's folder's, a bare name is looked up", () => {
     const rel = world({ command: ["./bin/hand-over", "--json"] });
-    expect(execCommandLine(rel.spec, "/repo/hosts")).toEqual({
+    assert.deepEqual(execCommandLine(rel.spec, "/repo/hosts"), {
       command: "/repo/hosts/bin/hand-over",
       args: ["--json"],
     });
     const abs = world({ command: ["/opt/hand-over"] });
-    expect(execCommandLine(abs.spec, "/repo/hosts").command).toBe(
+    assert.equal(
+      execCommandLine(abs.spec, "/repo/hosts").command,
       "/opt/hand-over",
     );
     const bare = world({ command: ["hand-over", "x y"] });
-    expect(execCommandLine(bare.spec, "/repo/hosts")).toEqual({
+    assert.deepEqual(execCommandLine(bare.spec, "/repo/hosts"), {
       command: "hand-over",
       args: ["x y"],
     });
@@ -450,61 +464,69 @@ describe("`host up` and `host down` with a program behind the machine", () => {
     const w = world();
     const e = engine(w);
     const out = await hostUp(w.spec, e.deps);
-    expect(out.serverIp).toBe("198.51.100.7");
-    expect(w.ops().slice(0, 2)).toEqual(["doctor", "acquire"]);
-    expect(w.inventory()).toHaveLength(1);
+    assert.equal(out.serverIp, "198.51.100.7");
+    assert.deepEqual(w.ops().slice(0, 2), ["doctor", "acquire"]);
+    assert.equal(w.inventory().length, 1);
 
     // The program's address is the host program's input, and the converge's target; a stale address in the state is not used.
-    expect(e.opened[0]!.entry.input).toMatchObject({
+    assertParts(e.opened[0]!.entry.input, {
       machine: { address: "198.51.100.7" },
     });
     const converge = e.sshScripts.find((s) => s.script.length > 0)!;
-    expect(converge.target.host).toBe("198.51.100.7");
-    expect(converge.target.user).toBe("ubuntu");
-    expect(converge.script).toContain("existing server bootstrap");
+    assert.equal(converge.target.host, "198.51.100.7");
+    assert.equal(converge.target.user, "ubuntu");
+    assert.ok(
+      converge.script.includes("existing server bootstrap"),
+      converge.script,
+    );
     // The program's token is the program's: never in the stack's input, env or the converge's script.
-    expect(JSON.stringify(e.opened.map((o) => o.envVars))).not.toContain(TOKEN);
-    expect(JSON.stringify(e.opened.map((o) => o.entry.input))).not.toContain(
-      TOKEN,
+    assert.ok(!JSON.stringify(e.opened.map((o) => o.envVars)).includes(TOKEN));
+    assert.ok(
+      !JSON.stringify(e.opened.map((o) => o.entry.input)).includes(TOKEN),
     );
-    expect(JSON.stringify(e.opened.map((o) => o.entry.secrets))).not.toContain(
-      TOKEN,
+    assert.ok(
+      !JSON.stringify(e.opened.map((o) => o.entry.secrets)).includes(TOKEN),
     );
-    expect(e.sshScripts.map((s) => s.script).join("\n")).not.toContain(TOKEN);
+    assert.ok(
+      !e.sshScripts
+        .map((s) => s.script)
+        .join("\n")
+        .includes(TOKEN),
+    );
     // A machine the program made in this call has a host key the engine has never seen.
-    expect(e.logs.join("\n")).toContain("this machine was made in this call");
+    assert.ok(e.logs.join("\n").includes("this machine was made in this call"));
 
     // Up again: acquire answers the same machine, nothing new is made, no new key is recorded.
     const again = engine(w);
     await hostUp(w.spec, again.deps);
-    expect(w.inventory()).toHaveLength(1);
-    expect(again.logs.join("\n")).not.toContain(
-      "this machine was made in this call",
+    assert.equal(w.inventory().length, 1);
+    assert.ok(
+      !again.logs.join("\n").includes("this machine was made in this call"),
     );
-    expect(w.ops().filter((o) => o === "acquire")).toHaveLength(2);
+    assert.equal(w.ops().filter((o) => o === "acquire").length, 2);
 
     // Down: the host's stack goes first, the machine after, each by the identity the program listed.
     const before = w.ops().length;
     const down = engine(w);
     const steps = await hostDown(w.spec, down.deps);
-    expect(down.ops).toContain("destroy");
+    assert.ok(down.ops.includes("destroy"));
     const sent = w.requests().slice(before);
     const releases = sent.filter((r) => r.request.operation === "release");
-    expect(releases).toHaveLength(1);
-    expect(releases[0]!.request.identity).toEqual({
+    assert.equal(releases.length, 1);
+    assert.deepEqual(releases[0]!.request.identity, {
       hostId: w.spec.id,
       name: w.spec.namePrefix,
       cloudId: "fake-1",
     });
     // Asked for the inventory again afterwards: the last word is `list`.
-    expect(sent.at(-1)!.request.operation).toBe("list");
-    expect(w.inventory()).toEqual([]);
-    expect(steps.map((s) => s[2])).toContain(`exec:${w.spec.id}::fake-1`);
+    assert.equal(sent.at(-1)!.request.operation, "list");
+    assert.deepEqual(w.inventory(), []);
+    assert.ok(steps.map((s) => s[2]).includes(`exec:${w.spec.id}::fake-1`));
 
     // A second down finds nothing to release.
     const after = w.ops().length;
     await hostDown(w.spec, engine(w).deps);
-    expect(w.ops().slice(after)).not.toContain("release");
+    assert.ok(!w.ops().slice(after).includes("release"));
   });
 
   it("a run that dies after `acquire` made the machine has already recorded the rekey intent", async () => {
@@ -514,59 +536,60 @@ describe("`host up` and `host down` with a program behind the machine", () => {
     const KEY_A = `${id} ssh-ed25519 ${blob(1)}`;
     const failing = engine(w, { previewFails: true });
     failing.esc[HOST_KEY_SECRET] = KEY_A;
-    await expect(hostUp(w.spec, failing.deps)).rejects.toThrow(
-      "the preview was refused",
-    );
+    await assert.rejects(hostUp(w.spec, failing.deps), {
+      message: /the preview was refused/,
+    });
     // The machine exists now; the intent is stored although nothing was applied.
-    expect(w.inventory()).toHaveLength(1);
-    expect(failing.esc[HOST_KEY_SECRET]).toBe(`${KEY_A} rekey-pending`);
+    assert.equal(w.inventory().length, 1);
+    assert.equal(failing.esc[HOST_KEY_SECRET], `${KEY_A} rekey-pending`);
     // The next run's `acquire` says `created: false`: the stored intent is what lets the new key in, and the
     // run goes through (the host-key states themselves are held by host-engine.test.ts).
     const next = engine(w);
     next.esc[HOST_KEY_SECRET] = failing.esc[HOST_KEY_SECRET]!;
-    await expect(hostUp(w.spec, next.deps)).resolves.toBeDefined();
-    expect(w.inventory()).toHaveLength(1);
+    assert.notEqual(await hostUp(w.spec, next.deps), undefined);
+    assert.equal(w.inventory().length, 1);
   });
 
   it("`host down --dry-run` lists the machine that would go, and releases nothing", async () => {
     const w = world();
     await hostUp(w.spec, engine(w).deps);
     const steps = await hostDown(w.spec, engine(w).deps, { dryRun: true });
-    expect(steps.map((s) => s[0] + " " + s[2])).toContain(
-      `delete exec:${w.spec.id}::fake-1`,
+    assert.ok(
+      steps
+        .map((s) => s[0] + " " + s[2])
+        .includes(`delete exec:${w.spec.id}::fake-1`),
     );
-    expect(w.ops()).not.toContain("release");
-    expect(w.inventory()).toHaveLength(1);
+    assert.ok(!w.ops().includes("release"));
+    assert.equal(w.inventory().length, 1);
   });
 
   it("down does not report a host gone while the program still lists its machine", async () => {
     const w = world({ fault: { release: "noop" } });
     await hostUp(w.spec, engine(w).deps);
-    await expect(hostDown(w.spec, engine(w).deps)).rejects.toThrow(
-      ActionNeededError,
-    );
-    await expect(hostDown(w.spec, engine(w).deps)).rejects.toThrow(
-      /still lists 1 machine\(s\) of this host after the release: fake-1/,
-    );
+    await assert.rejects(hostDown(w.spec, engine(w).deps), ActionNeededError);
+    await assert.rejects(hostDown(w.spec, engine(w).deps), {
+      message:
+        /still lists 1 machine\(s\) of this host after the release: fake-1/,
+    });
   });
 
   it("a program that cannot say it is ready stops `host up` before anything is made", async () => {
     const w = world({ fault: { doctor: "exit" } });
     const e = engine(w);
-    await expect(hostUp(w.spec, e.deps)).rejects.toThrow(/doctor/);
-    expect(w.ops()).toEqual(["doctor"]);
-    expect(e.opened).toEqual([]);
-    expect(w.inventory()).toEqual([]);
+    await assert.rejects(hostUp(w.spec, e.deps), { message: /doctor/ });
+    assert.deepEqual(w.ops(), ["doctor"]);
+    assert.deepEqual(e.opened, []);
+    assert.deepEqual(w.inventory(), []);
   });
 
   it("with no machine held, a verb that is not `host up` gets no address and makes none", async () => {
     const w = world();
     const e = engine(w);
     // `host converge` reads: `resolve` says there is none, and the converge has nothing to reach.
-    await expect(hostConverge(w.spec, e.deps)).rejects.toThrow();
-    expect(w.ops()).toEqual(["resolve"]);
-    expect(w.inventory()).toEqual([]);
-    expect(e.logs.join("\n")).toContain("holds no machine for this host");
+    await assert.rejects(hostConverge(w.spec, e.deps));
+    assert.deepEqual(w.ops(), ["resolve"]);
+    assert.deepEqual(w.inventory(), []);
+    assert.ok(e.logs.join("\n").includes("holds no machine for this host"));
   });
 
   it("the program's own address wins over the state's: a moved machine is reached where it is now", async () => {
@@ -578,15 +601,16 @@ describe("`host up` and `host down` with a program behind the machine", () => {
     const e = engine(w);
     await hostConverge(w.spec, e.deps);
     const converge = e.sshScripts.find((s) => s.script.length > 0)!;
-    expect(converge.target.host).toBe("198.51.100.99");
-    expect(
+    assert.equal(converge.target.host, "198.51.100.99");
+    assert.equal(
       targetFromOutputs(w.spec, { serverIp: "198.51.100.99" }).serverIp,
-    ).toBe("198.51.100.99");
+      "198.51.100.99",
+    );
   });
 });
 
 describe("the host program of a handed-over machine", () => {
-  beforeAll(() => installMocks());
+  before(() => installMocks());
 
   it("declares no resource for the machine, and its address is the program's", async () => {
     const w = world();
@@ -597,12 +621,15 @@ describe("the host program of a handed-over machine", () => {
         machine: { address: "198.51.100.7" },
       }),
     );
-    expect(await resolve(held.outputs.serverIp)).toBe("198.51.100.7");
-    expect(held.run.resources.map((r) => r.type)).toEqual([]);
+    assert.equal(await resolve(held.outputs.serverIp), "198.51.100.7");
+    assert.deepEqual(
+      held.run.resources.map((r) => r.type),
+      [],
+    );
     const none = await runProgram(
       buildHostProgram({ spec: w.spec, secrets: SECRETS }),
     );
-    expect(await resolve(none.outputs.serverIp)).toBe(NO_MACHINE_ADDRESS);
+    assert.equal(await resolve(none.outputs.serverIp), NO_MACHINE_ADDRESS);
   });
 });
 
@@ -622,87 +649,100 @@ describe("the spec", () => {
   };
 
   it("`exec` needs its block, the block belongs to `exec`, and the transport is ssh", () => {
-    expect(
-      issues({ machine: { provider: "exec", firewall: { ssh: true } } }),
-    ).toContain("needs an `exec` block");
-    expect(
+    assert.ok(
+      issues({
+        machine: { provider: "exec", firewall: { ssh: true } },
+      }).includes("needs an `exec` block"),
+    );
+    assert.ok(
       issues({
         machine: { provider: "existing", exec, firewall: { ssh: true } },
-      }),
-    ).toContain("belongs to `machine.provider: exec`");
-    expect(
+      }).includes("belongs to `machine.provider: exec`"),
+    );
+    assert.match(
       issues({
         machine: { provider: "exec", exec },
         transport: { provider: "local" },
       }),
-    ).toMatch(/transport/);
+      /transport/,
+    );
   });
 
   it("the address comes from the program, so `transport.ssh.address` is refused; the login is the spec's", () => {
-    expect(
+    assert.ok(
       issues({
         machine: { provider: "exec", exec },
         transport: {
           provider: "ssh",
           ssh: { address: "203.0.113.10", user: "ubuntu" },
         },
-      }),
-    ).toContain("drop `transport.ssh.address`");
-    expect(
+      }).includes("drop `transport.ssh.address`"),
+    );
+    assert.equal(
       issues({
         machine: { provider: "exec", exec, firewall: { ssh: true } },
         transport: { provider: "ssh", ssh: { user: "ubuntu" } },
         ingress: { provider: "none" },
         access: { provider: "none" },
       }),
-    ).toBe("");
+      "",
+    );
   });
 
   it("an unknown machine is refused; the command is a list, never a shell line", () => {
-    expect(
-      issues({ machine: { provider: "custom", firewall: { ssh: true } } }),
-    ).toContain("Invalid option");
-    expect(
+    assert.ok(
+      issues({
+        machine: { provider: "custom", firewall: { ssh: true } },
+      }).includes("Invalid option"),
+    );
+    assert.notEqual(
       issues({
         machine: { provider: "exec", exec: { command: "node x.mjs" } },
       }),
-    ).not.toBe("");
-    expect(
+      "",
+    );
+    assert.notEqual(
       issues({ machine: { provider: "exec", exec: { command: [] } } }),
-    ).not.toBe("");
-    expect(
+      "",
+    );
+    assert.notEqual(
       issues({
         machine: {
           provider: "exec",
           exec: { ...exec, timeoutSeconds: 5000 },
         },
       }),
-    ).not.toBe("");
+      "",
+    );
   });
 
   it("is the `ssh` profile; the seam hands the machine over and creates no server of its own", () => {
     const w = world();
-    expect(profilesOf(w.spec).map((p) => p.id)).toEqual(["ssh"]);
+    assert.deepEqual(
+      profilesOf(w.spec).map((p) => p.id),
+      ["ssh"],
+    );
     const p = machineProvider(w.spec);
-    expect(p.id).toBe("exec");
-    expect(p.handOver).toBeDefined();
-    expect(p.createsServer).toBe(true);
-    expect(p.ownsFirewall).toBe(false);
-    expect(p.sshUser(w.spec)).toBe("ubuntu");
+    assert.equal(p.id, "exec");
+    assert.notEqual(p.handOver, undefined);
+    assert.equal(p.createsServer, true);
+    assert.equal(p.ownsFirewall, false);
+    assert.equal(p.sshUser(w.spec), "ubuntu");
     for (const other of ["existing", "hetzner", "aws"] as const)
-      expect(
+      assert.equal(
         machineProvider({
           ...w.spec,
           machine: { ...w.spec.machine, provider: other },
         } as HostSpec).handOver,
-      ).toBeUndefined();
+        undefined,
+      );
   });
 
   it("its secrets are the block's own: no cloud token is asked for", () => {
     const w = world();
     const names = requiredSecrets(w.spec).map((s) => s.name);
-    expect(names).toContain("fakeToken");
-    expect(names).not.toContain("hetznerToken");
+    assert.ok(names.includes("fakeToken"));
+    assert.ok(!names.includes("hetznerToken"));
   });
 
   it("a budget on it is refused: the program chooses the machine, so its cost cannot be told", () => {
@@ -711,9 +751,9 @@ describe("the spec", () => {
       ...w.spec,
       budget: { monthlyUsd: 10 },
     });
-    expect(() => assertWithinBudget(budgeted, "host up")).toThrow(
-      /the program behind `machine\.exec` chooses the machine itself/,
-    );
+    assert.throws(() => assertWithinBudget(budgeted, "host up"), {
+      message: /the program behind `machine\.exec` chooses the machine itself/,
+    });
   });
 });
 
@@ -732,9 +772,12 @@ describe("the shipped example", () => {
 
   it("exec.yml is a spec the engine accepts, on the `ssh` profile", () => {
     const s = spec();
-    expect(s.machine.provider).toBe("exec");
-    expect(profilesOf(s).map((p) => p.id)).toEqual(["ssh"]);
-    expect(s.machine.exec?.command[0]).toBe("node");
+    assert.equal(s.machine.provider, "exec");
+    assert.deepEqual(
+      profilesOf(s).map((p) => p.id),
+      ["ssh"],
+    );
+    assert.equal(s.machine.exec?.command[0], "node");
   });
 
   it("machine-program.mjs hands over a pool's server, idempotently, and releases only the full identity", async () => {
@@ -760,18 +803,19 @@ describe("the shipped example", () => {
       log: () => {},
     };
     const a = await execAcquire(ctx);
-    expect(a.created).toBe(true);
-    expect(["203.0.113.21", "203.0.113.22"]).toContain(a.address);
+    assert.equal(a.created, true);
+    assert.ok(["203.0.113.21", "203.0.113.22"].includes(a.address));
     const b = await execAcquire(ctx);
-    expect(b.created).toBe(false);
-    expect(b.address).toBe(a.address);
-    expect((await execResolve(ctx))?.identity).toEqual(a.identity);
-    await expect(
+    assert.equal(b.created, false);
+    assert.equal(b.address, a.address);
+    assert.deepEqual((await execResolve(ctx))?.identity, a.identity);
+    await assert.rejects(
       execRelease(ctx, { ...a.identity, cloudId: "not-it" }),
-    ).rejects.toThrow(ExecProviderError);
-    expect(await execList(ctx)).toEqual([a.identity]);
+      ExecProviderError,
+    );
+    assert.deepEqual(await execList(ctx), [a.identity]);
     await execRelease(ctx, a.identity);
-    expect(await execList(ctx)).toEqual([]);
-    expect(await execResolve(ctx)).toBeUndefined();
+    assert.deepEqual(await execList(ctx), []);
+    assert.equal(await execResolve(ctx), undefined);
   });
 });

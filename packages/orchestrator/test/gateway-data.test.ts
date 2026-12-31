@@ -1,11 +1,14 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { build } from "esbuild";
 import * as yaml from "yaml";
-import { run, type Io } from "../src/cli.js";
-import * as gatewayData from "../src/host/gateway-data.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
+import * as gatewayData from "../src/host/gateway-data.ts";
 import {
   assertHostRunsGateway,
   backupGatewayData,
@@ -13,28 +16,30 @@ import {
   GatewayRestoreRefused,
   gatewayRestoreScript,
   restoreGatewayData,
-} from "../src/host/gateway-data.js";
-import { walkGatewayCopy } from "../src/host/gateway-copy-lifecycle.js";
-import { localRunner } from "../src/transport/local.js";
-import type { SshRunner, SshTarget } from "../src/transport/ssh.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+  type GatewayBackup,
+  type GatewayDataIo,
+} from "../src/host/gateway-data.ts";
+import { walkGatewayCopy } from "../src/host/gateway-copy-lifecycle.ts";
+import { localRunner } from "../src/transport/local.ts";
+import type { SshRunner, SshTarget } from "../src/transport/ssh.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * `hq gateway backup|restore` on a host (host/gateway-data.ts): the scripts run through the real
  * local runner, in bash, against a `docker` that stands in for the container engine. Its `run`
  * hands the gateway's own command (`gateway-server inventory|backup|restore`,
  * apps/gateway/src/server/backup.ts) a folder that stands for the volume, so the copy itself is the
- * gateway's; the gateway's own test (apps/gateway/test/backup-restore.test.mjs) proves that a
+ * gateway's; the gateway's own test (apps/gateway/test/backup-restore.test.ts) proves that a
  * real server finds its workspaces, boards and sign-ins after it. The fake records whether the
  * gateway was running when its data was read or written.
  */
 
 /** The gateway's command, built here from its source: its own package may not be installed beside this one. */
 const GATEWAY_PACKAGE = path.join(REPO_ROOT, "apps", "gateway");
-const BUILT = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-server-"));
+const BUILT = tempDir("gateway-server-");
 const GATEWAY_SERVER = path.join(BUILT, "dist", "gateway-server.js");
-beforeAll(async () => {
+before(async () => {
   fs.copyFileSync(
     path.join(GATEWAY_PACKAGE, "package.json"),
     path.join(BUILT, "package.json"),
@@ -55,7 +60,7 @@ beforeAll(async () => {
     },
   });
 });
-afterAll(() => fs.rmSync(BUILT, { recursive: true, force: true }));
+after(() => fs.rmSync(BUILT, { recursive: true, force: true }));
 
 const FAKE_DOCKER = `#!/bin/bash
 S="$FAKE_DOCKER_STATE"
@@ -99,7 +104,7 @@ esac
 
 const OBJECT = (n: number) => `${String(n).repeat(64).slice(0, 64)}.sqlite`;
 
-/** A SQLite database at `file` made by `sql`. Written by a node child: jest's module loader knows no node:sqlite. */
+/** A SQLite database at `file` made by `sql`. */
 function database(file: string, sql: string): void {
   const r = spawnSync(
     process.execPath,
@@ -223,14 +228,14 @@ function withTools(
 const toolsSay = (h: FakeHost) =>
   fs.readFileSync(path.join(h.state, "tools-volume", "says"), "utf8");
 
-beforeAll(() => {
-  bin = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-data-bin-"));
+before(() => {
+  bin = tempDir("gateway-data-bin-");
   fs.writeFileSync(path.join(bin, "docker"), FAKE_DOCKER, { mode: 0o755 });
   process.env.PATH = `${bin}:${savedPath}`;
   process.env.GATEWAY_SERVER = GATEWAY_SERVER;
 });
 
-afterAll(() => {
+after(() => {
   process.env.PATH = savedPath;
   delete process.env.GATEWAY_SERVER;
   delete process.env.FAKE_DOCKER_STATE;
@@ -250,7 +255,7 @@ function host(
   objects: Parameters<typeof fillVolume>[1] | null,
   opts: { running?: boolean; container?: boolean } = {},
 ): FakeHost {
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-data-host-"));
+  const state = tempDir("gateway-data-host-");
   hosts.push(state);
   const volume = path.join(state, "volume");
   fs.mkdirSync(volume);
@@ -336,75 +341,78 @@ describe("gateway backup", () => {
       deps(log),
       target,
     );
-    expect(inventory).toEqual(
-      expect.objectContaining({
-        workspaces: 2,
-        boards: 1,
-        signIns: 2,
-        connections: 3,
-        hooks: 2,
-        holdsData: true,
-      }),
-    );
-    expect([...archive.subarray(0, 2)]).toEqual([0x1f, 0x8b]);
+    assertParts(inventory, {
+      workspaces: 2,
+      boards: 1,
+      signIns: 2,
+      connections: 3,
+      hooks: 2,
+      holdsData: true,
+    });
+    assert.deepEqual([...archive.subarray(0, 2)], [0x1f, 0x8b]);
     // The data was counted and read with the gateway stopped.
-    expect(a.events()).toEqual([
+    assert.deepEqual(a.events(), [
       "help rw running=true",
       "stop",
       "inventory rw running=false",
       "backup ro running=false",
       "start",
     ]);
-    expect(a.running()).toBe(true);
+    assert.equal(a.running(), true);
     // The archive holds every sign-in: not one line of it is in the log.
     const b64 = archive.toString("base64");
-    expect(log.some((l) => b64.includes(l) && l.length > 20)).toBe(false);
-    expect(log.join("\n")).not.toContain("@@HQ-");
+    assert.equal(
+      log.some((l) => b64.includes(l) && l.length > 20),
+      false,
+    );
+    assert.ok(!log.join("\n").includes("@@HQ-"));
 
     // The archive is the volume: unpacked, it is the same files.
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-data-out-"));
+    const out = tempDir("gateway-data-out-");
     hosts.push(out);
     const r = spawnSync("tar", ["-xzf", "-", "-C", out], { input: archive });
-    expect(r.status).toBe(0);
-    expect(contents(out)).toEqual(contents(a.volume));
+    assert.equal(r.status, 0);
+    assert.deepEqual(contents(out), contents(a.volume));
   });
 
   it("leaves a stopped gateway stopped", async () => {
     const a = host({ board: 1 }, { running: false });
     await backupGatewayData(SPEC, deps(), target);
-    expect(a.events()).toEqual([
+    assert.deepEqual(a.events(), [
       "help rw running=false",
       "inventory rw running=false",
       "backup ro running=false",
     ]);
-    expect(a.running()).toBe(false);
+    assert.equal(a.running(), false);
   });
 
   it("starts the gateway again when the copy fails, and fails", async () => {
     // A volume with no objects folder is no gateway's data: the gateway's own backup refuses it.
     const a = host(null);
-    await expect(backupGatewayData(SPEC, deps(), target)).rejects.toThrow(
-      /script exited 1/,
-    );
-    expect(a.events().at(-1)).toBe("start");
-    expect(a.running()).toBe(true);
+    await assert.rejects(backupGatewayData(SPEC, deps(), target), {
+      message: /script exited 1/,
+    });
+    assert.equal(a.events().at(-1), "start");
+    assert.equal(a.running(), true);
   });
 
   it("says so when the host has no gateway container", async () => {
     host(null, { container: false });
-    await expect(backupGatewayData(SPEC, deps(), target)).rejects.toThrow(
-      /host local has no gateway container: bring the host up first \(`hq host up --host local`\)/,
-    );
+    await assert.rejects(backupGatewayData(SPEC, deps(), target), {
+      message:
+        /host local has no gateway container: bring the host up first \(`hq host up --host local`\)/,
+    });
   });
 
   it("refuses a gateway image that has no backup command before it stops anything", async () => {
     const a = host({ board: 1 });
     process.env.FAKE_OLD_IMAGE = "1";
-    await expect(backupGatewayData(SPEC, deps(), target)).rejects.toThrow(
-      /host local's gateway image has no backup command .*: run `hq host converge --host local` first to roll out a current gateway; nothing was stopped or changed/,
-    );
-    expect(a.events()).toEqual(["help rw running=true"]);
-    expect(a.running()).toBe(true);
+    await assert.rejects(backupGatewayData(SPEC, deps(), target), {
+      message:
+        /host local's gateway image has no backup command .*: run `hq host converge --host local` first to roll out a current gateway; nothing was stopped or changed/,
+    });
+    assert.deepEqual(a.events(), ["help rw running=true"]);
+    assert.equal(a.running(), true);
   });
 
   /** The local runner, with `noise` spliced into what it hands back, as a transport that mixes standard error in would. */
@@ -419,7 +427,7 @@ describe("gateway backup", () => {
     return lines.join("\n");
   };
 
-  it.each([
+  for (const [what, splice] of [
     [
       "a line of standard error between two of the archive's",
       (l: string) =>
@@ -434,9 +442,8 @@ describe("gateway backup", () => {
       (l: string) =>
         `${l.slice(0, 10)}${l[10] === "A" ? "B" : "A"}${l.slice(11)}`,
     ],
-  ])(
-    "refuses an archive that did not arrive intact: %s",
-    async (_what, splice) => {
+  ] as [string, (l: string) => string][])
+    it(`refuses an archive that did not arrive intact: ${what}`, async () => {
       // Enough data that the archive is several lines of base64.
       const a = host({ workspace: 3, board: 2, people: 1 });
       const err = await backupGatewayData(
@@ -444,12 +451,12 @@ describe("gateway backup", () => {
         { ssh: noisy((o) => inArchive(o, splice)), log: () => {} },
         target,
       ).catch((e: unknown) => e);
-      expect(String(err)).toMatch(
+      assert.match(
+        String(err),
         /the archive from host local did not arrive intact \(the host sent [0-9a-f]{64} \d+, this end read [0-9a-f]{64} \d+\); nothing was written/,
       );
-      expect(a.running()).toBe(true);
-    },
-  );
+      assert.equal(a.running(), true);
+    });
 
   it("refuses data larger than one copy carries, and starts the gateway again", async () => {
     const a = host({ board: 1 });
@@ -460,16 +467,17 @@ describe("gateway backup", () => {
       holdsData: true,
       bytes: 300 * 1024 * 1024,
     });
-    await expect(backupGatewayData(SPEC, deps(), target)).rejects.toThrow(
-      /300\.0 MiB, more than the 256\.0 MiB one copy carries; copy the volume `gateway_gateway-data` on the host instead/,
-    );
-    expect(a.events()).toEqual([
+    await assert.rejects(backupGatewayData(SPEC, deps(), target), {
+      message:
+        /300\.0 MiB, more than the 256\.0 MiB one copy carries; copy the volume `gateway_gateway-data` on the host instead/,
+    });
+    assert.deepEqual(a.events(), [
       "help rw running=true",
       "stop",
       "inventory rw running=false",
       "start",
     ]);
-    expect(a.running()).toBe(true);
+    assert.equal(a.running(), true);
   });
 });
 
@@ -488,19 +496,21 @@ describe("gateway restore", () => {
     const r = await restoreGatewayData(SPEC, deps(), target, archive, {
       replace: false,
     });
-    expect(r.before.holdsData).toBe(false);
-    expect(r.after).toEqual(
-      expect.objectContaining({ workspaces: 1, boards: 2, signIns: 1 }),
-    );
-    expect(r.health).toBe("healthy");
-    expect(b.events()).toEqual([
+    assert.equal(r.before.holdsData, false);
+    assertParts(r.after, {
+      workspaces: 1,
+      boards: 2,
+      signIns: 1,
+    });
+    assert.equal(r.health, "healthy");
+    assert.deepEqual(b.events(), [
       "help rw running=true",
       "stop",
       "inventory rw running=false",
       "restore rw running=false",
       "start",
     ]);
-    expect(contents(b.volume)).toEqual(contents(path.join(source, "volume")));
+    assert.deepEqual(contents(b.volume), contents(path.join(source, "volume")));
   });
 
   it("refuses a gateway that holds data without --replace, and starts it again unchanged", async () => {
@@ -510,18 +520,19 @@ describe("gateway restore", () => {
     const err = await restoreGatewayData(SPEC, deps(), target, archive, {
       replace: false,
     }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(GatewayRestoreRefused);
-    expect(String(err)).toMatch(
+    assert.ok(err instanceof GatewayRestoreRefused);
+    assert.match(
+      String(err),
       /host local's gateway already holds data \(3 workspaces, 0 boards, 0 people signed in\), and a restore replaces all of it: nothing was changed\. Back it up first, then pass --replace/,
     );
-    expect(b.events()).toEqual([
+    assert.deepEqual(b.events(), [
       "help rw running=true",
       "stop",
       "inventory rw running=false",
       "start",
     ]);
-    expect(b.running()).toBe(true);
-    expect(contents(b.volume)).toEqual(before);
+    assert.equal(b.running(), true);
+    assert.deepEqual(contents(b.volume), before);
   });
 
   it("with --replace, the archive's data takes the place of what was there", async () => {
@@ -530,13 +541,13 @@ describe("gateway restore", () => {
     const r = await restoreGatewayData(SPEC, deps(), target, archive, {
       replace: true,
     });
-    expect(r.before).toEqual(
-      expect.objectContaining({ workspaces: 3, signIns: 2 }),
-    );
-    expect(r.after).toEqual(
-      expect.objectContaining({ workspaces: 0, boards: 1, signIns: 0 }),
-    );
-    expect(b.running()).toBe(true);
+    assertParts(r.before, { workspaces: 3, signIns: 2 });
+    assertParts(r.after, {
+      workspaces: 0,
+      boards: 1,
+      signIns: 0,
+    });
+    assert.equal(b.running(), true);
   });
 
   it("reports a gateway that does not come back healthy", async () => {
@@ -546,20 +557,22 @@ describe("gateway restore", () => {
     const r = await restoreGatewayData(SPEC, deps(), target, archive, {
       replace: false,
     });
-    expect(r.health).toBe("unhealthy");
+    assert.equal(r.health, "unhealthy");
   });
 
   it("refuses a gateway image that has no restore command before it stops anything", async () => {
     const archive = await archiveOf({ board: 1 });
     const b = host({});
     process.env.FAKE_OLD_IMAGE = "1";
-    await expect(
+    await assert.rejects(
       restoreGatewayData(SPEC, deps(), target, archive, { replace: false }),
-    ).rejects.toThrow(
-      /host local's gateway image has no backup command .*hq host converge --host local/,
+      {
+        message:
+          /host local's gateway image has no backup command .*hq host converge --host local/,
+      },
     );
-    expect(b.events()).toEqual(["help rw running=true"]);
-    expect(b.running()).toBe(true);
+    assert.deepEqual(b.events(), ["help rw running=true"]);
+    assert.equal(b.running(), true);
   });
 
   it("refuses an archive that reaches the host damaged, before it stops the gateway", async () => {
@@ -578,7 +591,7 @@ describe("gateway restore", () => {
         return localRunner.run(t, lines.join("\n"), o);
       },
     };
-    await expect(
+    await assert.rejects(
       restoreGatewayData(
         SPEC,
         { ssh: damaging, log: () => {} },
@@ -588,11 +601,13 @@ describe("gateway restore", () => {
           replace: false,
         },
       ),
-    ).rejects.toThrow(
-      /the archive did not reach host local intact \(its SHA-256 differs there\); nothing was stopped or changed/,
+      {
+        message:
+          /the archive did not reach host local intact \(its SHA-256 differs there\); nothing was stopped or changed/,
+      },
     );
-    expect(b.events()).toEqual(["help rw running=true"]);
-    expect(contents(b.volume)).toEqual(before);
+    assert.deepEqual(b.events(), ["help rw running=true"]);
+    assert.deepEqual(contents(b.volume), before);
   });
 
   it("refuses an archive that is cut short before reaching the host", async () => {
@@ -602,7 +617,7 @@ describe("gateway restore", () => {
       run: async (_t: SshTarget, s: string) => (calls.push(s), ""),
       waitReady: async () => {},
     };
-    await expect(
+    await assert.rejects(
       restoreGatewayData(
         SPEC,
         { ssh, log: () => {} },
@@ -610,8 +625,9 @@ describe("gateway restore", () => {
         archive.subarray(0, archive.length - 8),
         { replace: false },
       ),
-    ).rejects.toThrow(/the file is not a whole gzip archive/);
-    expect(calls).toHaveLength(0);
+      { message: /the file is not a whole gzip archive/ },
+    );
+    assert.equal(calls.length, 0);
   });
 
   it("refuses a file that is not a gzip archive before reaching the host", async () => {
@@ -620,7 +636,7 @@ describe("gateway restore", () => {
       run: async (_t: SshTarget, s: string) => (calls.push(s), ""),
       waitReady: async () => {},
     };
-    await expect(
+    await assert.rejects(
       restoreGatewayData(
         SPEC,
         { ssh, log: () => {} },
@@ -628,8 +644,9 @@ describe("gateway restore", () => {
         Buffer.from("plain text"),
         { replace: false },
       ),
-    ).rejects.toThrow(/the file is not a gzip archive/);
-    expect(calls).toHaveLength(0);
+      { message: /the file is not a gzip archive/ },
+    );
+    assert.equal(calls.length, 0);
   });
 
   it("carries the archive inside the script, and every docker call but the restore reads no standard input", () => {
@@ -640,19 +657,22 @@ describe("gateway restore", () => {
         replace: false,
       },
     );
-    expect(script).toContain(
-      "<<'HQ_GATEWAY_ARCHIVE'\nH4sBAgM=\nHQ_GATEWAY_ARCHIVE\n",
+    assert.ok(
+      script.includes("<<'HQ_GATEWAY_ARCHIVE'\nH4sBAgM=\nHQ_GATEWAY_ARCHIVE\n"),
+      script,
     );
     // bash reads the script from standard input: a command that reads it too would eat the rest.
     for (const s of [script, gatewayBackupScript(SPEC)])
       for (const line of s
         .split("\n")
         .filter((l) => /\bgw (:ro|"") (?!restore)/.test(l)))
-        expect(line).toContain("</dev/null");
-    expect(
-      [script, gatewayBackupScript(SPEC)].join("\n").match(/\bgw (:ro|"") /g),
-    ).toHaveLength(6);
-    expect(script).toMatch(/gw "" restore < "\$work\/archive"/);
+        assert.ok(line.includes("</dev/null"), line);
+    assert.equal(
+      [script, gatewayBackupScript(SPEC)].join("\n").match(/\bgw (:ro|"") /g)
+        ?.length,
+      6,
+    );
+    assert.match(script, /gw "" restore < "\$work\/archive"/);
   });
 });
 
@@ -665,9 +685,9 @@ describe("the tools server beside the gateway", () => {
       deps(),
       target,
     );
-    expect(tools).toBe(true);
-    expect(inventory.apps).toBe(2);
-    expect(a.events()).toEqual([
+    assert.equal(tools, true);
+    assert.equal(inventory.apps, 2);
+    assert.deepEqual(a.events(), [
       "help rw running=true",
       "stop",
       "stop tools",
@@ -682,12 +702,12 @@ describe("the tools server beside the gateway", () => {
     const r = await restoreGatewayData(TOOLS_SPEC, deps(), target, archive, {
       replace: false,
     });
-    expect(r).toMatchObject({ tools: "restored", health: "healthy" });
-    expect(r.toolsNotReady).toBeUndefined();
-    expect(r.after).toMatchObject({ workspaces: 1, apps: 2 });
-    expect(toolsSay(b)).toBe("a");
+    assertParts(r, { tools: "restored", health: "healthy" });
+    assert.equal(r.toolsNotReady, undefined);
+    assertParts(r.after, { workspaces: 1, apps: 2 });
+    assert.equal(toolsSay(b), "a");
     // It starts after the gateway, which is its sign-in, and is asked whether it opened the data.
-    expect(b.events().slice(-4)).toEqual([
+    assert.deepEqual(b.events().slice(-4), [
       "start",
       "start tools",
       "exec -e",
@@ -715,17 +735,17 @@ describe("the tools server beside the gateway", () => {
       const r = await restoreGatewayData(on, deps(), target, archive, {
         replace: false,
       });
-      expect(r.tools).toBe(outcome);
-      expect(r.after.workspaces).toBe(1);
-      expect(toolsSay(b)).toBe("b");
-      expect(gatewayData.toolsNote(on, r.tools)).toMatch(says);
+      assert.equal(r.tools, outcome);
+      assert.equal(r.after.workspaces, 1);
+      assert.equal(toolsSay(b), "b");
+      assert.match(gatewayData.toolsNote(on, r.tools)!, says);
     }
   });
 
   it("is said to be missing from the backup when the spec asks for one that is not up yet", async () => {
     host({ workspace: 1 });
     const { tools } = await backupGatewayData(TOOLS_SPEC, deps(), target);
-    expect(tools).toBe(false);
+    assert.equal(tools, false);
   });
 
   it("that does not open the data it was given is reported", async () => {
@@ -740,28 +760,33 @@ describe("the tools server beside the gateway", () => {
       replace: false,
     });
     fs.rmSync(path.join(bin, "sleep"));
-    expect(r.toolsNotReady).toBe(true);
+    assert.equal(r.toolsNotReady, true);
   });
 });
 
 describe("which hosts have a gateway to copy", () => {
   it("refuses a host with no gateway block, a remote gateway, and a node of a cluster", () => {
-    expect(() =>
-      assertHostRunsGateway(spec(undefined), "gateway backup"),
-    ).toThrow(/host local has no `gateway:` block, so it runs no gateway/);
-    expect(() =>
-      assertHostRunsGateway(
-        { ...SPEC, gateway: { ...SPEC.gateway!, remote: {} } } as never,
-        "gateway restore",
-      ),
-    ).toThrow(/gateway is another host's \(`gateway.remote`\)/);
-    expect(() =>
-      assertHostRunsGateway(
-        { ...SPEC, gateway: { ...SPEC.gateway!, cluster: {} } } as never,
-        "gateway backup",
-      ),
-    ).toThrow(/a node of a cluster \(`gateway.cluster`\).*not built/);
-    expect(() => assertHostRunsGateway(SPEC, "gateway backup")).not.toThrow();
+    assert.throws(
+      () => assertHostRunsGateway(spec(undefined), "gateway backup"),
+      { message: /host local has no `gateway:` block, so it runs no gateway/ },
+    );
+    assert.throws(
+      () =>
+        assertHostRunsGateway(
+          { ...SPEC, gateway: { ...SPEC.gateway!, remote: {} } } as never,
+          "gateway restore",
+        ),
+      { message: /gateway is another host's \(`gateway.remote`\)/ },
+    );
+    assert.throws(
+      () =>
+        assertHostRunsGateway(
+          { ...SPEC, gateway: { ...SPEC.gateway!, cluster: {} } } as never,
+          "gateway backup",
+        ),
+      { message: /a node of a cluster \(`gateway.cluster`\).*not built/ },
+    );
+    assert.doesNotThrow(() => assertHostRunsGateway(SPEC, "gateway backup"));
   });
 });
 
@@ -783,7 +808,7 @@ describe("the verbs", () => {
   let io: Io;
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-data-hq-"));
+    root = tempDir("gateway-data-hq-");
     hosts.push(root);
     fs.mkdirSync(path.join(root, "hosts"));
     fs.writeFileSync(
@@ -804,85 +829,109 @@ describe("the verbs", () => {
       } as never,
     };
   });
-  afterEach(() => jest.restoreAllMocks());
+
+  /** The verbs' two calls to the host, answered here; what they were asked is kept. */
+  function hostAnswers(answer: {
+    backup?: GatewayBackup;
+    restore?: GatewayDataIo["restore"];
+  }) {
+    const backups: { id: string }[] = [];
+    const restores: { id: string; archive: Buffer; replace: boolean }[] = [];
+    io.gatewayData = {
+      backup: async (spec) => {
+        backups.push({ id: spec.id });
+        assert.ok(answer.backup, "no backup is expected");
+        return answer.backup;
+      },
+      restore: async (spec, deps, archive, opts) => {
+        restores.push({ id: spec.id, archive, replace: opts.replace });
+        assert.ok(answer.restore, "no restore is expected");
+        return answer.restore(spec, deps, archive, opts);
+      },
+    };
+    return { backups, restores };
+  }
 
   it("gateway backup writes a new file only its owner reads, named for the host and the time", async () => {
-    const backup = jest
-      .spyOn(gatewayData, "gatewayBackup")
-      .mockResolvedValue({ archive: GZIP, inventory: INVENTORY, tools: false });
+    const asked = hostAnswers({
+      backup: { archive: GZIP, inventory: INVENTORY, tools: false },
+    });
     const cwd = process.cwd();
     process.chdir(root);
     try {
-      expect(await run(["gateway", "backup", "--host", "local"], io)).toBe(0);
+      assert.equal(await run(["gateway", "backup", "--host", "local"], io), 0);
     } finally {
       process.chdir(cwd);
     }
     const file = path.join(root, "gateway-local-2026-12-17T101112Z.tar.gz");
-    expect(fs.readFileSync(file)).toEqual(GZIP);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    expect(backup).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "local" }),
-      expect.anything(),
-    );
-    expect(out.join("\n")).toMatch(
+    assert.deepEqual(fs.readFileSync(file), GZIP);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(asked.backups, [{ id: "local" }]);
+    assert.match(
+      out.join("\n"),
       /the gateway's data \(1 workspace, 2 boards, 1 person signed in\) is in .*gateway-local-2026-12-17T101112Z\.tar\.gz, 8 bytes\.\nIt holds every sign-in/,
     );
-    expect(out.join("\n")).not.toMatch(/GATEWAY_CONNECT_KEY/);
+    assert.doesNotMatch(out.join("\n"), /GATEWAY_CONNECT_KEY/);
   });
 
   it("gateway backup and restore say what works only where the gateway holds the same keys", async () => {
     const bound = { ...INVENTORY, connections: 2, hooks: 1 };
-    jest
-      .spyOn(gatewayData, "gatewayBackup")
-      .mockResolvedValue({ archive: GZIP, inventory: bound, tools: true });
+    hostAnswers({ backup: { archive: GZIP, inventory: bound, tools: true } });
     const file = path.join(root, "out.tar.gz");
-    expect(
+    assert.equal(
       await run(["gateway", "backup", "--host", "local", "--file", file], io),
-    ).toBe(0);
+      0,
+    );
     const said =
       /The data holds 2 connected services \(sealed under GATEWAY_CONNECT_KEY\) and 1 hook URL \(signed under GATEWAY_BROKER_SECRET\)\. They work only on a gateway that holds the same keys as the one backed up; on a host with keys of its own, people connect their services again and make their hooks again\./;
-    expect(out.join("\n")).toMatch(said);
-    expect(out.join("\n")).toMatch(
+    assert.match(out.join("\n"), said);
+    assert.match(
+      out.join("\n"),
       /connected accounts, connectors and automations are in it too/,
     );
 
-    jest.spyOn(gatewayData, "gatewayRestore").mockResolvedValue({
-      before: { ...INVENTORY, holdsData: false },
-      after: bound,
-      health: "healthy",
-      tools: "none",
+    hostAnswers({
+      restore: async () => ({
+        before: { ...INVENTORY, holdsData: false },
+        after: bound,
+        health: "healthy",
+        tools: "none",
+      }),
     });
-    expect(
+    assert.equal(
       await run(["gateway", "restore", "--host", "local", "--file", file], io),
-    ).toBe(0);
-    expect(err.join("\n")).toMatch(new RegExp(`warning: ${said.source}`));
+      0,
+    );
+    assert.match(err.join("\n"), new RegExp(`warning: ${said.source}`));
   });
 
   it("gateway backup never writes over a file, and reaches no host when the name is taken", async () => {
-    const backup = jest.spyOn(gatewayData, "gatewayBackup");
+    const asked = hostAnswers({});
     const file = path.join(root, "taken.tar.gz");
     fs.writeFileSync(file, "keep me");
-    expect(
+    assert.equal(
       await run(["gateway", "backup", "--host", "local", "--file", file], io),
-    ).toBe(2);
-    expect(err.join("\n")).toMatch(
+      2,
+    );
+    assert.match(
+      err.join("\n"),
       /taken\.tar\.gz exists; name a new file with --file/,
     );
-    expect(backup).not.toHaveBeenCalled();
-    expect(fs.readFileSync(file, "utf8")).toBe("keep me");
+    assert.deepEqual(asked.backups, []);
+    assert.equal(fs.readFileSync(file, "utf8"), "keep me");
   });
 
   it("gateway restore needs the file, and says what the gateway holds after it", async () => {
-    expect(await run(["gateway", "restore", "--host", "local"], io)).toBe(2);
-    expect(err.join("\n")).toMatch(
+    assert.equal(await run(["gateway", "restore", "--host", "local"], io), 2);
+    assert.match(
+      err.join("\n"),
       /gateway restore needs --file <archive\.tar\.gz>/,
     );
 
     const file = path.join(root, "in.tar.gz");
     fs.writeFileSync(file, GZIP);
-    const restore = jest
-      .spyOn(gatewayData, "gatewayRestore")
-      .mockResolvedValue({
+    const asked = hostAnswers({
+      restore: async () => ({
         before: {
           ...INVENTORY,
           workspaces: 0,
@@ -893,21 +942,21 @@ describe("the verbs", () => {
         after: INVENTORY,
         health: "healthy",
         tools: "none",
-      });
-    expect(
+      }),
+    });
+    assert.equal(
       await run(["gateway", "restore", "--host", "local", "--file", file], io),
-    ).toBe(0);
-    expect(restore).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "local" }),
-      expect.anything(),
-      GZIP,
-      expect.objectContaining({ replace: false }),
+      0,
     );
-    expect(out.join("\n")).toMatch(
+    assert.deepEqual(asked.restores, [
+      { id: "local", archive: GZIP, replace: false },
+    ]);
+    assert.match(
+      out.join("\n"),
       /the gateway's data is the archive's \(1 workspace, 2 boards, 1 person signed in\); the gateway is healthy/,
     );
     // No --replace, nothing replaced: no second file.
-    expect(fs.readdirSync(root).sort()).toEqual(["hosts", "in.tar.gz"]);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["hosts", "in.tar.gz"]);
   });
 
   it("gateway restore --replace keeps what it replaces beside the archive, before the restore runs", async () => {
@@ -918,47 +967,50 @@ describe("the verbs", () => {
       root,
       "gateway-local-2026-12-17T101112Z-replaced.tar.gz",
     );
-    const restore = jest
-      .spyOn(gatewayData, "gatewayRestore")
-      .mockImplementation(async (_s, _d, _a, opts) => {
+    const asked = hostAnswers({
+      restore: async (_s, _d, _a, opts) => {
         opts.keep?.(old, INVENTORY);
         // The copy is on disk before the restore itself, which fails here.
-        expect(fs.readFileSync(kept)).toEqual(old);
+        assert.deepEqual(fs.readFileSync(kept), old);
         throw new Error("gateway restore: the host went away");
-      });
-    expect(
+      },
+    });
+    assert.equal(
       await run(
         ["gateway", "restore", "--host", "local", "--file", file, "--replace"],
         io,
       ),
-    ).toBe(1);
-    expect(restore).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "local" }),
-      expect.anything(),
-      GZIP,
-      expect.objectContaining({ replace: true }),
+      1,
     );
-    expect(fs.readFileSync(kept)).toEqual(old);
-    expect(fs.statSync(kept).mode & 0o777).toBe(0o600);
-    expect(out.join("\n")).toMatch(
+    assert.deepEqual(asked.restores, [
+      { id: "local", archive: GZIP, replace: true },
+    ]);
+    assert.deepEqual(fs.readFileSync(kept), old);
+    assert.equal(fs.statSync(kept).mode & 0o777, 0o600);
+    assert.match(
+      out.join("\n"),
       /the data it replaces \(1 workspace, 2 boards, 1 person signed in\) is in .*-replaced\.tar\.gz; keep it until the restored gateway works/,
     );
-    expect(err.join("\n")).toMatch(/the host went away/);
+    assert.match(err.join("\n"), /the host went away/);
   });
 
   it("gateway restore fails when the gateway does not come back healthy", async () => {
     const file = path.join(root, "in.tar.gz");
     fs.writeFileSync(file, GZIP);
-    jest.spyOn(gatewayData, "gatewayRestore").mockResolvedValue({
-      before: INVENTORY,
-      after: INVENTORY,
-      health: "unhealthy",
-      tools: "none",
+    hostAnswers({
+      restore: async () => ({
+        before: INVENTORY,
+        after: INVENTORY,
+        health: "unhealthy",
+        tools: "none",
+      }),
     });
-    expect(
+    assert.equal(
       await run(["gateway", "restore", "--host", "local", "--file", file], io),
-    ).toBe(1);
-    expect(err.join("\n")).toMatch(
+      1,
+    );
+    assert.match(
+      err.join("\n"),
       /did not report healthy \(unhealthy\): `hq host diagnostics --host local`/,
     );
   });
@@ -994,8 +1046,13 @@ describe("the events of the gateway copy scripts", () => {
     host({ board: 1 });
     const r = recording();
     await backupGatewayData(SPEC, { ssh: r.ssh, log: () => {} }, target);
-    expect(r.events()).toEqual(["image_ok", "counted", "copy_done", "settled"]);
-    expect(walkGatewayCopy("backup", r.events())).toEqual({
+    assert.deepEqual(r.events(), [
+      "image_ok",
+      "counted",
+      "copy_done",
+      "settled",
+    ]);
+    assert.deepEqual(walkGatewayCopy("backup", r.events()), {
       state: "copied",
       settled: true,
     });
@@ -1007,8 +1064,8 @@ describe("the events of the gateway copy scripts", () => {
     await backupGatewayData(SPEC, { ssh: r.ssh, log: () => {} }, target).catch(
       () => {},
     );
-    expect(r.events()).toEqual(["missing", "settled"]);
-    expect(walkGatewayCopy("backup", r.events()).state).toBe("absent");
+    assert.deepEqual(r.events(), ["missing", "settled"]);
+    assert.equal(walkGatewayCopy("backup", r.events()).state, "absent");
   });
 
   it("an image with no backup command: old_image, settled, with nothing stopped", async () => {
@@ -1018,9 +1075,9 @@ describe("the events of the gateway copy scripts", () => {
     await backupGatewayData(SPEC, { ssh: r.ssh, log: () => {} }, target).catch(
       () => {},
     );
-    expect(r.events()).toEqual(["old_image", "settled"]);
-    expect(walkGatewayCopy("backup", r.events()).state).toBe("too_old");
-    expect(a.events()).toEqual(["help rw running=true"]);
+    assert.deepEqual(r.events(), ["old_image", "settled"]);
+    assert.equal(walkGatewayCopy("backup", r.events()).state, "too_old");
+    assert.deepEqual(a.events(), ["help rw running=true"]);
   });
 
   it("data over the limit: over_limit after the count, and the gateway started again", async () => {
@@ -1036,14 +1093,14 @@ describe("the events of the gateway copy scripts", () => {
     await backupGatewayData(SPEC, { ssh: r.ssh, log: () => {} }, target).catch(
       () => {},
     );
-    expect(r.events()).toEqual([
+    assert.deepEqual(r.events(), [
       "image_ok",
       "counted",
       "over_limit",
       "settled",
     ]);
-    expect(walkGatewayCopy("backup", r.events()).state).toBe("too_big");
-    expect(a.running()).toBe(true);
+    assert.equal(walkGatewayCopy("backup", r.events()).state, "too_big");
+    assert.equal(a.running(), true);
   });
 
   it("a restore onto data without --replace: declined after the count, then settled", async () => {
@@ -1058,8 +1115,13 @@ describe("the events of the gateway copy scripts", () => {
       archive,
       { replace: false },
     ).catch(() => {});
-    expect(r.events()).toEqual(["image_ok", "counted", "declined", "settled"]);
-    expect(walkGatewayCopy("restore", r.events()).state).toBe("refused");
+    assert.deepEqual(r.events(), [
+      "image_ok",
+      "counted",
+      "declined",
+      "settled",
+    ]);
+    assert.equal(walkGatewayCopy("restore", r.events()).state, "refused");
   });
 
   it("a restore of an archive that arrived changed: bad_sum before anything is stopped", async () => {
@@ -1092,8 +1154,8 @@ describe("the events of the gateway copy scripts", () => {
       archive,
       { replace: false },
     ).catch(() => {});
-    expect(events).toEqual(["image_ok", "bad_sum", "settled"]);
-    expect(walkGatewayCopy("restore", events).state).toBe("damaged");
+    assert.deepEqual(events, ["image_ok", "bad_sum", "settled"]);
+    assert.equal(walkGatewayCopy("restore", events).state, "damaged");
   });
 
   it("a restore onto an empty gateway: counted, copy_done, settled", async () => {
@@ -1108,8 +1170,13 @@ describe("the events of the gateway copy scripts", () => {
       archive,
       { replace: false },
     );
-    expect(r.events()).toEqual(["image_ok", "counted", "copy_done", "settled"]);
-    expect(walkGatewayCopy("restore", r.events())).toEqual({
+    assert.deepEqual(r.events(), [
+      "image_ok",
+      "counted",
+      "copy_done",
+      "settled",
+    ]);
+    assert.deepEqual(walkGatewayCopy("restore", r.events()), {
       state: "copied",
       settled: true,
     });
@@ -1121,10 +1188,12 @@ describe("the events of the gateway copy scripts", () => {
       ...localRunner,
       run: async () => "@@HQ-EVENT@@ image_ok\n@@HQ-EVENT@@ counted\n",
     };
-    await expect(
+    await assert.rejects(
       backupGatewayData(SPEC, { ssh: never, log: () => {} }, target),
-    ).rejects.toThrow(
-      /script stopped at "stopped" without saying the gateway was left as it was found/,
+      {
+        message:
+          /script stopped at "stopped" without saying the gateway was left as it was found/,
+      },
     );
   });
 });

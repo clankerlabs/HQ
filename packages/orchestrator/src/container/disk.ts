@@ -1,5 +1,5 @@
-import type { ContainerEngineId } from "../schema/host.js";
-import { storageRootProbe } from "../runtime/compose/engine.js";
+import type { ContainerEngineId } from "../schema/host.ts";
+import { storageRootProbe } from "../runtime/compose/engine.ts";
 
 /**
  * Disk, seen and floored: the free space of the disk that holds the pods' volumes

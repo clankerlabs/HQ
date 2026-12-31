@@ -12,12 +12,12 @@ import {
   type ClientRecord,
   type MailErrorCode,
   type SendRequest,
-} from "../contract.js";
-import { constantTimeEqual, sha256Hex } from "../crypto.js";
-import { callObject, type HandlerContext } from "./context.js";
-import type { Delivery, SendCommand } from "./object.js";
-import type { ServiceConfig } from "./util.js";
-import { errorResponse, idOf, json, logEvent, readBody } from "./util.js";
+} from "../contract.ts";
+import { constantTimeEqual, sha256Hex } from "../crypto.ts";
+import { callObject, type HandlerContext } from "./context.ts";
+import type { Delivery, SendCommand } from "./object.ts";
+import type { ServiceConfig } from "./util.ts";
+import { errorResponse, idOf, json, logEvent, readBody } from "./util.ts";
 
 const MAX_SEND_BODY = 64 * 1024;
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,200}$/;

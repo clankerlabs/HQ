@@ -6,8 +6,9 @@
 // `url` is the server's MCP endpoint; nothing about OAuth is configured. An entry with `api` is an INTEGRATION: a
 // connection the gateway itself uses for the person, at that address, and no pod receives. `mintUrl` and `revokeUrl` are
 // the product's contract with the server, not OAuth plumbing.
-import type { Settings } from "../env.ts";
-import { isObject, list, parseJson, string } from "../shared/json.ts";
+import { isObject } from "@clankerlabs/common/core/values";
+import type { Settings } from "../shared/env.ts";
+import { list, parseJson, string } from "../shared/json.ts";
 
 export interface ConnectServer {
   readonly name: string;

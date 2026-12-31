@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { normaliseRepoUrl } from "../schema/fleet.js";
-import type { FleetStatus, FleetStatusRow } from "./fleet-status.js";
+import { normaliseRepoUrl } from "../schema/fleet.ts";
+import type { FleetStatus, FleetStatusRow } from "./fleet-status.ts";
 
 /**
  * The last drift result per repository and stage, for `orchestrator fleet status

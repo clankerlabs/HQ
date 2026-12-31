@@ -1,11 +1,14 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { cliHome, resolveCli } from "../../src/infra/cli.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { cliHome, resolveCli } from "../../src/infra/cli.ts";
 
 /** A `curl` that writes `body` to the file it is asked for, before the machine's own tools on the path. */
 function machine(body: string): NodeJS.ProcessEnv {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cli-"));
+  const dir = tempDir("cli-");
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(
@@ -23,30 +26,34 @@ function machine(body: string): NodeJS.ProcessEnv {
 describe("the infrastructure program", () => {
   it("is refused, and nothing of it kept, when it is not the pinned one", () => {
     const env = machine("something else");
-    expect(() => resolveCli(env)).toThrow(
-      /is not the one this engine pins: got sha256:[0-9a-f]{64}, expected sha256:/,
-    );
-    expect(fs.readdirSync(cliHome(env))).toEqual([]);
-    expect(fs.readFileSync(path.join(env.DIR!, "asked"), "utf8")).toContain(
-      "https://github.com/pulumi/pulumi/releases/download/v",
+    assert.throws(() => resolveCli(env), {
+      message:
+        /is not the one this engine pins: got sha256:[0-9a-f]{64}, expected sha256:/,
+    });
+    assert.deepEqual(fs.readdirSync(cliHome(env)), []);
+    assert.ok(
+      fs
+        .readFileSync(path.join(env.DIR!, "asked"), "utf8")
+        .includes("https://github.com/pulumi/pulumi/releases/download/v"),
     );
   });
 
   it("is not fetched again on a machine that holds it", () => {
     const env = machine("");
-    expect(() => resolveCli(env)).toThrow();
+    assert.throws(() => resolveCli(env));
     const version = /releases\/download\/(v[\d.]+)\//.exec(
       fs.readFileSync(path.join(env.DIR!, "asked"), "utf8"),
     )![1]!;
     const held = path.join(cliHome(env), version, "pulumi", "pulumi");
     fs.mkdirSync(path.dirname(held), { recursive: true });
     fs.writeFileSync(held, "");
-    expect(resolveCli(env)).toBe(held);
+    assert.equal(resolveCli(env), held);
   });
 
   it("is kept in the user's cache, and a relative cache folder is not used", () => {
-    expect(cliHome({ XDG_CACHE_HOME: "/c" })).toBe("/c/hq/infra");
-    expect(cliHome({ XDG_CACHE_HOME: "c" })).toBe(
+    assert.equal(cliHome({ XDG_CACHE_HOME: "/c" }), "/c/hq/infra");
+    assert.equal(
+      cliHome({ XDG_CACHE_HOME: "c" }),
       path.join(os.homedir(), ".cache/hq/infra"),
     );
   });

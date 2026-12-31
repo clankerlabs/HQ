@@ -142,8 +142,8 @@ its own: a folder holding `<name>.json` files and their templates. A standard th
   ],
   "managed": [
     {
-      "path": "scripts/check-lockfile-registry.mjs",
-      "template": "house/check-lockfile-registry.mjs.tpl",
+      "path": "scripts/check-lockfile-registry.ts",
+      "template": "house/check-lockfile-registry.ts.tpl",
       "why": "the same bytes in every repository"
     }
   ],

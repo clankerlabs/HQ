@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { lineBuffer } from "../lines.js";
+import { sha256 } from "../shared/values.ts";
+import { lineBuffer } from "../shared/lines.ts";
 
 /**
  * The infrastructure program itself: one exact version, fetched once per machine from its own releases and
@@ -78,7 +79,7 @@ export function resolveCli(
       ],
       { env, stdio: ["ignore", "ignore", "pipe"] },
     );
-    const got = `sha256:${createHash("sha256").update(fs.readFileSync(archive)).digest("hex")}`;
+    const got = `sha256:${sha256(fs.readFileSync(archive))}`;
     if (got !== digest)
       throw new Error(
         `the infrastructure program ${CLI_VERSION} (${build}) is not the one this engine pins: got ${got}, expected ${digest}`,

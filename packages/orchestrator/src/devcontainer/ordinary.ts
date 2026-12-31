@@ -1,9 +1,9 @@
-import { REPLICA } from "../replica.js";
-import { parseFeatures } from "../features/catalog.js";
-import { CUSTOMIZATIONS_KEY } from "../schema/customizations.js";
-import { isMachineImage } from "../schema/safe.js";
-import { repositoryFromRemote } from "../replicator-config.js";
-import { isRecord } from "./jsonc.js";
+import { isObject } from "@clankerlabs/common/core/values";
+import { REPLICA } from "../replica/replica.ts";
+import { parseFeatures } from "../features/catalog.ts";
+import { CUSTOMIZATIONS_KEY } from "../schema/customizations.ts";
+import { isMachineImage } from "../schema/safe.ts";
+import { repositoryFromRemote } from "../replicator/targets.ts";
 
 /**
  * AN ORDINARY DEV-CONTAINER FILE: one written for an editor, by someone who had never heard of HQ. The reader
@@ -78,11 +78,11 @@ function readPorts(
       `the file forwards no port, so the container's name answers for port ${DEFAULT_PORT}: list the port your app serves under \`forwardPorts\``,
     );
   }
-  const attributes = isRecord(raw.portsAttributes) ? raw.portsAttributes : {};
+  const attributes = isObject(raw.portsAttributes) ? raw.portsAttributes : {};
   const taken = new Set<string>();
   const named = ports.map((port): [string, Record<string, unknown>] => {
     const own = attributes[String(port)];
-    const given = isRecord(own) ? own : {};
+    const given = isObject(own) ? own : {};
     let label = portName(given.label, port);
     if (taken.has(label)) label = `${label}-${port}`;
     taken.add(label);
@@ -140,7 +140,7 @@ function expand(value: unknown, vars: Record<string, string>): unknown {
       Object.hasOwn(vars, name) ? vars[name]! : all,
     );
   if (Array.isArray(value)) return value.map((v) => expand(v, vars));
-  if (isRecord(value))
+  if (isObject(value))
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [k, expand(v, vars)]),
     );
@@ -164,7 +164,7 @@ const inStrings = (v: unknown, of: (text: string) => string): unknown =>
     ? of(v)
     : Array.isArray(v)
       ? v.map((x) => inStrings(x, of))
-      : isRecord(v)
+      : isObject(v)
         ? Object.fromEntries(
             Object.entries(v).map(([k, x]) => [k, inStrings(x, of)]),
           )
@@ -211,10 +211,10 @@ export function readOrdinary(
         text.replace(VARIABLE, (_, _n: string, otherwise = "") => otherwise),
       );
   for (const block of ["containerEnv", "remoteEnv"] as const)
-    if (isRecord(out[block]))
+    if (isObject(out[block]))
       out[block] = readEnv(block, out[block], repo.built, warnings);
   // One set here: every shell sources one env file, and `remoteEnv` is the later of the two in the standard.
-  if (isRecord(out.remoteEnv)) {
+  if (isObject(out.remoteEnv)) {
     out.containerEnv = {
       ...(out.containerEnv as Record<string, unknown> | undefined),
       ...out.remoteEnv,
@@ -240,9 +240,9 @@ export function imageBuildReasons(raw: Record<string, unknown>): string[] {
   for (const key of ["remoteUser", "containerUser"])
     if (raw[key] !== undefined && raw[key] !== "developer")
       reasons.push(`its \`${key}\` is \`${String(raw[key])}\``);
-  const customizations = isRecord(raw.customizations) ? raw.customizations : {};
+  const customizations = isObject(raw.customizations) ? raw.customizations : {};
   const ours = customizations[CUSTOMIZATIONS_KEY];
-  const image = isRecord(ours) && isRecord(ours.image) ? ours.image : {};
+  const image = isObject(ours) && isObject(ours.image) ? ours.image : {};
   // `image.base` says it: this image was built on HQ's own.
   if (
     typeof raw.image === "string" &&

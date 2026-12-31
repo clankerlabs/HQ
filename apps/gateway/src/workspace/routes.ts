@@ -6,7 +6,7 @@
 import { authenticate, isPerson, type Principal } from "../auth/principal.ts";
 import { isGithubMode } from "../auth/settings.ts";
 import { askBoardAs, workspaceAccess } from "../board/call.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { runRoute } from "../integrations/routes.ts";
 import { pushRoute } from "../push/routes.ts";
 import { canonicalPath, errorAnswer, Refused } from "../shared/http.ts";

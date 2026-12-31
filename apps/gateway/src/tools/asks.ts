@@ -3,10 +3,10 @@
 //
 // A row is written whenever the person's page of a connector is read or changed here (src/integrations/schedules.ts), and goes
 // when the schedule is off or asks no more. It is no copy of a run: whether one waits is asked there each time.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { Store, type StoreHost } from "../auth/store.ts";
 import type { Schedule } from "../integrations/schedules.ts";
 import type { PushStore } from "../push/store.ts";
-import { messageOf } from "../shared/http.ts";
 import { row, rows } from "../shared/sql.ts";
 import { askingSchedules, mayAsk, type PersonsApp } from "./waiting.ts";
 

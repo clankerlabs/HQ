@@ -1,17 +1,16 @@
-import {
-  provisionPod,
-  purgePod,
-  syncPod,
-  teardownPod,
-  type PodRecord,
-} from "../../src/container/lifecycle.js";
-import { selectContainerDevices } from "../../src/container/tailscale.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { purgePod, teardownPod } from "../../src/container/pod-teardown.ts";
+import { syncPod } from "../../src/container/pod-sync.ts";
+import { type PodRecord } from "../../src/container/pod-record.ts";
+import { selectContainerDevices } from "../../src/container/tailscale.ts";
 import {
   containerFake,
   podInputFor,
   podRecordFixture,
   type TailnetDeviceFixture,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * A pod owns its tailnet device by ID, and a `-N` registration is
@@ -59,7 +58,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     await provisionPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual([]);
+    assert.deepEqual(deleted(f), []);
   });
 
   it("the machine's own hostname also protects it, with no claim at all", async () => {
@@ -71,7 +70,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al"),
     });
     await provisionPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual([]);
+    assert.deepEqual(deleted(f), []);
   });
 
   it("a real stale duplicate of al's own name is still removed (positive control), and al-2's stays", async () => {
@@ -92,7 +91,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     await provisionPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual(["d3"]);
+    assert.deepEqual(deleted(f), ["d3"]);
   });
 
   it("sync for al keeps al-2's device", async () => {
@@ -104,7 +103,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     await syncPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual([]);
+    assert.deepEqual(deleted(f), []);
   });
 
   it("teardown for al removes the device its record names, and only that", async () => {
@@ -115,7 +114,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     await teardownPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual(["d1"]);
+    assert.deepEqual(deleted(f), ["d1"]);
   });
 
   it("teardown whose device could not be removed keeps the record: the next run finishes it", async () => {
@@ -126,9 +125,12 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
       deleteDeviceStatuses: { d1: 500 },
     });
-    await expect(teardownPod(podInputFor(f), f.deps)).rejects.toThrow(/device/);
+    await assert.rejects(teardownPod(podInputFor(f), f.deps), {
+      message: /device/,
+    });
     // The record goes only when the device is gone.
-    expect(f.sshScripts.some((s) => s.script.includes("pod-removed=1"))).toBe(
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-removed=1")),
       false,
     );
   });
@@ -141,7 +143,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     await purgePod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual(["d1"]);
+    assert.deepEqual(deleted(f), ["d1"]);
   });
 
   it("teardown with no claim read still never removes a device another pod's id is on", async () => {
@@ -153,7 +155,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     await teardownPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual(["d1"]);
+    assert.deepEqual(deleted(f), ["d1"]);
   });
 
   it("teardown removes the device by ID even when it no longer carries the pod's name", async () => {
@@ -167,10 +169,10 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al", "d9"),
     });
     await teardownPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual(["d9"]);
+    assert.deepEqual(deleted(f), ["d9"]);
   });
 
-  it("a record that holds no id yet (an older engine) falls back to the name, still sparing al-2", async () => {
+  it("a record that holds no id yet falls back to the name, still sparing al-2", async () => {
     const f = await containerFake({
       user: "al",
       devices: [AL, AL2],
@@ -178,7 +180,7 @@ describe("logins `al` and `al-2` side by side", () => {
       hostRecord: await recordFor("al"),
     });
     await teardownPod(podInputFor(f), f.deps);
-    expect(deleted(f)).toEqual(["d1"]);
+    assert.deepEqual(deleted(f), ["d1"]);
   });
 });
 
@@ -195,11 +197,11 @@ describe("the id is kept in the record", () => {
     const patches = f.sshScripts.filter((s) =>
       s.script.includes("pod-record-patched=1"),
     );
-    expect(patches).toHaveLength(1);
-    expect(patches[0]!.script).toContain(
-      `'{"pod":{"tailscaleDeviceId":"d1"}}'`,
+    assert.equal(patches.length, 1);
+    assert.ok(
+      patches[0]!.script.includes(`'{"pod":{"tailscaleDeviceId":"d1"}}'`),
     );
-    expect(patches[0]!.script).toContain("tearing-down");
+    assert.ok(patches[0]!.script.includes("tearing-down"));
 
     // Known already: nothing is written.
     const g = await containerFake({
@@ -210,15 +212,19 @@ describe("the id is kept in the record", () => {
       hostRecord: await recordFor("al", "d1"),
     });
     const r = await provisionPod(podInputFor(g), g.deps);
-    expect(
+    assert.equal(
       g.sshScripts.some((s) => s.script.includes("pod-record-patched=1")),
-    ).toBe(false);
+      false,
+    );
     // The record the provision installs still names it.
     const script = g.sshScripts.find((s) =>
       s.script.includes("pod-selected="),
     )!;
-    expect(script.script).toContain('"tailscaleDeviceId": "d1"');
-    expect(r.pod.members.length).toBeGreaterThan(0);
+    assert.ok(
+      script.script.includes('"tailscaleDeviceId": "d1"'),
+      script.script,
+    );
+    assert.ok(r.pod.members.length > 0);
   });
 });
 
@@ -235,33 +241,38 @@ describe("the matcher", () => {
   });
 
   it("without claims the pattern decides, as before", () => {
-    expect(
+    assert.deepEqual(
       selectContainerDevices("dev-al", tailnet.slice(0, 3)).map((d) => d.id),
-    ).toEqual(["1", "2", "3"]);
+      ["1", "2", "3"],
+    );
   });
 
   it("an id another pod holds, a name it was given and a hostname the machine reports are each enough to spare a device", () => {
-    expect(
+    assert.deepEqual(
       selectContainerDevices("dev-al", tailnet, claims(["2"], [])).map(
         (d) => d.id,
       ),
-    ).toEqual(["1", "3"]);
-    expect(
+      ["1", "3"],
+    );
+    assert.deepEqual(
       selectContainerDevices("dev-al", tailnet, claims([], ["dev-al-2"])).map(
         (d) => d.id,
       ),
-    ).toEqual(["1", "3"]);
+      ["1", "3"],
+    );
     // dev-al-3 reports its own hostname: not a duplicate of dev-al, whatever the claims say.
-    expect(
-      selectContainerDevices("dev-al", tailnet).map((d) => d.id),
-    ).not.toContain("4");
+    assert.ok(
+      !selectContainerDevices("dev-al", tailnet)
+        .map((d) => d.id)
+        .includes("4"),
+    );
   });
 
   it("the exact name is always the pod's own", () => {
-    expect(
-      selectContainerDevices("dev-al", tailnet, claims(["1"], ["dev-al"])).map(
-        (d) => d.id,
-      ),
-    ).toContain("1");
+    assert.ok(
+      selectContainerDevices("dev-al", tailnet, claims(["1"], ["dev-al"]))
+        .map((d) => d.id)
+        .includes("1"),
+    );
   });
 });

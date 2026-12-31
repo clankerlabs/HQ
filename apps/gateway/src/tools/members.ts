@@ -1,6 +1,7 @@
 // Seeing people out of the tools server this host runs, and making this gateway's managers admins there: what its first
 // administrator (src/tools/admin.ts) does.
-import { at, isObject, list } from "../shared/json.ts";
+import { isObject } from "@clankerlabs/common/core/values";
+import { at, list } from "../shared/json.ts";
 import { toolsAdminEmail, toolsAdminPassword, toolsCall } from "./admin.ts";
 import { memberEmail, type ToolsSettings } from "./settings.ts";
 

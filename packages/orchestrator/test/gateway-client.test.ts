@@ -5,13 +5,15 @@
  * runs nothing and prints nothing on stdout, and the CLI starts with the token
  * and the server in its environment and its own arguments.
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
-const BIN = path.resolve(__dirname, "../../../images/bin");
+const BIN = path.resolve(import.meta.dirname, "../../../images/bin");
 
 let dir: string;
 let stubs: string;
@@ -37,7 +39,7 @@ function run(args: string[] = [], env: Record<string, string> = {}) {
 const calls = () => fs.readFileSync(path.join(dir, "calls"), "utf8");
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "gateway-client-"));
+  dir = tempDir("gateway-client-");
   stubs = path.join(dir, "stubs");
   sock = path.join(dir, "broker.sock");
   fs.mkdirSync(stubs);
@@ -47,7 +49,7 @@ beforeEach(() => {
     "import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])",
     sock,
   ]);
-  expect(bound.status).toBe(0);
+  assert.equal(bound.status, 0);
   // curl: record argv, answer per CURL_MODE (`-w` asks for the status after the body).
   write(
     path.join(stubs, "curl"),
@@ -76,17 +78,19 @@ describe("factory-gateway", () => {
     const r = run(["mcp", "--workspace", "gateway"], {
       FACTORY_GATEWAY_LABEL: "dev-alice",
     });
-    expect(r.status).toBe(0);
-    expect(r.stdout.trim()).toBe(
+    assert.equal(r.status, 0);
+    assert.equal(
+      r.stdout.trim(),
       "COORDINATOR mcp --workspace gateway token=cbt_secret server=https://cb.example.test role=agent",
     );
     const argv = calls();
-    expect(argv).toContain(`--unix-socket ${sock}`);
-    expect(argv).toContain("-X POST");
-    expect(argv).toContain("http://broker/agent-token?name=dev-alice");
+    assert.ok(argv.includes(`--unix-socket ${sock}`), argv);
+    assert.ok(argv.includes("-X POST"), argv);
+    assert.ok(argv.includes("http://broker/agent-token?name=dev-alice"), argv);
     // no capability header travels from this program: the broker adds it
     // The socket's path is a temporary folder's random name, which can itself read as a flag (`-K8ajxK`).
-    expect(argv.replaceAll(sock, "SOCKET")).not.toMatch(
+    assert.doesNotMatch(
+      argv.replaceAll(sock, "SOCKET"),
       /authorization|x-factory|--config|-K/i,
     );
   });
@@ -98,39 +102,41 @@ describe("factory-gateway", () => {
     const r = run(["agent", "clear", "--name", "octo-claude"], {
       CURL_MODE: "offline",
     });
-    expect(r.status).toBe(0);
-    expect(r.stdout.trim()).toBe(
+    assert.equal(r.status, 0);
+    assert.equal(
+      r.stdout.trim(),
       "COORDINATOR agent clear --name octo-claude token= server= role=",
     );
-    expect(fs.existsSync(path.join(dir, "calls"))).toBe(false);
+    assert.equal(fs.existsSync(path.join(dir, "calls")), false);
     // Every other verb still asks for a token first, and refuses without a broker.
     const other = run(["status"]);
-    expect(other.status).toBe(1);
-    expect(other.stderr).toMatch(/no broker socket/);
-    expect(other.stdout).toBe("");
+    assert.equal(other.status, 1);
+    assert.match(other.stderr, /no broker socket/);
+    assert.equal(other.stdout, "");
   });
 
   it("defaults the label to `pod` and keeps a GATEWAY_SERVER the session set", () => {
     const r = run(["status"], { GATEWAY_SERVER: "https://gateway.test:9876" });
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain("server=https://gateway.test:9876");
-    expect(calls()).toContain("/agent-token?name=pod");
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.includes("server=https://gateway.test:9876"), r.stdout);
+    assert.ok(calls().includes("/agent-token?name=pod"));
   });
 
   it("ignores a GATEWAY_SERVER that is not https, so the token goes only where the broker said", () => {
     const r = run(["status"], { GATEWAY_SERVER: "http://127.0.0.1:9876" });
-    expect(r.status).toBe(0);
-    expect(r.stdout).not.toContain("server=http://127.0.0.1:9876");
-    expect(r.stderr).toMatch(/ignoring GATEWAY_SERVER/);
+    assert.equal(r.status, 0);
+    assert.ok(!r.stdout.includes("server=http://127.0.0.1:9876"), r.stdout);
+    assert.match(r.stderr, /ignoring GATEWAY_SERVER/);
   });
 
   it("runs nothing and exits 1 when the broker refuses, or answers without a token", () => {
     for (const mode of ["fail", "empty"]) {
       const r = run(["status"], { CURL_MODE: mode });
-      expect(r.status).toBe(1);
-      expect(r.stdout).toBe("");
+      assert.equal(r.status, 1);
+      assert.equal(r.stdout, "");
     }
-    expect(run(["status"], { CURL_MODE: "fail" }).stderr).toMatch(
+    assert.match(
+      run(["status"], { CURL_MODE: "fail" }).stderr,
       /push a repository of the pod/,
     );
   });
@@ -141,25 +147,25 @@ describe("factory-gateway", () => {
       path.join(stubs, "not-the-command"),
     );
     const r = run(["status"]);
-    expect(r.status).not.toBe(0);
-    expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/coordinator/);
+    assert.notEqual(r.status, 0);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /coordinator/);
   });
 
   it("exits 2, not 1, when the broker cannot be reached at all (no answer, or the gateway behind it is down)", () => {
     for (const mode of ["offline", "down"]) {
       const r = run(["status"], { CURL_MODE: mode });
-      expect(r.status).toBe(2);
-      expect(r.stdout).toBe("");
-      expect(r.stderr).toMatch(/could not be reached/);
+      assert.equal(r.status, 2);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /could not be reached/);
     }
   });
 
   it("refuses a hostile label before any request is made", () => {
     const r = run(["status"], { FACTORY_GATEWAY_LABEL: "a&b" });
-    expect(r.status).toBe(1);
-    expect(r.stdout).toBe("");
-    expect(fs.existsSync(path.join(dir, "calls"))).toBe(false);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.equal(fs.existsSync(path.join(dir, "calls")), false);
   });
 
   it("starts the tool server (`mcp`) with no credential when no token can be had, so the agent finds the server and each call says why", () => {
@@ -172,16 +178,18 @@ describe("factory-gateway", () => {
     ];
     for (const env of cases) {
       const r = run(["mcp", "--workspace", "gateway"], env);
-      expect(r.status).toBe(0);
-      expect(r.stdout.trim()).toBe(
+      assert.equal(r.status, 0);
+      assert.equal(
+        r.stdout.trim(),
         "COORDINATOR mcp --workspace gateway token= server= role=agent",
       );
-      expect(r.stderr).not.toBe("");
+      assert.notEqual(r.stderr, "");
     }
     fs.rmSync(sock);
     const none = run(["mcp"]);
-    expect(none.status).toBe(0);
-    expect(none.stdout.trim()).toBe(
+    assert.equal(none.status, 0);
+    assert.equal(
+      none.stdout.trim(),
       "COORDINATOR mcp token= server= role=agent",
     );
   });

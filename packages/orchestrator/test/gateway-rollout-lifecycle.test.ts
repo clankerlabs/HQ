@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { gatewayRollout } from "../src/host/gateway-rollout-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { gatewayRolloutLifecycle } from "../src/host/gateway-rollout-lifecycle.ts";
 
 /** Every (state, event) pair of the gateway rollout lifecycle is decided here. */
 describe("the gateway rollout lifecycle", () => {
@@ -14,7 +16,7 @@ describe("the gateway rollout lifecycle", () => {
   } as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(gatewayRollout, {
+    const decided = expectTable(gatewayRolloutLifecycle, {
       current: {
         ...none,
         stage: { to: "staged", effects: ["write-staged-files"] },
@@ -58,11 +60,11 @@ describe("the gateway rollout lifecycle", () => {
       rolled_back: { ...none },
       down: { ...none },
     });
-    expect(decided).toBe(42);
+    assert.equal(decided, 42);
   });
 
   it("liveness: every non-terminal state has a way out, and `down` and `rolled_back` are the failing ends", () => {
-    expect([...gatewayRollout.terminalStates].sort()).toEqual([
+    assert.deepEqual([...gatewayRolloutLifecycle.terminalStates].sort(), [
       "down",
       "healthy",
       "rolled_back",

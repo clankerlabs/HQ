@@ -1,12 +1,13 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as path from "node:path";
-import { run } from "../../src/cli.js";
-import { fakeSecretStore } from "../helpers/fake-infra.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run } from "../../src/cli.ts";
+import { fakeSecretStore } from "../helpers/fake-infra.ts";
 import {
   inspectWorkers,
   renderWorkerInspection,
-} from "../../src/infra/worker-inspect.js";
+} from "../../src/infra/worker-inspect.ts";
 
 /**
  * `orchestrator infra worker inspect`: the live facts a wrangler-deployed Worker's
@@ -16,7 +17,11 @@ import {
  */
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const TOKEN = "cf-token-secret-value-9";
-const CONFIG = path.join(__dirname, "fixtures", "orchestrator.config.ts");
+const CONFIG = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "orchestrator.config.ts",
+);
 
 const SCRIPTS = [
   {
@@ -112,39 +117,41 @@ describe("inspectWorkers", () => {
       fetch: cf.fetch,
     });
     const by = Object.fromEntries(r.workers.map((w) => [w.name, w]));
-    expect(Object.keys(by)).toEqual(["marketplace", "sandbox", "workspace"]);
+    assert.deepEqual(Object.keys(by), ["marketplace", "sandbox", "workspace"]);
 
-    expect(by.sandbox).toMatchObject({
+    assertParts(by.sandbox, {
       migrationTag: "v1",
       compatibilityDate: "2025-01-01",
       compatibilityFlags: ["nodejs_compat"],
       routes: ["sandbox.example.test/*"],
     });
+    assert.equal(by.sandbox!.compatibilityFlags.length, 1);
+    assert.equal(by.sandbox!.routes.length, 1);
     // the entrypoint has no storage kind: it is an export, not a Durable Object
-    expect(by.sandbox?.durableObjects).toEqual([
+    assert.deepEqual(by.sandbox?.durableObjects, [
       { name: "SandboxDO", type: "durable_object", storage: "sqlite" },
     ]);
-    expect(by.sandbox?.exports.map((e) => e.name)).toEqual([
-      "Entry",
-      "SandboxDO",
-    ]);
+    assert.deepEqual(
+      by.sandbox?.exports.map((e) => e.name),
+      ["Entry", "SandboxDO"],
+    );
 
     // a list-shaped `exports` reads the same as a keyed one, sorted by name
-    expect(by.workspace?.migrationTag).toBe("v3");
-    expect(by.workspace?.durableObjects.map((d) => d.name)).toEqual([
-      "ChatDO",
-      "WorkspaceDO",
-    ]);
+    assert.equal(by.workspace?.migrationTag, "v3");
+    assert.deepEqual(
+      by.workspace?.durableObjects.map((d) => d.name),
+      ["ChatDO", "WorkspaceDO"],
+    );
 
     // a script that never had a migration reports none
-    expect(by.marketplace?.migrationTag).toBe("");
-    expect(by.marketplace?.durableObjects).toEqual([]);
+    assert.equal(by.marketplace?.migrationTag, "");
+    assert.deepEqual(by.marketplace?.durableObjects, []);
 
-    expect(cf.calls.length).toBeGreaterThan(0);
+    assert.ok(cf.calls.length > 0);
     for (const c of cf.calls) {
-      expect(c.method).toBe("GET");
-      expect(c.authorization).toBe(`Bearer ${TOKEN}`);
-      expect(c.url).toContain(`/accounts/${ACCOUNT}/workers/`);
+      assert.equal(c.method, "GET");
+      assert.equal(c.authorization, `Bearer ${TOKEN}`);
+      assert.ok(c.url.includes(`/accounts/${ACCOUNT}/workers/`), c.url);
     }
   });
 
@@ -155,8 +162,11 @@ describe("inspectWorkers", () => {
       only: ["sandbox", "sandbxo"],
       fetch: cloudflare().fetch,
     });
-    expect(r.workers.map((w) => w.name)).toEqual(["sandbox"]);
-    expect(r.missing).toEqual(["sandbxo"]);
+    assert.deepEqual(
+      r.workers.map((w) => w.name),
+      ["sandbox"],
+    );
+    assert.deepEqual(r.missing, ["sandbxo"]);
   });
 
   it("lists the custom domains of the scripts it reports and no others", async () => {
@@ -165,7 +175,7 @@ describe("inspectWorkers", () => {
       token: TOKEN,
       fetch: cloudflare().fetch,
     });
-    expect(r.customDomains).toEqual([
+    assert.deepEqual(r.customDomains, [
       {
         hostname: "sandbox.example.test",
         service: "sandbox",
@@ -180,9 +190,10 @@ describe("inspectWorkers", () => {
       token: TOKEN,
       fetch: cloudflare({ domains: "fail" }).fetch,
     });
-    expect(r.workers).toHaveLength(3);
-    expect(r.customDomains).toEqual([]);
-    expect(r.notes.join(" ")).toMatch(
+    assert.equal(r.workers.length, 3);
+    assert.deepEqual(r.customDomains, []);
+    assert.match(
+      r.notes.join(" "),
       /custom domains were not read: .*HTTP 500.*boom/,
     );
   });
@@ -193,9 +204,9 @@ describe("inspectWorkers", () => {
       token: TOKEN,
       fetch: cloudflare({ status: 403 }).fetch,
     });
-    await expect(p).rejects.toThrow(/HTTP 403: Authentication error/);
-    await expect(p).rejects.toThrow(/Workers Scripts: Read/);
-    await expect(p).rejects.not.toThrow(TOKEN);
+    await assert.rejects(p, { message: /HTTP 403: Authentication error/ });
+    await assert.rejects(p, { message: /Workers Scripts: Read/ });
+    await assert.rejects(p, (e: Error) => !e.message.includes(TOKEN));
   });
 });
 
@@ -218,15 +229,22 @@ describe("renderWorkerInspection", () => {
       })),
     };
     const text = renderWorkerInspection(bare).join("\n");
-    expect(text).toContain(
-      "workspace  (Durable Objects: needs the migration tag below)",
+    assert.ok(
+      text.includes(
+        "workspace  (Durable Objects: needs the migration tag below)",
+      ),
+      text,
     );
-    expect(text).toContain(
-      "Durable Object classes: not reported by this endpoint",
+    assert.ok(
+      text.includes("Durable Object classes: not reported by this endpoint"),
+      text,
     );
     // marketplace has no Durable Object history, and still says so
-    expect(text).toContain(
-      "migration tag: (none: no Durable Object migration applied)",
+    assert.ok(
+      text.includes(
+        "migration tag: (none: no Durable Object migration applied)",
+      ),
+      text,
     );
   });
 
@@ -237,17 +255,29 @@ describe("renderWorkerInspection", () => {
       fetch: cloudflare().fetch,
     });
     const text = renderWorkerInspection(r).join("\n");
-    expect(text).toContain(
-      "sandbox  (Durable Objects: needs the migration tag below)",
+    assert.ok(
+      text.includes(
+        "sandbox  (Durable Objects: needs the migration tag below)",
+      ),
+      text,
     );
-    expect(text).toContain("migration tag: v1");
-    expect(text).toContain("Durable Object classes: SandboxDO (sqlite)");
-    expect(text).toContain("routes: sandbox.example.test/*");
-    expect(text).toContain(
-      "migration tag: (none: no Durable Object migration applied)",
+    assert.ok(text.includes("migration tag: v1"), text);
+    assert.ok(
+      text.includes("Durable Object classes: SandboxDO (sqlite)"),
+      text,
     );
-    expect(text).toContain("sandbox.example.test -> sandbox (production)");
-    expect(text).not.toContain(TOKEN);
+    assert.ok(text.includes("routes: sandbox.example.test/*"), text);
+    assert.ok(
+      text.includes(
+        "migration tag: (none: no Durable Object migration applied)",
+      ),
+      text,
+    );
+    assert.ok(
+      text.includes("sandbox.example.test -> sandbox (production)"),
+      text,
+    );
+    assert.ok(!text.includes(TOKEN), text);
   });
 });
 
@@ -259,7 +289,7 @@ describe("infra worker inspect (the verb)", () => {
   const infra = fakeSecretStore(stored).io;
   const env = {
     REPLICATOR_STATE_TOKEN: "state-token-value",
-    ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+    ORCHESTRATOR_WORKDIR: tempDir("wd-"),
   };
   const drive = async (extra: string[], cf = cloudflare()) => {
     const out: string[] = [];
@@ -288,38 +318,38 @@ describe("infra worker inspect (the verb)", () => {
 
   it("reads the stage's stored token and account, and prints JSON with --json", async () => {
     const r = await drive(["--json"]);
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
     const json = JSON.parse(
       r.out
         .split("\n")
         .filter((l) => l.startsWith("{"))
         .pop()!,
     );
-    expect(json.account).toBe(ACCOUNT);
-    expect(json.workers.map((w: { name: string }) => w.name)).toEqual([
-      "marketplace",
-      "sandbox",
-      "workspace",
-    ]);
-    expect(r.cf.calls.every((c) => c.authorization === `Bearer ${TOKEN}`)).toBe(
+    assert.equal(json.account, ACCOUNT);
+    assert.deepEqual(
+      json.workers.map((w: { name: string }) => w.name),
+      ["marketplace", "sandbox", "workspace"],
+    );
+    assert.equal(
+      r.cf.calls.every((c) => c.authorization === `Bearer ${TOKEN}`),
       true,
     );
-    expect(r.out + r.err).not.toContain(TOKEN);
+    assert.ok(!(r.out + r.err).includes(TOKEN));
   });
 
   it("exits 1 when a --only name is not in the account", async () => {
     const r = await drive(["--only", "sandbox,typo"]);
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("not found in the account: typo");
+    assert.equal(r.code, 1);
+    assert.ok(r.out.includes("not found in the account: typo"), r.out);
   });
 
   it("says which stored name is missing instead of calling Cloudflare", async () => {
     delete stored.cloudflareApiToken;
     try {
       const r = await drive([]);
-      expect(r.code).toBe(1);
-      expect(r.err).toContain("cloudflareApiToken is not stored");
-      expect(r.cf.calls).toEqual([]);
+      assert.equal(r.code, 1);
+      assert.ok(r.err.includes("cloudflareApiToken is not stored"), r.err);
+      assert.deepEqual(r.cf.calls, []);
     } finally {
       stored.cloudflareApiToken = TOKEN;
     }
@@ -335,8 +365,10 @@ describe("infra worker inspect (the verb)", () => {
         "abc123",
         "--json",
       ]);
-      expect(r.code).toBe(0);
-      expect(r.cf.calls[0]?.url).toContain("/accounts/abc123/workers/scripts");
+      assert.equal(r.code, 0);
+      assert.ok(
+        r.cf.calls[0]?.url?.includes("/accounts/abc123/workers/scripts"),
+      );
     } finally {
       delete stored.cfToken;
     }
@@ -357,7 +389,7 @@ describe("infra worker inspect (the verb)", () => {
       ],
       { out: (s) => out.push(s), err: (s) => err.push(s), env, infra },
     );
-    expect(code).toBe(2);
-    expect(err.join("\n")).toContain("infra worker inspect");
+    assert.equal(code, 2);
+    assert.ok(err.join("\n").includes("infra worker inspect"));
   });
 });

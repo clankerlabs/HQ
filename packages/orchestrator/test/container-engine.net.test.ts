@@ -1,13 +1,15 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, it, expect, afterAll } from "@jest/globals";
-import { renderMachineDown } from "../src/host/machine-down.js";
-import { frontEndpointsLine } from "../src/container/verify.js";
-import { localRunner } from "../src/transport/local.js";
-import type { SshTarget } from "../src/transport/ssh.js";
-import type { PodModel } from "../src/pod/model.js";
+
+import { renderMachineDown } from "../src/host/machine-down.ts";
+import { frontEndpointsLine } from "../src/container/front-network-probe.ts";
+import { localRunner } from "../src/transport/local.ts";
+import type { SshTarget } from "../src/transport/ssh.ts";
+import type { PodModel } from "../src/pod/model.ts";
 import {
   defaultGatewayProbe,
   engineProbe,
@@ -15,10 +17,11 @@ import {
   infoFormat,
   parseEngineFacts,
   usernsProbe,
-} from "../src/runtime/compose/engine.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { renderCompose } from "../src/runtime/compose/render.js";
+} from "../src/runtime/compose/engine.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { renderCompose } from "../src/runtime/compose/render.ts";
 import * as yaml from "yaml";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 
 /**
  * The compose runtime on a real Podman: the engine's own probe, a pod the real renderer wrote
@@ -62,12 +65,12 @@ const target: SshTarget = {
 const project = `hqpodman${process.pid}`;
 
 /** The host spec of this machine on Podman; its folder is under a data folder of the test's own. */
-const data = fs.mkdtempSync(path.join(os.tmpdir(), "hq-podman-data-"));
+const data = tempDir("hq-podman-data-");
 function thisMachine(): HostSpec {
   const raw = yaml.parse(
     fs.readFileSync(
       path.join(
-        __dirname,
+        import.meta.dirname,
         "..",
         "..",
         "..",
@@ -211,7 +214,7 @@ async function run(script: string): Promise<string> {
   }
 }
 
-afterAll(async () => {
+after(async () => {
   if (answers)
     await run(`${compose} down --remove-orphans --volumes || true\n`).catch(
       () => undefined,
@@ -225,9 +228,9 @@ afterAll(async () => {
   () => {
     it("the probe says so and names the one provider this release supports", async () => {
       const facts = parseEngineFacts(await run(engineProbe("podman")));
-      expect(engineProblems(facts, { ports: [8080] })).toEqual([
-        expect.stringContaining("install `docker-compose`"),
-      ]);
+      const got = engineProblems(facts, { ports: [8080] });
+      assert.equal(got.length, 1);
+      assert.ok(got[0]!.includes("install `docker-compose`"), got[0]!);
     });
   },
 );
@@ -238,21 +241,22 @@ afterAll(async () => {
     it("the probe reads the engine: its version, whether it is rootless, a compose provider and the port limit", async () => {
       const out = await run(engineProbe("podman"));
       const facts = parseEngineFacts(out);
-      expect(facts).toMatchObject({
+      assertParts(facts, {
         engine: "podman",
         answers: true,
         compose: true,
       });
-      expect(facts.present).toContain("podman");
-      expect(facts.version).toMatch(/^\d+\.\d+/);
-      expect(facts.portStart).toBeGreaterThanOrEqual(0);
+      assert.ok(facts.present.includes("podman"));
+      assert.match(facts.version!, /^\d+\.\d+/);
+      assert.ok(facts.portStart! >= 0);
       // Nothing stops a port above 1023, rootless or not. With `docker-compose` as the provider and
       // Podman's API socket not listening, the one thing that does is that socket, said as such.
       const problems = engineProblems(facts, { ports: [8080] });
       if (facts.socket === false && facts.provider === "docker-compose") {
-        expect(problems).toEqual([expect.stringContaining("podman.socket")]);
+        assert.equal(problems.length, 1);
+        assert.ok(problems[0]!.includes("podman.socket"), problems[0]!);
         await startSocket();
-      } else expect(problems).toEqual([]);
+      } else assert.deepEqual(problems, []);
     });
 
     it("brings up the pod the renderer wrote, with the machine's name in it, and takes it down", async () => {
@@ -278,13 +282,16 @@ afterAll(async () => {
         .split("\n")
         .map((l) => l.trim())
         .filter(Boolean);
-      expect(lines).toContain("owner=net");
-      expect(lines.some((l) => /^NoNewPrivs:\s+1$/.test(l))).toBe(true);
-      expect(lines).toContain("true 67108864");
-      expect(lines).toContain(`${project}-member-1`);
-      expect(lines).toContain(`${project}-net-1`);
+      assert.ok(lines.includes("owner=net"));
+      assert.equal(
+        lines.some((l) => /^NoNewPrivs:\s+1$/.test(l)),
+        true,
+      );
+      assert.ok(lines.includes("true 67108864"));
+      assert.ok(lines.includes(`${project}-member-1`));
+      assert.ok(lines.includes(`${project}-net-1`));
       // The machine's name resolves in the owner and in the member that shares its namespace.
-      expect(lines.filter((l) => l === "1").length).toBeGreaterThanOrEqual(2);
+      assert.ok(lines.filter((l) => l === "1").length >= 2);
 
       // What the scripts ask that Podman answers by another template, asked of the real engine.
       const net = (
@@ -292,21 +299,24 @@ afterAll(async () => {
           `docker network ls --filter label=com.docker.compose.project=${project} --format '{{.Name}}' | head -n 1\n`,
         )
       ).trim();
-      expect(net).not.toBe("");
+      assert.notEqual(net, "");
       // The members of a network (`network inspect` has no `.Containers` here).
-      expect(await run(`${frontEndpointsLine(net)}\n`)).toContain(
-        `endpoints=${project}-net-1`,
+      assert.ok(
+        (await run(`${frontEndpointsLine(net)}\n`)).includes(
+          `endpoints=${project}-net-1`,
+        ),
       );
       // The address a container dials this machine at: the default network's gateway (`podman`, not `bridge`).
-      expect((await run(`${defaultGatewayProbe("podman")}\n`)).trim()).toMatch(
+      assert.match(
+        (await run(`${defaultGatewayProbe("podman")}\n`)).trim(),
         /^\d+\.\d+\.\d+\.\d+$/,
       );
       // No daemon that remaps user ids.
-      expect((await run(`${usernsProbe("podman")}\n`)).trim()).toBe("off");
+      assert.equal((await run(`${usernsProbe("podman")}\n`)).trim(), "off");
       // The guard of `host down`: a pod provisioned under the host's folder stops it, naming the pod's container.
-      await expect(run(renderMachineDown(spec))).rejects.toThrow(
-        new RegExp(`script exited 3[\\s\\S]*${project}-net-1`),
-      );
+      await assert.rejects(run(renderMachineDown(spec)), {
+        message: new RegExp(`script exited 3[\\s\\S]*${project}-net-1`),
+      });
 
       // Nothing of the pod is left once it is down.
       const after = await run(
@@ -316,7 +326,7 @@ afterAll(async () => {
           "",
         ].join("\n"),
       );
-      expect(after.trim().split("\n").pop()).toBe("0");
-    }, 240_000);
+      assert.equal(after.trim().split("\n").pop(), "0");
+    });
   },
 );

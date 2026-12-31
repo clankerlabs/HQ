@@ -1,12 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isObject } from "@clankerlabs/common/core/values";
 import { parse as parseYaml } from "yaml";
-import { UNPINNED } from "../init.js";
+import { UNPINNED } from "../init/init.ts";
 
 /**
  * The `workflow-*` rules of `orchestrator standard check`: what every workflow and composite action of a
  * repository must satisfy, whether the standard rendered it or the repository took it over
- * (`standard.own`). They are the guards CLANKER.NET's own jest suites held for its workflows
+ * (`standard.own`). They are the guards CLANKER.NET's own tests held for its workflows
  * (`tests/sha-pinned-uses.test.ts`, `tests/workflow-hardening.test.ts`), lifted so that every
  * repository gets the same ones from one implementation.
  *
@@ -31,9 +32,6 @@ export interface WorkflowFinding {
 
 type Doc = Record<string, unknown>;
 type Step = Record<string, unknown>;
-
-const isObject = (v: unknown): v is Doc =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 function files(dir: string): string[] {
   const out: string[] = [];

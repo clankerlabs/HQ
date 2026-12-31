@@ -20,13 +20,28 @@ base=""
 ids=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --base-image) base="${2:?--base-image needs an image}"; shift 2 ;;
-    all) while IFS= read -r d; do ids+=("$(basename "$d")"); done < <(find "$root/images/features/src" -mindepth 1 -maxdepth 1 -type d | sort); shift ;;
-    -*) echo "test-features: unknown option $1" >&2; exit 2 ;;
-    *) ids+=("$1"); shift ;;
+    --base-image)
+      base="${2:?--base-image needs an image}"
+      shift 2
+      ;;
+    all)
+      while IFS= read -r d; do ids+=("$(basename "$d")"); done < <(find "$root/images/features/src" -mindepth 1 -maxdepth 1 -type d | sort)
+      shift
+      ;;
+    -*)
+      echo "test-features: unknown option $1" >&2
+      exit 2
+      ;;
+    *)
+      ids+=("$1")
+      shift
+      ;;
   esac
 done
-[ "${#ids[@]}" -gt 0 ] || { echo "usage: images/features/test-features.sh [--base-image IMAGE] <id>... | all" >&2; exit 2; }
+[ "${#ids[@]}" -gt 0 ] || {
+  echo "usage: images/features/test-features.sh [--base-image IMAGE] <id>... | all" >&2
+  exit 2
+}
 
 proxy="${HTTPS_PROXY:-${https_proxy:-}}"
 ca="${SSL_CERT_FILE:-${NODE_EXTRA_CA_CERTS:-}}"
@@ -39,7 +54,10 @@ if [ -n "$proxy" ]; then
 fi
 cadir=""
 if [ -n "$ca" ]; then
-  [ -f "$ca" ] || { echo "test-features: the CA file $ca is not there" >&2; exit 2; }
+  [ -f "$ca" ] || {
+    echo "test-features: the CA file $ca is not there" >&2
+    exit 2
+  }
   cadir="$(mktemp -d)"
   trap 'rm -rf "$cadir"' EXIT
   install -m 0644 -- "$ca" "$cadir/ca.crt"
@@ -52,7 +70,10 @@ if [ -z "$base" ]; then
   if [ -n "$proxy" ]; then
     build+=("${net[@]}" --build-arg HTTPS_PROXY --build-arg https_proxy)
     export HTTPS_PROXY="$proxy" https_proxy="$proxy"
-    for v in NO_PROXY no_proxy; do [ -z "${!v:-}" ] || { build+=(--build-arg "$v"); export "$v"; }; done
+    for v in NO_PROXY no_proxy; do [ -z "${!v:-}" ] || {
+      build+=(--build-arg "$v")
+      export "${v?}"
+    }; done
   fi
   if [ -n "$cadir" ]; then
     build+=(--build-context "egress=$cadir" --build-arg "NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/hq-egress/ca.crt")
@@ -64,8 +85,14 @@ fi
 
 failed=()
 for id in "${ids[@]}"; do
-  [ -f "$root/images/features/src/$id/devcontainer-feature.json" ] || { echo "test-features: no Feature '$id' in images/features/src" >&2; exit 2; }
-  [ -f "$root/images/features/test/$id/test.sh" ] || { echo "test-features: Feature '$id' has no images/features/test/$id/test.sh" >&2; exit 2; }
+  [ -f "$root/images/features/src/$id/devcontainer-feature.json" ] || {
+    echo "test-features: no Feature '$id' in images/features/src" >&2
+    exit 2
+  }
+  [ -f "$root/images/features/test/$id/test.sh" ] || {
+    echo "test-features: Feature '$id' has no images/features/test/$id/test.sh" >&2
+    exit 2
+  }
   echo "================ $id ================"
   run=(docker run --rm "${net[@]}" "${envs[@]}" -v "$root/images/features:/features:ro")
   # Node's tools (pnpm, corepack) read the CA from their own variable, not the system store.
@@ -89,5 +116,8 @@ for id in "${ids[@]}"; do
     failed+=("$id")
   fi
 done
-[ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}" >&2; exit 1; }
+[ "${#failed[@]}" -eq 0 ] || {
+  echo "failed: ${failed[*]}" >&2
+  exit 1
+}
 echo "all passed: ${ids[*]}"

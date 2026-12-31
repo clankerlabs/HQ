@@ -1,9 +1,9 @@
 import {
   hostCapacityCpus,
   hostCapacityGib,
-} from "../schema/host-requirements.js";
-import type { HostSpec } from "../schema/host.js";
-import { memoryToMib } from "../schema/fleet.js";
+} from "../schema/host-requirements.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { memoryToMib } from "../schema/fleet.ts";
 
 /**
  * What a host admits (`pods` in the host spec): `provision` of a NEW

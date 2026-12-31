@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   decrypt,
   encrypt,
@@ -6,7 +8,7 @@ import {
   isRecipient,
   parseIdentities,
   recipientOf,
-} from "../../src/state/age.js";
+} from "../../src/state/age.ts";
 
 /**
  * The age format (age-encryption.org/v1), X25519 only. The vector below was written by the `age`
@@ -27,47 +29,48 @@ const VECTOR_FILE =
 
 describe("age", () => {
   it("opens a file the age command sealed, and derives the recipient age-keygen printed", () => {
-    expect(recipientOf(VECTOR_IDENTITY)).toBe(VECTOR_RECIPIENT);
-    expect(
+    assert.equal(recipientOf(VECTOR_IDENTITY), VECTOR_RECIPIENT);
+    assert.equal(
       decrypt(Buffer.from(VECTOR_FILE, "base64"), [VECTOR_IDENTITY]).toString(),
-    ).toBe("a vector the age command sealed\n");
+      "a vector the age command sealed\n",
+    );
   });
 
   it("a new identity is the format's text, and its file is what age-keygen writes", () => {
     const id = generateIdentity();
-    expect(id.identity).toMatch(/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/);
-    expect(id.recipient).toMatch(/^age1[0-9a-z]{58}$/);
-    expect(recipientOf(id.identity)).toBe(id.recipient);
+    assert.match(id.identity, /^AGE-SECRET-KEY-1[0-9A-Z]{58}$/);
+    assert.match(id.recipient, /^age1[0-9a-z]{58}$/);
+    assert.equal(recipientOf(id.identity), id.recipient);
     const text = identityFile(id, new Date("2026-12-17T00:00:00Z"));
-    expect(text).toBe(
+    assert.equal(
+      text,
       `# created: 2026-12-17T00:00:00.000Z\n# public key: ${id.recipient}\n${id.identity}\n`,
     );
-    expect(parseIdentities(text)).toEqual([id.identity]);
+    assert.deepEqual(parseIdentities(text), [id.identity]);
   });
 
-  it.each([0, 1, 65536, 65537, 200_000])(
-    "round trip of %i bytes, to two recipients, each opens it",
-    (size) => {
+  for (const size of [0, 1, 65536, 65537, 200_000])
+    it(`round trip of ${size} bytes, to two recipients, each opens it`, () => {
       const a = generateIdentity();
       const b = generateIdentity();
       const plain = Buffer.alloc(size, 7);
       const file = encrypt(plain, [a.recipient, b.recipient]);
-      expect(decrypt(file, [a.identity]).equals(plain)).toBe(true);
-      expect(decrypt(file, [b.identity]).equals(plain)).toBe(true);
-    },
-  );
+      assert.equal(decrypt(file, [a.identity]).equals(plain), true);
+      assert.equal(decrypt(file, [b.identity]).equals(plain), true);
+    });
 
   it("the file is unreadable without the key: no plaintext in it, another identity is refused", () => {
     const a = generateIdentity();
     const secret = Buffer.from("SECRET-STATE-CANARY ".repeat(50));
     const file = encrypt(secret, [a.recipient]);
-    expect(file.includes(Buffer.from("SECRET-STATE-CANARY"))).toBe(false);
-    expect(file.toString("latin1")).toMatch(
+    assert.equal(file.includes(Buffer.from("SECRET-STATE-CANARY")), false);
+    assert.match(
+      file.toString("latin1"),
       /^age-encryption\.org\/v1\n-> X25519 /,
     );
-    expect(() => decrypt(file, [generateIdentity().identity])).toThrow(
-      /not sealed to this identity/,
-    );
+    assert.throws(() => decrypt(file, [generateIdentity().identity]), {
+      message: /not sealed to this identity/,
+    });
   });
 
   it("a changed header or payload is refused, never returned", () => {
@@ -75,29 +78,35 @@ describe("age", () => {
     const file = encrypt(Buffer.from("payload"), [a.recipient]);
     const body = Buffer.from(file);
     body[body.length - 1] = body[body.length - 1]! ^ 1;
-    expect(() => decrypt(body, [a.identity])).toThrow(/changed or cut short/);
+    assert.throws(() => decrypt(body, [a.identity]), {
+      message: /changed or cut short/,
+    });
     const cut = file.subarray(0, file.length - 5);
-    expect(() => decrypt(cut, [a.identity])).toThrow(/changed or cut short/);
+    assert.throws(() => decrypt(cut, [a.identity]), {
+      message: /changed or cut short/,
+    });
     const text = file.toString("latin1");
     const mac = text.indexOf("--- ") + 4;
     const header = Buffer.from(file);
     header[mac] = header[mac] === 0x41 ? 0x42 : 0x41;
-    expect(() => decrypt(header, [a.identity])).toThrow(/header was changed/);
+    assert.throws(() => decrypt(header, [a.identity]), {
+      message: /header was changed/,
+    });
   });
 
   it("keys: a recipient is checked to its checksum, an identity file refuses lines it does not know", () => {
     const { recipient } = generateIdentity();
-    expect(isRecipient(recipient)).toBe(true);
+    assert.equal(isRecipient(recipient), true);
     const flipped =
       recipient.slice(0, -1) + (recipient.endsWith("q") ? "p" : "q");
-    expect(isRecipient(flipped)).toBe(false);
-    expect(isRecipient("ssh-ed25519 AAAA")).toBe(false);
-    expect(() => parseIdentities("# only a comment\n")).toThrow(
-      /holds no AGE-SECRET-KEY/,
-    );
-    expect(() => parseIdentities("not a key\n")).toThrow(/line 1/);
-    expect(() => encrypt(Buffer.from("x"), [flipped])).toThrow(
-      /not an age recipient/,
-    );
+    assert.equal(isRecipient(flipped), false);
+    assert.equal(isRecipient("ssh-ed25519 AAAA"), false);
+    assert.throws(() => parseIdentities("# only a comment\n"), {
+      message: /holds no AGE-SECRET-KEY/,
+    });
+    assert.throws(() => parseIdentities("not a key\n"), { message: /line 1/ });
+    assert.throws(() => encrypt(Buffer.from("x"), [flipped]), {
+      message: /not an age recipient/,
+    });
   });
 });

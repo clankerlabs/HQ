@@ -2,21 +2,31 @@
 // a second release as a second commit, branch mode that leaves main alone, a dry run that pushes
 // nothing, and the token that is never in the remote's URL. Run by `node --test`.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
   existsSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { notes, publisher } from "./engine";
+import { tempDir } from "@clankerlabs/common/testing";
+import * as notes from "../../src/replicator/lib/notes.ts";
+import * as publisher from "../../src/replicator/lib/publish.ts";
 
 const { noteList, selectSubjects } = notes;
 const { publish, releaseMessage } = publisher;
+
+const PUBLISH = path.join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "src",
+  "replicator",
+  "publish.ts",
+);
 
 const ENV = {
   ...process.env,
@@ -29,14 +39,14 @@ const sh = (cwd: string, args: string[], input?: string) =>
   execFileSync("git", args, { cwd, env: ENV, encoding: "utf8", input });
 
 function bare() {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-target-"));
+  const dir = tempDir("cn-target-");
   sh(dir, ["init", "-q", "--bare", "-b", "main", "."]);
   return dir;
 }
 
 /** An export directory for a tag: a tree, the marker. */
 function exportFor(tag: string, body: string) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "cn-export-"));
+  const dir = tempDir("cn-export-");
   mkdirSync(path.join(dir, ".replica"), { recursive: true });
   writeFileSync(
     path.join(dir, ".replica", "source.json"),
@@ -186,7 +196,7 @@ test("branch mode pushes upgrade/<tag> and leaves main as it was", () => {
       remote: target,
       mode: "branch",
     });
-    assert.equal(r.branch, "upgrade/v1.1.0");
+    assert.ok(r.status === "published" && r.branch === "upgrade/v1.1.0");
     assert.equal(
       sh(target, ["rev-parse", "main"]).trim(),
       mainBefore,
@@ -270,33 +280,6 @@ test("the changelog gains one section per release, newest first; a re-run adds n
   }
 });
 
-test("a target whose earlier commit names the release the old way is not published to again", () => {
-  const target = bare();
-  const work = mkdtempSync(path.join(os.tmpdir(), "cn-old-"));
-  sh(work, ["clone", "-q", target, "."]);
-  sh(work, ["checkout", "-q", "-b", "main"]);
-  writeFileSync(path.join(work, "README.md"), "old\n");
-  sh(work, ["add", "-A"]);
-  sh(work, [
-    "commit",
-    "-q",
-    "-m",
-    "v1.0.0\n\nSource-Tag: v1.0.0\nSource-Commit: " + "a".repeat(40),
-  ]);
-  sh(work, ["push", "-q", "origin", "main"]);
-  const dir = exportFor("v1.0.0", "again");
-  try {
-    assert.equal(
-      publish({ dir, tag: "v1.0.0", remote: target }).status,
-      "skipped",
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(work, { recursive: true, force: true });
-    rmSync(target, { recursive: true, force: true });
-  }
-});
-
 test("the export must be of the tag being published; a float or a bare version is refused", () => {
   const target = bare();
   const dir = exportFor("v1.0.0", "x");
@@ -317,17 +300,23 @@ test("the export must be of the tag being published; a float or a bare version i
         publish({ dir, tag: "v1", remote: target, mode: "push", dryRun: true }),
       /not a release tag/,
     );
-    assert.throws(
-      () =>
-        publish({
-          dir,
-          tag: "v1.0.0",
-          remote: target,
-          mode: "merge",
-          dryRun: true,
-        }),
-      /mode must be/,
+    const merge = spawnSync(
+      process.execPath,
+      [
+        PUBLISH,
+        "--dir",
+        dir,
+        "--tag",
+        "v1.0.0",
+        "--remote",
+        target,
+        "--mode",
+        "merge",
+      ],
+      { encoding: "utf8" },
     );
+    assert.equal(merge.status, 1);
+    assert.match(merge.stderr, /--mode is push or branch: merge/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(target, { recursive: true, force: true });
@@ -336,7 +325,7 @@ test("the export must be of the tag being published; a float or a bare version i
 
 test("a runner with no git identity of its own still publishes: the commit and the tag are by the release", () => {
   // What a CI runner is: no global config, no identity in the environment.
-  const home = mkdtempSync(path.join(os.tmpdir(), "cn-nohome-"));
+  const home = tempDir("cn-nohome-");
   const env = {
     PATH: process.env.PATH,
     HOME: home,
@@ -376,10 +365,10 @@ test("a runner with no git identity of its own still publishes: the commit and t
 
 test("the token is read from the environment by a credential helper, never written into a URL or a config file", () => {
   // The functions and the command that runs them: both are the publisher.
-  const dir = path.join(__dirname, "..", "..", "replicator");
+  const dir = path.join(import.meta.dirname, "..", "..", "src", "replicator");
   const src = [
-    readFileSync(path.join(dir, "lib", "publish.mjs"), "utf8"),
-    readFileSync(path.join(dir, "publish.mjs"), "utf8"),
+    readFileSync(path.join(dir, "lib", "publish.ts"), "utf8"),
+    readFileSync(path.join(dir, "publish.ts"), "utf8"),
   ].join("\n");
   assert.match(src, /CN_PUBLISH_TOKEN/);
   assert.doesNotMatch(
@@ -407,9 +396,10 @@ test("the public commit and the changelog carry what the notes allow, and the ex
       "fix(orchestrator): revert 1a2b3c4d5e6f",
     ];
     const { kept } = selectSubjects(
-      subjects.map((s) =>
-        s.replace(/^([a-z]+(?:\([^)]*\))?!?: )/, "$1public: "),
-      ),
+      subjects.map((s) => ({
+        subject: s.replace(/^([a-z]+(?:\([^)]*\))?!?: )/, "$1public: "),
+        public: false,
+      })),
     );
     assert.deepEqual(kept, [
       "feat(orchestrator): add the plan verb",

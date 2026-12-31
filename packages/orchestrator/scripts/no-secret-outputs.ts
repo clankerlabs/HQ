@@ -1,12 +1,12 @@
-import { checkStackOutputs, describeVerdict } from "../src/outputs-gate.js";
+import { checkStackOutputs, describeVerdict } from "../src/app/outputs-gate.ts";
 
 /**
  * The reusable workflow's `no-secret-outputs` gate:
  *
- *   orchestrator host outputs --host <id> | tsx scripts/no-secret-outputs.ts
+ *   orchestrator host outputs --host <id> | node scripts/no-secret-outputs.ts
  *
  * Reads the document on stdin, applies the engine's own allow-list
- * (`src/outputs-gate.ts`, `OUTPUT_ALLOW_LIST` in `src/program.ts`) and exits
+ * (`src/app/outputs-gate.ts`, `OUTPUT_ALLOW_LIST` in `src/host/program.ts`) and exits
  * 1 with a `::error::` naming the offending keys. It deliberately reads the
  * state through `host outputs` rather than the verb's own result: the point is
  * a second reader of the stack that shares nothing with the verb that just

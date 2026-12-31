@@ -3,9 +3,18 @@
 set -euo pipefail
 
 version="${VERSION:?the version option is empty}"
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "preview-browser: the version is exact (x.y.z), got $version" >&2; exit 1; }
-command -v pnpm >/dev/null || { echo "preview-browser: pnpm is not in this image (the factory base image carries Node and pnpm)" >&2; exit 1; }
-[ -f /opt/factory/preview-filter.js ] || { echo "preview-browser: /opt/factory/preview-filter.js is not in this image (the factory base image carries it)" >&2; exit 1; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo "preview-browser: the version is exact (x.y.z), got $version" >&2
+  exit 1
+}
+command -v pnpm >/dev/null || {
+  echo "preview-browser: pnpm is not in this image (the factory base image carries Node and pnpm)" >&2
+  exit 1
+}
+[ -f /opt/factory/preview-filter.js ] || {
+  echo "preview-browser: /opt/factory/preview-filter.js is not in this image (the factory base image carries it)" >&2
+  exit 1
+}
 
 tools="${FACTORY_TOOLS_DIR:-/opt/factory/tools}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/opt/factory/browsers}"

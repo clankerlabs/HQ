@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
 import {
   CAPTCHA_FIELD,
   HONEYPOT_FIELD,
@@ -5,20 +8,20 @@ import {
   normalizeListAddress,
   parseListSendRequest,
   parseRecord,
-} from "../src/mail/contract.js";
-import { seal, sealingKeyFromSeed, seedFrom } from "../src/mail/crypto.js";
+} from "../src/mail/contract.ts";
+import { seal, sealingKeyFromSeed, seedFrom } from "../src/mail/crypto.ts";
 import {
   CONFIRM_MAX_MAILS,
   CONFIRM_WINDOW_MS,
   PENDING_TTL_MS,
   SENT_REMEMBER_MS,
   subscriberId,
-} from "../src/mail/service/list-store.js";
-import { MAX_ATTEMPTS_PER_ALARM } from "../src/mail/service/object.js";
-import { REGISTRY_TTL_MS } from "../src/mail/service/registry.js";
-import { buildMime, unsubscribeHeaders } from "../src/mail/service/mime.js";
-import { HTTP_PRESETS } from "../src/mail/service/providers/http.js";
-import type { OutboundMessage } from "../src/mail/service/types.js";
+} from "../src/mail/service/list-store.ts";
+import { MAX_ATTEMPTS_PER_ALARM } from "../src/mail/service/object.ts";
+import { REGISTRY_TTL_MS } from "../src/mail/service/registry.ts";
+import { buildMime, unsubscribeHeaders } from "../src/mail/service/mime.ts";
+import { HTTP_PRESETS } from "../src/mail/service/providers/http.ts";
+import type { OutboundMessage } from "../src/mail/service/types.ts";
 import {
   SEALING_SEED,
   TOKEN,
@@ -26,7 +29,7 @@ import {
   clientRecord,
   harness,
   type Harness,
-} from "./helpers/mail-fakes.js";
+} from "./helpers/mail-fakes.ts";
 
 const SUBSCRIBE = "/v1/lists/acme.production/blog/subscribe";
 const LIST = "/v1/lists/acme.production/blog";
@@ -79,11 +82,11 @@ const confirmLinkOf = (m: OutboundMessage) =>
 /** Subscribe, mail the confirmation, follow its link. */
 async function join(h: Harness, email: string) {
   const before = h.outbox.length;
-  expect((await subscribe(h, email)).status).toBe(202);
+  assert.equal((await subscribe(h, email)).status, 202);
   await drain(h);
   const mail = h.outbox.slice(before).find((m) => m.to === email)!;
   const r = await h.request(confirmLinkOf(mail));
-  expect(r.status).toBe(200);
+  assert.equal(r.status, 200);
 }
 
 /** An active subscriber put straight into the object, for tests whose provider is a fake HTTP API (no outbox to read). */
@@ -122,36 +125,37 @@ describe("lists: sign-up and double opt-in", () => {
   it("a sign-up mails one confirmation and activates nothing until its link is opened", async () => {
     const h = await setup();
     const r = await subscribe(h, "Reader@Readers.example");
-    expect(r.status).toBe(202);
-    expect(r.headers.get("access-control-allow-origin")).toBe(
+    assert.equal(r.status, 202);
+    assert.equal(
+      r.headers.get("access-control-allow-origin"),
       "https://acme.example",
     );
-    expect(await bodyOf(r)).toEqual({ accepted: true });
+    assert.deepEqual(await bodyOf(r), { accepted: true });
     // Queued for the alarm, so a new address and a known one answer alike and as fast.
-    expect(h.outbox).toHaveLength(0);
+    assert.equal(h.outbox.length, 0);
     await drain(h);
-    expect(h.outbox).toHaveLength(1);
+    assert.equal(h.outbox.length, 1);
     const mail = h.outbox[0]!;
-    expect(mail.to).toBe("reader@readers.example");
-    expect(mail.from).toEqual({
+    assert.equal(mail.to, "reader@readers.example");
+    assert.deepEqual(mail.from, {
       name: "Acme Blog",
       address: "no-reply@mail.example",
     });
-    expect(mail.subject).toBe("Acme: please confirm your subscription");
-    expect(mail.text).toContain("https://acme.example/privacy");
-    expect(mail.text).toContain("works for 3 days");
-    expect(mail.unsubscribeUrl).toBeUndefined();
-    expect(await count(h)).toBe(0);
+    assert.equal(mail.subject, "Acme: please confirm your subscription");
+    assert.ok(mail.text.includes("https://acme.example/privacy"), mail.text);
+    assert.ok(mail.text.includes("works for 3 days"), mail.text);
+    assert.equal(mail.unsubscribeUrl, undefined);
+    assert.equal(await count(h), 0);
 
     const link = confirmLinkOf(mail);
     const page = await h.request(link);
-    expect(page.status).toBe(200);
+    assert.equal(page.status, 200);
     const html = await page.text();
-    expect(html).toContain("You are subscribed");
-    expect(await count(h)).toBe(1);
+    assert.ok(html.includes("You are subscribed"), html);
+    assert.equal(await count(h), 1);
     // Following it again is harmless: still one subscriber, still a good page.
-    expect((await h.request(link)).status).toBe(200);
-    expect(await count(h)).toBe(1);
+    assert.equal((await h.request(link)).status, 200);
+    assert.equal(await count(h), 1);
   });
 
   it("a person with a bad, foreign or missing link gets a plain page, never a subscription", async () => {
@@ -172,28 +176,29 @@ describe("lists: sign-up and double opt-in", () => {
       const r = await h.request(
         `/v1/lists/confirm?t=${encodeURIComponent(bad)}`,
       );
-      expect(r.status).toBe(404);
-      expect(await r.text()).toContain("This link does not work");
+      assert.equal(r.status, 404);
+      assert.ok((await r.text()).includes("This link does not work"));
     }
-    expect((await h.request("/v1/lists/confirm")).status).toBe(404);
-    expect(await count(h)).toBe(0);
+    assert.equal((await h.request("/v1/lists/confirm")).status, 404);
+    assert.equal(await count(h), 0);
   });
 
   it("answers the same body for a new address, a pending one and a known one, and mails only the new one", async () => {
     const h = await setup();
     const fresh = await subscribe(h, "reader@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(1);
+    assert.equal(h.outbox.length, 1);
     const pending = await subscribe(h, "reader@readers.example");
     await join(h, "known@readers.example");
     const mailsBefore = h.outbox.length;
     const known = await subscribe(h, "known@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(mailsBefore);
+    assert.equal(h.outbox.length, mailsBefore);
     for (const r of [pending, known]) {
-      expect(r.status).toBe(fresh.status);
-      expect(await bodyOf(r)).toEqual({ accepted: true });
-      expect(Object.fromEntries(r.headers)).toEqual(
+      assert.equal(r.status, fresh.status);
+      assert.deepEqual(await bodyOf(r), { accepted: true });
+      assert.deepEqual(
+        Object.fromEntries(r.headers),
         Object.fromEntries(fresh.headers),
       );
     }
@@ -205,27 +210,27 @@ describe("lists: sign-up and double opt-in", () => {
     await subscribe(h, "reader@readers.example");
     await subscribe(h, "reader@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(1);
+    assert.equal(h.outbox.length, 1);
     const first = confirmLinkOf(h.outbox[0]!);
 
     h.clock.now += CONFIRM_WINDOW_MS + 1;
     await subscribe(h, "reader@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(2);
+    assert.equal(h.outbox.length, 2);
     const second = confirmLinkOf(h.outbox[1]!);
-    expect(second).not.toBe(first);
-    expect((await h.request(first)).status).toBe(404);
+    assert.notEqual(second, first);
+    assert.equal((await h.request(first)).status, 404);
 
     h.clock.now += CONFIRM_WINDOW_MS + 1;
     await subscribe(h, "reader@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(CONFIRM_MAX_MAILS);
+    assert.equal(h.outbox.length, CONFIRM_MAX_MAILS);
     h.clock.now += CONFIRM_WINDOW_MS + 1;
     await subscribe(h, "reader@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(CONFIRM_MAX_MAILS);
-    expect((await h.request(confirmLinkOf(h.outbox[2]!))).status).toBe(200);
-    expect(await count(h)).toBe(1);
+    assert.equal(h.outbox.length, CONFIRM_MAX_MAILS);
+    assert.equal((await h.request(confirmLinkOf(h.outbox[2]!))).status, 200);
+    assert.equal(await count(h), 1);
   });
 
   it("a pending address expires after 3 days: its link stops working and the row is deleted", async () => {
@@ -233,22 +238,22 @@ describe("lists: sign-up and double opt-in", () => {
     await subscribe(h, "reader@readers.example");
     await drain(h);
     const link = confirmLinkOf(h.outbox[0]!);
-    expect(storedKeys(h, "pend:")).toHaveLength(1);
-    expect(storedKeys(h, "pendaddr:")).toHaveLength(1);
+    assert.equal(storedKeys(h, "pend:").length, 1);
+    assert.equal(storedKeys(h, "pendaddr:").length, 1);
 
     h.clock.now += PENDING_TTL_MS - 1;
     // Just inside the window the link still works on a copy of the state.
     h.clock.now += 2;
     await drain(h);
-    expect(storedKeys(h, "pend:")).toHaveLength(0);
-    expect(storedKeys(h, "pendaddr:")).toHaveLength(0);
+    assert.equal(storedKeys(h, "pend:").length, 0);
+    assert.equal(storedKeys(h, "pendaddr:").length, 0);
     const r = await h.request(link);
-    expect(r.status).toBe(404);
-    expect(await count(h)).toBe(0);
+    assert.equal(r.status, 404);
+    assert.equal(await count(h), 0);
     // A fresh sign-up is mailed again.
     await subscribe(h, "reader@readers.example");
     await drain(h);
-    expect(h.outbox).toHaveLength(2);
+    assert.equal(h.outbox.length, 2);
   });
 
   it("an expired link is refused and deleted even before the sweep runs", async () => {
@@ -257,9 +262,9 @@ describe("lists: sign-up and double opt-in", () => {
     await drain(h);
     const link = confirmLinkOf(h.outbox[0]!);
     h.clock.now += PENDING_TTL_MS + 1;
-    expect((await h.request(link)).status).toBe(404);
-    expect(storedKeys(h, "pend:")).toHaveLength(0);
-    expect(await count(h)).toBe(0);
+    assert.equal((await h.request(link)).status, 404);
+    assert.equal(storedKeys(h, "pend:").length, 0);
+    assert.equal(await count(h), 0);
   });
 
   it("stores no confirm token in the clear", async () => {
@@ -273,7 +278,7 @@ describe("lists: sign-up and double opt-in", () => {
     const stored = JSON.stringify([
       ...h.ns.object("acme.production").storage.data.entries(),
     ]);
-    expect(stored).not.toContain(secret);
+    assert.ok(!stored.includes(secret), stored);
   });
 
   it("the no-JavaScript form posts urlencoded and lands on the list's thanks page; errors come back to the page", async () => {
@@ -290,15 +295,19 @@ describe("lists: sign-up and double opt-in", () => {
       ...ORIGIN,
       "cf-connecting-ip": nextIp(),
     });
-    expect(ok.status).toBe(303);
-    expect(ok.headers.get("location")).toBe("https://acme.example/blog/thanks");
+    assert.equal(ok.status, 303);
+    assert.equal(
+      ok.headers.get("location"),
+      "https://acme.example/blog/thanks",
+    );
     const bad = await h.post(SUBSCRIBE, "email=nope", {
       ...ORIGIN,
       referer: "https://acme.example/blog/",
       "cf-connecting-ip": nextIp(),
     });
-    expect(bad.status).toBe(303);
-    expect(bad.headers.get("location")).toBe(
+    assert.equal(bad.status, 303);
+    assert.equal(
+      bad.headers.get("location"),
       "https://acme.example/blog/?mail_error=INVALID_FIELD&field=email&reason=invalid",
     );
   });
@@ -310,18 +319,18 @@ describe("lists: sign-up and double opt-in", () => {
       { email: "a@b.example" },
       { origin: "https://evil.example" },
     );
-    expect(foreign.status).toBe(403);
-    expect((await bodyOf(foreign)).error.code).toBe("ORIGIN_NOT_ALLOWED");
+    assert.equal(foreign.status, 403);
+    assert.equal((await bodyOf(foreign)).error.code, "ORIGIN_NOT_ALLOWED");
     const none = await subscribe(h, "a@b.example", {}, "nope");
-    expect((await bodyOf(none)).error.code).toBe("UNKNOWN_LIST");
+    assert.equal((await bodyOf(none)).error.code, "UNKNOWN_LIST");
     const proto = await subscribe(h, "a@b.example", {}, "constructor");
-    expect((await bodyOf(proto)).error.code).toBe("UNKNOWN_LIST");
+    assert.equal((await bodyOf(proto)).error.code, "UNKNOWN_LIST");
     const client = await h.post(
       "/v1/lists/nobody.production/blog/subscribe",
       { email: "a@b.example" },
       ORIGIN,
     );
-    expect((await bodyOf(client)).error.code).toBe("UNKNOWN_CLIENT");
+    assert.equal((await bodyOf(client)).error.code, "UNKNOWN_CLIENT");
     for (const email of [
       "",
       "nope",
@@ -330,23 +339,23 @@ describe("lists: sign-up and double opt-in", () => {
       "<a>@c.example",
     ]) {
       const r = await subscribe(h, email);
-      expect(r.status).toBe(400);
-      expect((await bodyOf(r)).error.code).toBe("INVALID_FIELD");
+      assert.equal(r.status, 400);
+      assert.equal((await bodyOf(r)).error.code, "INVALID_FIELD");
     }
     const bot = await h.post(
       SUBSCRIBE,
       { email: "bot@bots.example", [HONEYPOT_FIELD]: "x" },
       ORIGIN,
     );
-    expect(bot.status).toBe(202);
-    expect(await bodyOf(bot)).toEqual({ accepted: true });
+    assert.equal(bot.status, 202);
+    assert.deepEqual(await bodyOf(bot), { accepted: true });
     await drain(h);
-    expect(h.outbox).toHaveLength(0);
+    assert.equal(h.outbox.length, 0);
     const preflight = await h.request(SUBSCRIBE, {
       method: "OPTIONS",
       headers: ORIGIN,
     });
-    expect(preflight.status).toBe(204);
+    assert.equal(preflight.status, 204);
   });
 
   it("describes itself to the form kit and checks the anti-abuse widget", async () => {
@@ -364,7 +373,7 @@ describe("lists: sign-up and double opt-in", () => {
         }),
     );
     const d = await bodyOf(await h.request(SUBSCRIBE, { headers: ORIGIN }));
-    expect(d).toEqual({
+    assert.deepEqual(d, {
       v: 1,
       clientId: "acme.production",
       list: "blog",
@@ -373,14 +382,14 @@ describe("lists: sign-up and double opt-in", () => {
       privacyUrl: "https://acme.example/privacy",
     });
     const bad = await subscribe(h, "reader@readers.example");
-    expect(bad.status).toBe(403);
-    expect((await bodyOf(bad)).error.code).toBe("CAPTCHA_FAILED");
+    assert.equal(bad.status, 403);
+    assert.equal((await bodyOf(bad)).error.code, "CAPTCHA_FAILED");
     const good = await h.post(
       SUBSCRIBE,
       { email: "reader@readers.example", [CAPTCHA_FIELD]: "good-token" },
       { ...ORIGIN, "cf-connecting-ip": nextIp() },
     );
-    expect(good.status).toBe(202);
+    assert.equal(good.status, 202);
   });
 
   it("limits sign-ups per address per hour and per day, like the forms", async () => {
@@ -388,16 +397,16 @@ describe("lists: sign-up and double opt-in", () => {
       limits: { submissionsPerIpHour: 2, submissionsPerDay: 3 },
     });
     const ip = { "cf-connecting-ip": "198.51.100.7" };
-    expect((await subscribe(h, "a@readers.example", ip)).status).toBe(202);
-    expect((await subscribe(h, "b@readers.example", ip)).status).toBe(202);
+    assert.equal((await subscribe(h, "a@readers.example", ip)).status, 202);
+    assert.equal((await subscribe(h, "b@readers.example", ip)).status, 202);
     const limited = await subscribe(h, "c@readers.example", ip);
-    expect(limited.status).toBe(429);
-    expect((await bodyOf(limited)).error.code).toBe("RATE_LIMITED");
-    expect(limited.headers.get("retry-after")).toBeTruthy();
-    expect((await subscribe(h, "c@readers.example")).status).toBe(202);
+    assert.equal(limited.status, 429);
+    assert.equal((await bodyOf(limited)).error.code, "RATE_LIMITED");
+    assert.ok(limited.headers.get("retry-after"));
+    assert.equal((await subscribe(h, "c@readers.example")).status, 202);
     const day = await subscribe(h, "d@readers.example");
-    expect(day.status).toBe(429);
-    expect((await bodyOf(day)).error.code).toBe("QUOTA_EXCEEDED");
+    assert.equal(day.status, 429);
+    assert.equal((await bodyOf(day)).error.code, "QUOTA_EXCEEDED");
   });
 });
 
@@ -406,40 +415,40 @@ describe("lists: leaving", () => {
     const h = await setup();
     await join(h, "one@readers.example");
     await join(h, "two@readers.example");
-    expect(await count(h)).toBe(2);
-    expect((await broadcast(h)).status).toBe(200);
+    assert.equal(await count(h), 2);
+    assert.equal((await broadcast(h)).status, 200);
     await drain(h);
     const sent = h.outbox.filter((m) => m.unsubscribeUrl);
-    expect(sent).toHaveLength(2);
+    assert.equal(sent.length, 2);
     const one = sent.find((m) => m.to === "one@readers.example")!;
     const two = sent.find((m) => m.to === "two@readers.example")!;
-    expect(one.unsubscribeUrl).not.toBe(two.unsubscribeUrl);
+    assert.notEqual(one.unsubscribeUrl, two.unsubscribeUrl);
 
     const get = await h.request(
       new URL(one.unsubscribeUrl!).pathname +
         new URL(one.unsubscribeUrl!).search,
     );
-    expect(get.status).toBe(200);
-    expect(await get.text()).toContain("You are unsubscribed");
+    assert.equal(get.status, 200);
+    assert.ok((await get.text()).includes("You are unsubscribed"));
     const u2 = new URL(two.unsubscribeUrl!);
     const post = await h.request(u2.pathname + u2.search, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: "List-Unsubscribe=One-Click",
     });
-    expect(post.status).toBe(200);
-    expect(await count(h)).toBe(0);
-    expect(storedKeys(h, "sub:")).toHaveLength(0);
+    assert.equal(post.status, 200);
+    assert.equal(await count(h), 0);
+    assert.equal(storedKeys(h, "sub:").length, 0);
 
     // Leaving again is harmless, and nothing is sent after it.
-    expect((await h.request(u2.pathname + u2.search)).status).toBe(200);
+    assert.equal((await h.request(u2.pathname + u2.search)).status, 200);
     const mails = h.outbox.length;
     await broadcast(h, { idempotencyKey: "post-2" });
     await drain(h);
-    expect(h.outbox).toHaveLength(mails);
+    assert.equal(h.outbox.length, mails);
     // The address may come back through a new sign-up.
     await join(h, "one@readers.example");
-    expect(await count(h)).toBe(1);
+    assert.equal(await count(h), 1);
   });
 
   it("a forged, altered or foreign unsubscribe link changes nothing", async () => {
@@ -467,10 +476,10 @@ describe("lists: leaving", () => {
       const r = await h.request(
         `/v1/lists/unsubscribe?t=${encodeURIComponent(bad.join("~"))}`,
       );
-      expect(r.status).toBe(404);
+      assert.equal(r.status, 404);
     }
-    expect((await h.request("/v1/lists/unsubscribe")).status).toBe(404);
-    expect(await count(h)).toBe(1);
+    assert.equal((await h.request("/v1/lists/unsubscribe")).status, 404);
+    assert.equal(await count(h), 1);
   });
 
   it("leaving removes a pending address too, and its confirm link", async () => {
@@ -484,10 +493,10 @@ describe("lists: leaving", () => {
     const m = h.outbox.find((x) => x.unsubscribeUrl)!;
     const u = new URL(m.unsubscribeUrl!);
     await h.request(u.pathname + u.search);
-    expect(storedKeys(h, "sub:")).toHaveLength(0);
+    assert.equal(storedKeys(h, "sub:").length, 0);
     // The pending one is unaffected until it is itself left.
-    expect((await h.request(pendingLink)).status).toBe(200);
-    expect(await count(h)).toBe(1);
+    assert.equal((await h.request(pendingLink)).status, 200);
+    assert.equal(await count(h), 1);
   });
 
   it("the pages are plain: no script, image, font or other host, and a strict policy", async () => {
@@ -496,17 +505,19 @@ describe("lists: leaving", () => {
     await drain(h);
     const page = await h.request(confirmLinkOf(h.outbox[0]!));
     const html = await page.text();
-    expect(html).not.toMatch(/<script|<img|<link|<iframe|src=|@import|url\(/i);
+    assert.doesNotMatch(html, /<script|<img|<link|<iframe|src=|@import|url\(/i);
 
-    expect(html).toContain("Acme &amp; Co");
+    assert.ok(html.includes("Acme &amp; Co"), html);
     const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((x) => x[1]);
-    expect(hrefs).toEqual(["https://acme.example/privacy"]);
-    expect(page.headers.get("content-security-policy")).toContain(
-      "default-src 'none'",
+    assert.deepEqual(hrefs, ["https://acme.example/privacy"]);
+    assert.ok(
+      page.headers
+        .get("content-security-policy")
+        ?.includes("default-src 'none'"),
     );
-    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(page.headers.get("cache-control")).toBe("no-store");
-    expect(html).not.toMatch(/—/);
+    assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(page.headers.get("cache-control"), "no-store");
+    assert.doesNotMatch(html, /—/);
   });
 });
 
@@ -516,26 +527,28 @@ describe("lists: the backend", () => {
     await join(h, "one@readers.example");
     await subscribe(h, "two@readers.example");
     const r = await h.request(LIST, { headers: BEARER });
-    expect(r.status).toBe(200);
-    expect(await bodyOf(r)).toEqual({
+    assert.equal(r.status, 200);
+    assert.deepEqual(await bodyOf(r), {
       v: 1,
       list: "blog",
       enabled: true,
       active: 1,
       mailable: true,
     });
-    expect(
-      JSON.stringify(await bodyOf(await h.request(LIST, { headers: BEARER }))),
-    ).not.toContain("readers.example");
+    assert.ok(
+      !JSON.stringify(
+        await bodyOf(await h.request(LIST, { headers: BEARER })),
+      ).includes("readers.example"),
+    );
     for (const headers of [
       {},
       { authorization: "Bearer mk_wrong" },
       { authorization: TOKEN },
     ] as Record<string, string>[]) {
       const bad = await h.request(LIST, { headers });
-      expect(bad.status).toBe(401);
+      assert.equal(bad.status, 401);
     }
-    expect(
+    assert.equal(
       (
         await bodyOf(
           await h.request("/v1/lists/acme.production/nope", {
@@ -543,8 +556,9 @@ describe("lists: the backend", () => {
           }),
         )
       ).error.code,
-    ).toBe("UNKNOWN_LIST");
-    expect(
+      "UNKNOWN_LIST",
+    );
+    assert.equal(
       (
         await bodyOf(
           await h.request("/v1/lists/nobody.production/blog", {
@@ -552,7 +566,8 @@ describe("lists: the backend", () => {
           }),
         )
       ).error.code,
-    ).toBe("UNKNOWN_CLIENT");
+      "UNKNOWN_CLIENT",
+    );
   });
 
   it("sends one message per active address with the prefix, the footer, the headers and the HTML alternative", async () => {
@@ -566,8 +581,8 @@ describe("lists: the backend", () => {
     const r = await broadcast(h, {
       html: '<p>Read it <a href="https://acme.example/p">here</a>.</p>',
     });
-    expect(r.status).toBe(200);
-    expect(await bodyOf(r)).toEqual({
+    assert.equal(r.status, 200);
+    assert.deepEqual(await bodyOf(r), {
       v: 1,
       list: "blog",
       active: 2,
@@ -577,29 +592,33 @@ describe("lists: the backend", () => {
     });
     await drain(h);
     const mails = h.outbox.slice(before).filter((m) => m.unsubscribeUrl);
-    expect(mails.map((m) => m.to).sort()).toEqual([
+    assert.deepEqual(mails.map((m) => m.to).sort(), [
       "one@readers.example",
       "two@readers.example",
     ]);
     for (const m of mails) {
-      expect(m.subject).toBe("[Blog] A new post");
-      expect(m.from).toEqual({
+      assert.equal(m.subject, "[Blog] A new post");
+      assert.deepEqual(m.from, {
         name: "Acme Blog",
         address: "no-reply@mail.example",
       });
-      expect(m.replyTo).toBe("hello@acme.example");
-      expect(m.text.startsWith("Read it here.\n")).toBe(true);
-      expect(m.text).toContain(`Leave the list: ${m.unsubscribeUrl}`);
-      expect(m.text).toContain("https://acme.example/privacy");
-      expect(m.html).toContain('<a href="https://acme.example/p">here</a>');
-      expect(m.html).toContain(`href="${m.unsubscribeUrl}"`);
-      expect(m.unsubscribeUrl).toMatch(
+      assert.equal(m.replyTo, "hello@acme.example");
+      assert.equal(m.text.startsWith("Read it here.\n"), true);
+      assert.ok(m.text.includes(`Leave the list: ${m.unsubscribeUrl}`), m.text);
+      assert.ok(m.text.includes("https://acme.example/privacy"), m.text);
+      assert.ok(
+        m.html?.includes('<a href="https://acme.example/p">here</a>'),
+        m.html,
+      );
+      assert.ok(m.html?.includes(`href="${m.unsubscribeUrl}"`), m.html);
+      assert.match(
+        m.unsubscribeUrl!,
         /^https:\/\/mail\.example\/v1\/lists\/unsubscribe\?t=/,
       );
     }
     // The shared text is gone once the last copy went out.
-    expect(storedKeys(h, "lmsg:")).toHaveLength(0);
-    expect(storedKeys(h, "job:")).toHaveLength(0);
+    assert.equal(storedKeys(h, "lmsg:").length, 0);
+    assert.equal(storedKeys(h, "job:").length, 0);
   });
 
   it("answers counts only: never an address, in the body, the logs or the errors", async () => {
@@ -618,7 +637,7 @@ describe("lists: the backend", () => {
       ...(await Promise.all(answers.map((a) => a.clone().text()))),
       ...h.logs,
     ].join("\n");
-    expect(everything).not.toContain("readers.example");
+    assert.ok(!everything.includes("readers.example"), everything);
   });
 
   it("is idempotent per (key, address): a retry sends nothing twice, a new subscriber is reached, a new key sends again", async () => {
@@ -627,38 +646,41 @@ describe("lists: the backend", () => {
     const first = await broadcast(h);
     await drain(h);
     const countOf = () => h.outbox.filter((m) => m.unsubscribeUrl).length;
-    expect(countOf()).toBe(1);
+    assert.equal(countOf(), 1);
 
     const retry = await broadcast(h);
-    expect(await bodyOf(retry)).toMatchObject({
+    assertParts(await bodyOf(retry), {
       accepted: 0,
       alreadySent: 1,
       deferred: 0,
       active: 1,
     });
     await drain(h);
-    expect(countOf()).toBe(1);
-    expect(first.status).toBe(200);
+    assert.equal(countOf(), 1);
+    assert.equal(first.status, 200);
 
     await join(h, "two@readers.example");
     const more = await broadcast(h);
-    expect(await bodyOf(more)).toMatchObject({ accepted: 1, alreadySent: 1 });
+    assertParts(await bodyOf(more), {
+      accepted: 1,
+      alreadySent: 1,
+    });
     await drain(h);
-    expect(countOf()).toBe(2);
-    expect(
-      h.outbox.filter(
-        (m) => m.to === "one@readers.example" && m.unsubscribeUrl,
-      ),
-    ).toHaveLength(1);
+    assert.equal(countOf(), 2);
+    assert.equal(
+      h.outbox.filter((m) => m.to === "one@readers.example" && m.unsubscribeUrl)
+        .length,
+      1,
+    );
 
     await broadcast(h, { idempotencyKey: "post-2" });
     await drain(h);
-    expect(countOf()).toBe(4);
+    assert.equal(countOf(), 4);
 
     // The record of a send is kept for a week, then swept.
     h.clock.now += SENT_REMEMBER_MS + 1;
     await drain(h);
-    expect(storedKeys(h, "lsent:")).toHaveLength(0);
+    assert.equal(storedKeys(h, "lsent:").length, 0);
   });
 
   it("a retry after a failed provider still sends each address once", async () => {
@@ -684,12 +706,12 @@ describe("lists: the backend", () => {
     up = false;
     await broadcast(h);
     await drain(h);
-    expect(posted).toHaveLength(0);
+    assert.equal(posted.length, 0);
     await broadcast(h); // the caller's retry while the provider is down
     up = true;
     h.clock.now += 5 * 60_000;
     await drain(h);
-    expect(posted).toEqual(["one@readers.example|[Blog] A new post"]);
+    assert.deepEqual(posted, ["one@readers.example|[Blog] A new post"]);
   });
 
   it("applies the client's daily cap per message, finishing the list on a retry the next day", async () => {
@@ -698,24 +720,24 @@ describe("lists: the backend", () => {
     await join(h, "two@readers.example");
     await join(h, "three@readers.example");
     const r = await broadcast(h);
-    expect(r.status).toBe(429);
+    assert.equal(r.status, 429);
     const err = await bodyOf(r);
-    expect(err.error.code).toBe("QUOTA_EXCEEDED");
-    expect(err.error.details).toEqual({
+    assert.equal(err.error.code, "QUOTA_EXCEEDED");
+    assert.deepEqual(err.error.details, {
       accepted: 2,
       alreadySent: 0,
       deferred: 1,
     });
-    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    assert.ok(Number(r.headers.get("retry-after")) > 0);
     await drain(h);
     const reached = () =>
       h.outbox.filter((m) => m.unsubscribeUrl).map((m) => m.to);
-    expect(reached()).toHaveLength(2);
+    assert.equal(reached().length, 2);
 
     // Same day: still capped, nothing sent twice.
     const again = await broadcast(h);
-    expect(again.status).toBe(429);
-    expect((await bodyOf(again)).error.details).toEqual({
+    assert.equal(again.status, 429);
+    assert.deepEqual((await bodyOf(again)).error.details, {
       accepted: 0,
       alreadySent: 2,
       deferred: 1,
@@ -723,14 +745,14 @@ describe("lists: the backend", () => {
 
     h.clock.now += DAY;
     const done = await broadcast(h);
-    expect(done.status).toBe(200);
-    expect(await bodyOf(done)).toMatchObject({
+    assert.equal(done.status, 200);
+    assertParts(await bodyOf(done), {
       accepted: 1,
       alreadySent: 2,
       deferred: 0,
     });
     await drain(h);
-    expect(reached().sort()).toEqual([
+    assert.deepEqual(reached().sort(), [
       "one@readers.example",
       "three@readers.example",
       "two@readers.example",
@@ -743,15 +765,15 @@ describe("lists: the backend", () => {
     });
     const n = MAX_ATTEMPTS_PER_ALARM * 2 + 5;
     for (let i = 0; i < n; i++) await join(h, `reader${i}@readers.example`);
-    expect(await count(h)).toBe(n);
+    assert.equal(await count(h), n);
     h.outbox.length = 0;
     const r = await broadcast(h);
-    expect(await bodyOf(r)).toMatchObject({ accepted: n });
-    expect(await h.ns.runAlarms(h.clock.now)).toBe(1);
-    expect(h.outbox).toHaveLength(MAX_ATTEMPTS_PER_ALARM);
+    assertParts(await bodyOf(r), { accepted: n });
+    assert.equal(await h.ns.runAlarms(h.clock.now), 1);
+    assert.equal(h.outbox.length, MAX_ATTEMPTS_PER_ALARM);
     await drain(h);
-    expect(h.outbox).toHaveLength(n);
-    expect(new Set(h.outbox.map((m) => m.to)).size).toBe(n);
+    assert.equal(h.outbox.length, n);
+    assert.equal(new Set(h.outbox.map((m) => m.to)).size, n);
   });
 
   it("does not mail someone who left between the send and their turn", async () => {
@@ -772,9 +794,9 @@ describe("lists: the backend", () => {
     const gone = keys.get(subKey) as { email: string };
     keys.delete(subKey);
     await drain(h);
-    expect(h.outbox).toHaveLength(1);
-    expect(h.outbox[0]!.to).not.toBe(gone.email);
-    expect(storedKeys(h, "lmsg:")).toHaveLength(0);
+    assert.equal(h.outbox.length, 1);
+    assert.notEqual(h.outbox[0]!.to, gone.email);
+    assert.equal(storedKeys(h, "lmsg:").length, 0);
   });
 
   it("refuses a body that is not valid, or too large, and a key that is not visible text", async () => {
@@ -790,22 +812,23 @@ describe("lists: the backend", () => {
       { text: "x".repeat(100_001) },
     ]) {
       const r = await broadcast(h, over);
-      expect(r.status).toBe(400);
-      expect((await bodyOf(r)).error.code).toBe("INVALID_INPUT");
+      assert.equal(r.status, 400);
+      assert.equal((await bodyOf(r)).error.code, "INVALID_INPUT");
     }
     const noKey = await h.post(
       `${LIST}/send`,
       { subject: "s", text: "t" },
       BEARER,
     );
-    expect(noKey.status).toBe(400);
+    assert.equal(noKey.status, 400);
     const notJson = await h.post(`${LIST}/send`, "subject=a", BEARER);
-    expect(notJson.status).toBe(400);
-    expect((await broadcast(h, {}, {})).status).toBe(401);
-    expect(
+    assert.equal(notJson.status, 400);
+    assert.equal((await broadcast(h, {}, {})).status, 401);
+    assert.equal(
       (await broadcast(h, {}, { authorization: "Bearer mk_wrong" })).status,
-    ).toBe(401);
-    expect(
+      401,
+    );
+    assert.equal(
       (
         await h.post(
           "/v1/lists/acme.production/nope/send",
@@ -813,9 +836,10 @@ describe("lists: the backend", () => {
           BEARER,
         )
       ).status,
-    ).toBe(404);
+      404,
+    );
     await drain(h);
-    expect(h.outbox.filter((m) => m.unsubscribeUrl)).toHaveLength(0);
+    assert.equal(h.outbox.filter((m) => m.unsubscribeUrl).length, 0);
   });
 });
 
@@ -830,22 +854,22 @@ describe("lists: a list is off until it says enabled: true", () => {
     for (const lists of [disabled(), disabled({ enabled: false })]) {
       const h = await setup({ lists });
       const r = await subscribe(h, "reader@readers.example");
-      expect(r.status).toBe(403);
+      assert.equal(r.status, 403);
       const body = await bodyOf(r);
-      expect(body.error.code).toBe("LIST_NOT_ENABLED");
-      expect(JSON.stringify(body)).not.toContain("readers.example");
+      assert.equal(body.error.code, "LIST_NOT_ENABLED");
+      assert.ok(!JSON.stringify(body).includes("readers.example"));
       const noJs = await h.post(SUBSCRIBE, "email=reader%40readers.example", {
         ...ORIGIN,
         "cf-connecting-ip": nextIp(),
       });
-      expect(noJs.status).toBe(303);
-      expect(noJs.headers.get("location")).toContain(
-        "mail_error=LIST_NOT_ENABLED",
+      assert.equal(noJs.status, 303);
+      assert.ok(
+        noJs.headers.get("location")?.includes("mail_error=LIST_NOT_ENABLED"),
       );
       // Nothing queued, nothing mailed, nothing stored: not even a rate-limit counter.
       await drain(h);
-      expect(h.outbox).toHaveLength(0);
-      expect(objectSize(h)).toBe(0);
+      assert.equal(h.outbox.length, 0);
+      assert.equal(objectSize(h), 0);
     }
   });
 
@@ -856,43 +880,46 @@ describe("lists: a list is off until it says enabled: true", () => {
       ...ORIGIN,
       "cf-connecting-ip": nextIp(),
     });
-    expect(a.status).toBe(403);
-    expect((await bodyOf(a)).error.code).toBe("LIST_NOT_ENABLED");
+    assert.equal(a.status, 403);
+    assert.equal((await bodyOf(a)).error.code, "LIST_NOT_ENABLED");
     // A form post that would not even parse as an address gets the same refusal.
-    expect(b.status).toBe(303);
-    expect(b.headers.get("location")).toContain("mail_error=LIST_NOT_ENABLED");
-    expect(objectSize(h)).toBe(0);
+    assert.equal(b.status, 303);
+    assert.ok(
+      b.headers.get("location")?.includes("mail_error=LIST_NOT_ENABLED"),
+    );
+    assert.equal(objectSize(h), 0);
   });
 
   it("send answers LIST_NOT_ENABLED, with or without a valid body, and queues nothing", async () => {
     const h = await setup({ lists: disabled() });
     const r = await broadcast(h);
-    expect(r.status).toBe(403);
-    expect((await bodyOf(r)).error.code).toBe("LIST_NOT_ENABLED");
+    assert.equal(r.status, 403);
+    assert.equal((await bodyOf(r)).error.code, "LIST_NOT_ENABLED");
     const empty = await h.post(`${LIST}/send`, {}, BEARER);
-    expect(empty.status).toBe(403);
+    assert.equal(empty.status, 403);
     // A wrong token is still a plain 401: the flag does not tell a stranger anything.
     const wrong = await broadcast(h, {}, { authorization: "Bearer mk_wrong" });
-    expect(wrong.status).toBe(401);
+    assert.equal(wrong.status, 401);
     await drain(h);
-    expect(h.outbox).toHaveLength(0);
-    expect(objectSize(h)).toBe(0);
+    assert.equal(h.outbox.length, 0);
+    assert.equal(objectSize(h), 0);
   });
 
   it("the backend's count reports enabled: false, and the sign-up form's description says why", async () => {
     const h = await setup({ lists: disabled() });
     const info = await bodyOf(await h.request(LIST, { headers: BEARER }));
-    expect(info.enabled).toBe(false);
-    expect(info.active).toBe(0);
+    assert.equal(info.enabled, false);
+    assert.equal(info.active, 0);
     const desc = await h.request(SUBSCRIBE, {
       headers: { ...ORIGIN, "cf-connecting-ip": nextIp() },
     });
-    expect(desc.status).toBe(403);
-    expect((await bodyOf(desc)).error.code).toBe("LIST_NOT_ENABLED");
+    assert.equal(desc.status, 403);
+    assert.equal((await bodyOf(desc)).error.code, "LIST_NOT_ENABLED");
     const on = await setup();
-    expect(
+    assert.equal(
       (await bodyOf(await on.request(LIST, { headers: BEARER }))).enabled,
-    ).toBe(true);
+      true,
+    );
   });
 
   it("a confirmation link for a list that is not enabled activates nothing", async () => {
@@ -904,28 +931,28 @@ describe("lists: a list is off until it says enabled: true", () => {
     h.register(await clientRecord({ lists: disabled() }));
     h.clock.now += REGISTRY_TTL_MS + 1;
     const r = await h.request(link);
-    expect(r.status).toBe(403);
-    expect(r.headers.get("x-mail-error")).toBe("LIST_NOT_ENABLED");
-    expect(await r.text()).toContain("not open yet");
-    expect(storedKeys(h, "sub:")).toHaveLength(0);
+    assert.equal(r.status, 403);
+    assert.equal(r.headers.get("x-mail-error"), "LIST_NOT_ENABLED");
+    assert.ok((await r.text()).includes("not open yet"));
+    assert.equal(storedKeys(h, "sub:").length, 0);
     // Once it is enabled again the same link works.
     h.register(await clientRecord({ lists: LISTS }));
     h.clock.now += REGISTRY_TTL_MS + 1;
-    expect((await h.request(link)).status).toBe(200);
-    expect(await count(h)).toBe(1);
+    assert.equal((await h.request(link)).status, 200);
+    assert.equal(await count(h), 1);
   });
 
   it("leaving still works while a list is off", async () => {
     const h = await setup();
     await join(h, "one@readers.example");
-    expect((await broadcast(h)).status).toBe(200);
+    assert.equal((await broadcast(h)).status, 200);
     await drain(h);
     const url = new URL(h.outbox.at(-1)!.unsubscribeUrl!);
     h.register(await clientRecord({ lists: disabled() }));
     const r = await h.request(url.pathname + url.search);
-    expect(r.status).toBe(200);
-    expect(await r.text()).toContain("You are unsubscribed");
-    expect(storedKeys(h, "sub:")).toHaveLength(0);
+    assert.equal(r.status, 200);
+    assert.ok((await r.text()).includes("You are unsubscribed"));
+    assert.equal(storedKeys(h, "sub:").length, 0);
   });
 });
 
@@ -945,48 +972,49 @@ describe("lists: a provider that cannot reach subscribers fails loudly", () => {
     it(`when ${name}: sign-up and send answer LISTS_UNAVAILABLE and queue nothing`, async () => {
       const h = await setup({}, env);
       const signup = await subscribe(h, "reader@readers.example");
-      expect(signup.status).toBe(501);
+      assert.equal(signup.status, 501);
       const body = await bodyOf(signup);
-      expect(body.error.code).toBe("LISTS_UNAVAILABLE");
-      expect(body.error.details).toEqual({ reason });
-      expect(JSON.stringify(body)).not.toContain("readers.example");
+      assert.equal(body.error.code, "LISTS_UNAVAILABLE");
+      assert.deepEqual(body.error.details, { reason });
+      assert.ok(!JSON.stringify(body).includes("readers.example"));
       const noJs = await h.post(SUBSCRIBE, "email=reader%40readers.example", {
         ...ORIGIN,
         "cf-connecting-ip": nextIp(),
       });
-      expect(noJs.status).toBe(303);
-      expect(noJs.headers.get("location")).toContain(
-        "mail_error=LISTS_UNAVAILABLE",
+      assert.equal(noJs.status, 303);
+      assert.ok(
+        noJs.headers.get("location")?.includes("mail_error=LISTS_UNAVAILABLE"),
       );
 
       const send = await broadcast(h);
-      expect(send.status).toBe(501);
-      expect((await bodyOf(send)).error).toMatchObject({
+      assert.equal(send.status, 501);
+      assertParts((await bodyOf(send)).error, {
         code: "LISTS_UNAVAILABLE",
         details: { reason },
       });
 
       const info = await bodyOf(await h.request(LIST, { headers: BEARER }));
-      expect(info.mailable).toBe(false);
+      assert.equal(info.mailable, false);
       await drain(h);
-      expect(h.outbox).toHaveLength(0);
-      expect(storedKeys(h, "pend:")).toHaveLength(0);
-      expect(storedKeys(h, "job:")).toHaveLength(0);
-      expect(h.logs.join("\n")).toContain("lists_unavailable");
+      assert.equal(h.outbox.length, 0);
+      assert.equal(storedKeys(h, "pend:").length, 0);
+      assert.equal(storedKeys(h, "job:").length, 0);
+      assert.ok(h.logs.join("\n").includes("lists_unavailable"));
     });
   }
 
   it("the token is still checked first: an anonymous caller learns nothing about the provider", async () => {
     const h = await setup({}, { MAIL_RECIPIENTS: "verified" });
-    expect((await broadcast(h, {}, {})).status).toBe(401);
+    assert.equal((await broadcast(h, {}, {})).status, 401);
   });
 
   it("a client with no lists has none: every list route answers 404", async () => {
     const h = await setup({ lists: undefined });
-    expect((await bodyOf(await subscribe(h, "a@b.example"))).error.code).toBe(
+    assert.equal(
+      (await bodyOf(await subscribe(h, "a@b.example"))).error.code,
       "UNKNOWN_LIST",
     );
-    expect((await broadcast(h)).status).toBe(404);
+    assert.equal((await broadcast(h)).status, 404);
   });
 });
 
@@ -1007,7 +1035,7 @@ describe("lists: the record and the messages", () => {
         },
       },
     });
-    expect(parsed.lists).toEqual({
+    assert.deepEqual(parsed.lists, {
       blog: {
         enabled: true,
         from: "Acme Blog",
@@ -1016,49 +1044,55 @@ describe("lists: the record and the messages", () => {
         thanksUrl: "https://acme.example/t",
       },
     });
-    expect(parseRecord({ ...rec, lists: undefined }).lists).toBeUndefined();
-    expect(parseRecord({ ...rec, lists: {} }).lists).toBeUndefined();
+    assert.equal(parseRecord({ ...rec, lists: undefined }).lists, undefined);
+    assert.equal(parseRecord({ ...rec, lists: {} }).lists, undefined);
     const bad = (lists: unknown) => () => parseRecord({ ...rec, lists });
-    expect(bad([])).toThrow(RecordError);
-    expect(bad({ Blog: { from: "A" } })).toThrow(/lists.Blog/);
-    expect(bad({ blog: { enabled: true } })).toThrow(
-      /lists.blog.from: the sender's display name is required once the list is enabled/,
-    );
-    expect(bad({ blog: { enabled: "yes", from: "A" } })).toThrow(
-      /lists.blog.enabled: must be true or false/,
-    );
+    assert.throws(bad([]), RecordError);
+    assert.throws(bad({ Blog: { from: "A" } }), { message: /lists.Blog/ });
+    assert.throws(bad({ blog: { enabled: true } }), {
+      message:
+        /lists.blog.from: the sender's display name is required once the list is enabled/,
+    });
+    assert.throws(bad({ blog: { enabled: "yes", from: "A" } }), {
+      message: /lists.blog.enabled: must be true or false/,
+    });
     // A list is off unless it says true; the stored entry never carries `enabled: false`.
-    expect(parseRecord({ ...rec, lists: { blog: {} } }).lists).toEqual({
+    assert.deepEqual(parseRecord({ ...rec, lists: { blog: {} } }).lists, {
       blog: {},
     });
-    expect(
+    assert.deepEqual(
       parseRecord({ ...rec, lists: { blog: { enabled: false, from: "A" } } })
         .lists,
-    ).toEqual({ blog: { from: "A" } });
-    expect(bad({ blog: { from: 'A "B"' } })).toThrow(/from/);
-    expect(bad({ blog: { from: "A", subjectPrefix: "x\ny" } })).toThrow(
-      /subjectPrefix/,
+      { blog: { from: "A" } },
     );
-    expect(bad({ blog: { from: "A", replyTo: "nope" } })).toThrow(/replyTo/);
-    expect(
+    assert.throws(bad({ blog: { from: 'A "B"' } }), { message: /from/ });
+    assert.throws(bad({ blog: { from: "A", subjectPrefix: "x\ny" } }), {
+      message: /subjectPrefix/,
+    });
+    assert.throws(bad({ blog: { from: "A", replyTo: "nope" } }), {
+      message: /replyTo/,
+    });
+    assert.throws(
       bad({ blog: { from: "A", thanksUrl: "http://acme.example" } }),
-    ).toThrow(/thanksUrl/);
-    expect(
+      { message: /thanksUrl/ },
+    );
+    assert.throws(
       bad(
         Object.fromEntries(
           ["a", "b", "c", "d", "e", "f"].map((n) => [n, { from: "A" }]),
         ),
       ),
-    ).toThrow(/at most 5/);
-    expect(base()).toEqual({});
+      { message: /at most 5/ },
+    );
+    assert.deepEqual(base(), {});
   });
 
   it("addresses are lower-cased and validated, and never echoed in a reason", () => {
-    expect(normalizeListAddress("  Ada@Example.COM ")).toEqual({
+    assert.deepEqual(normalizeListAddress("  Ada@Example.COM "), {
       ok: true,
       address: "ada@example.com",
     });
-    expect(normalizeListAddress("a+tag@sub.example.org")).toEqual({
+    assert.deepEqual(normalizeListAddress("a+tag@sub.example.org"), {
       ok: true,
       address: "a+tag@sub.example.org",
     });
@@ -1074,27 +1108,28 @@ describe("lists: the record and the messages", () => {
       ["<a@c.example>", "invalid"],
       [`${"x".repeat(250)}@c.example`, "too_long"],
     ] as const)
-      expect(normalizeListAddress(v)).toEqual({ ok: false, reason });
+      assert.deepEqual(normalizeListAddress(v), { ok: false, reason });
   });
 
   it("parseListSendRequest takes a subject, text, optional html and a key", () => {
-    expect(
+    assert.deepEqual(
       parseListSendRequest({
         subject: " S ",
         text: "T",
         html: "<p>T</p>",
         idempotencyKey: "post-1",
       }),
-    ).toEqual({
-      subject: "S",
-      text: "T",
-      html: "<p>T</p>",
-      idempotencyKey: "post-1",
-    });
-    expect(() => parseListSendRequest(null)).toThrow(RecordError);
-    expect(() => parseListSendRequest({ subject: "S", text: "T" })).toThrow(
-      /idempotencyKey/,
+      {
+        subject: "S",
+        text: "T",
+        html: "<p>T</p>",
+        idempotencyKey: "post-1",
+      },
     );
+    assert.throws(() => parseListSendRequest(null), RecordError);
+    assert.throws(() => parseListSendRequest({ subject: "S", text: "T" }), {
+      message: /idempotencyKey/,
+    });
   });
 });
 
@@ -1113,24 +1148,29 @@ describe("lists: providers carry the HTML and the one-click headers", () => {
 
   it("the raw message is multipart with both parts and the RFC 8058 headers; a plain one keeps its old shape", () => {
     const raw = buildMime(message());
-    expect(raw).toContain(
-      "List-Unsubscribe: <https://mail.example/v1/lists/unsubscribe?t=a~b~c~d>\r\n",
+    assert.ok(
+      raw.includes(
+        "List-Unsubscribe: <https://mail.example/v1/lists/unsubscribe?t=a~b~c~d>\r\n",
+      ),
+      raw,
     );
-    expect(raw).toContain(
-      "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+    assert.ok(
+      raw.includes("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"),
+      raw,
     );
-    expect(raw).toMatch(
+    assert.match(
+      raw,
       /Content-Type: multipart\/alternative; boundary="alt-abc123"/,
     );
-    expect(raw).toContain("Content-Type: text/plain; charset=utf-8");
-    expect(raw).toContain("Content-Type: text/html; charset=utf-8");
-    expect(raw.trimEnd().endsWith("--alt-abc123--")).toBe(true);
+    assert.ok(raw.includes("Content-Type: text/plain; charset=utf-8"), raw);
+    assert.ok(raw.includes("Content-Type: text/html; charset=utf-8"), raw);
+    assert.equal(raw.trimEnd().endsWith("--alt-abc123--"), true);
     const plain = buildMime(
       message({ html: undefined, unsubscribeUrl: undefined }),
     );
-    expect(plain).toContain("Content-Type: text/plain; charset=utf-8");
-    expect(plain).not.toContain("List-Unsubscribe");
-    expect(plain).not.toContain("multipart");
+    assert.ok(plain.includes("Content-Type: text/plain; charset=utf-8"), plain);
+    assert.ok(!plain.includes("List-Unsubscribe"), plain);
+    assert.ok(!plain.includes("multipart"), plain);
   });
 
   it("refuses an unsubscribe link a header cannot carry", () => {
@@ -1140,7 +1180,7 @@ describe("lists: providers carry the HTML and the one-click headers", () => {
       "https://x.example/>\r\nBcc: a@b.example",
       "javascript:alert(1)",
     ])
-      expect(() => unsubscribeHeaders(url)).toThrow(/cannot carry/);
+      assert.throws(() => unsubscribeHeaders(url), { message: /cannot carry/ });
   });
 
   it("each HTTP preset sends the HTML and the unsubscribe headers in its own shape", () => {
@@ -1151,15 +1191,15 @@ describe("lists: providers carry the HTML and the one-click headers", () => {
         "<https://mail.example/v1/lists/unsubscribe?t=a~b~c~d>",
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     };
-    expect(HTTP_PRESETS.resend!.body(m, from)).toMatchObject({
+    assertParts(HTTP_PRESETS.resend!.body(m, from), {
       html: "<p>Read it.</p>",
       headers: hdr,
     });
-    expect(HTTP_PRESETS.generic!.body(m, from)).toMatchObject({
+    assertParts(HTTP_PRESETS.generic!.body(m, from), {
       html: "<p>Read it.</p>",
       headers: hdr,
     });
-    expect(HTTP_PRESETS.postmark!.body(m, from)).toMatchObject({
+    assertParts(HTTP_PRESETS.postmark!.body(m, from), {
       HtmlBody: "<p>Read it.</p>",
       Headers: [
         { Name: "List-Unsubscribe", Value: hdr["List-Unsubscribe"] },
@@ -1170,7 +1210,7 @@ describe("lists: providers carry the HTML and the one-click headers", () => {
       const plain = JSON.stringify(
         p.body(message({ html: undefined, unsubscribeUrl: undefined }), from),
       );
-      expect(plain).not.toMatch(/html|HtmlBody|Headers|headers/);
+      assert.doesNotMatch(plain, /html|HtmlBody|Headers|headers/);
     }
   });
 
@@ -1196,11 +1236,14 @@ describe("lists: providers carry the HTML and the one-click headers", () => {
         };
       };
     };
-    expect(body.Content.Simple.Body.Html!.Data).toContain("<p>Hi</p>");
-    expect(body.Content.Simple.Headers!.map((x) => x.Name)).toEqual([
-      "List-Unsubscribe",
-      "List-Unsubscribe-Post",
-    ]);
+    assert.ok(
+      body.Content.Simple.Body.Html!.Data.includes("<p>Hi</p>"),
+      body.Content.Simple.Body.Html!.Data,
+    );
+    assert.deepEqual(
+      body.Content.Simple.Headers!.map((x) => x.Name),
+      ["List-Unsubscribe", "List-Unsubscribe-Post"],
+    );
   });
 });
 
@@ -1216,17 +1259,17 @@ describe("lists: the service holds nothing it should not", () => {
     const r = await h.request(LIST, {
       headers: { authorization: "Bearer mk_other-token" },
     });
-    expect(r.status).toBe(401);
+    assert.equal(r.status, 401);
     const theirs = await h.request("/v1/lists/other.production/blog", {
       headers: { authorization: "Bearer mk_other-token" },
     });
-    expect((await bodyOf(theirs)).active).toBe(0);
-    expect(h.ns.object("other.production").storage.data.size).toBe(0);
+    assert.equal((await bodyOf(theirs)).active, 0);
+    assert.equal(h.ns.object("other.production").storage.data.size, 0);
   });
 
   it("keeps expiry honest: a window and a lifetime, in hours and days", () => {
-    expect(CONFIRM_WINDOW_MS).toBe(HOUR);
-    expect(PENDING_TTL_MS).toBe(3 * DAY);
-    expect(CONFIRM_MAX_MAILS).toBe(3);
+    assert.equal(CONFIRM_WINDOW_MS, HOUR);
+    assert.equal(PENDING_TTL_MS, 3 * DAY);
+    assert.equal(CONFIRM_MAX_MAILS, 3);
   });
 });

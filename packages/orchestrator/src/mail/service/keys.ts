@@ -4,8 +4,8 @@ import {
   sealingKeyFromSeed,
   seedFrom,
   signingKeyFromSeed,
-} from "../crypto.js";
-import type { MailEnv } from "./types.js";
+} from "../crypto.ts";
+import type { MailEnv } from "./types.ts";
 
 type CryptoKey = webcrypto.CryptoKey;
 

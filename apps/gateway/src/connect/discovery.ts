@@ -17,15 +17,9 @@
 // fence: workerd's outbound service (src/server/serve.ts) reaches public addresses only, and private ones only when a
 // CONFIGURED URL is on this machine. So a document can name another public host of the issuer's, never widen what this
 // server reaches.
+import { isObject, messageOf } from "@clankerlabs/common/core/values";
 import { readBounded } from "../shared/body.ts";
-import { messageOf } from "../shared/http.ts";
-import {
-  isObject,
-  type JsonObject,
-  list,
-  parseJson,
-  string,
-} from "../shared/json.ts";
+import { type JsonObject, list, parseJson, string } from "../shared/json.ts";
 import { ConnectFailure } from "./failure.ts";
 import { type ConnectServer, discoveredUrl } from "./servers.ts";
 

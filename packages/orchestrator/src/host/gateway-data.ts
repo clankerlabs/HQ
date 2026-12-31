@@ -1,20 +1,21 @@
-import type { HostSpec } from "../schema/host.js";
-import { withHostShell, type HostEngineDeps } from "./engine.js";
+import type { HostSpec } from "../schema/host.ts";
+import { withHostShell } from "./host-shell.ts";
+import type { HostEngineDeps } from "./deps.ts";
 import {
   GATEWAY_DATA_VOLUME,
   GATEWAY_SECRETS_PATH,
   TOOLS_CONTAINER,
   TOOLS_DATA_VOLUME,
   gatewaySecretFile,
-} from "../schema/gateway-config.js";
-import { shellQuote } from "./shell.js";
-import { TOOLS_DOOR_CONTAINER, waitForToolsScript } from "./tools.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
+} from "../schema/gateway-config.ts";
+import { shellQuote } from "./shell.ts";
+import { TOOLS_DOOR_CONTAINER, waitForToolsScript } from "./tools.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
 import {
-  gatewayCopy,
+  gatewayCopyLifecycle,
   walkGatewayCopy,
   type GatewayCopyEnd,
-} from "./gateway-copy-lifecycle.js";
+} from "./gateway-copy-lifecycle.ts";
 import {
   ARCHIVE_MAX_BYTES,
   archiveQuiet,
@@ -28,7 +29,7 @@ import {
   sumLine,
   unpacks,
   UNPACKED_MAX_BYTES,
-} from "./archive-wire.js";
+} from "./archive-wire.ts";
 
 /**
  * `hq gateway backup` and `hq gateway restore`: the gateway's data (`/data` in its container, the
@@ -101,7 +102,7 @@ export interface GatewayRestored {
 export const GATEWAY_DATA_MAX_BYTES = ARCHIVE_MAX_BYTES;
 
 const MARK = {
-  /** What the script observed, one event of `gateway-copy-lifecycle.ts` a line; the machine decides the outcome. */
+  /** What the script observed, one event of `gateway-copy-lifecycle.ts` a line; the lifecycle decides the outcome. */
   event: "@@HQ-EVENT@@",
   inventory: "@@HQ-INVENTORY@@",
   restored: "@@HQ-RESTORED@@",
@@ -110,12 +111,14 @@ const MARK = {
   toolsNotReady: "@@HQ-TOOLS-NOT-READY@@",
 } as const;
 
-/** What the machine's events are called in the scripts: one place, checked against the machine. */
-const EVENT = Object.fromEntries(gatewayCopy.events.map((e) => [e, e])) as {
-  readonly [E in (typeof gatewayCopy.events)[number]]: E;
+/** What the lifecycle's events are called in the scripts: one place, checked against its table. */
+const EVENT = Object.fromEntries(
+  gatewayCopyLifecycle.events.map((e) => [e, e]),
+) as {
+  readonly [E in (typeof gatewayCopyLifecycle.events)[number]]: E;
 };
 
-/** The machine's end state of a run, from the output of its script. */
+/** The end state of a run, from the output of its script. */
 function endOf(op: "backup" | "restore", output: string): GatewayCopyEnd {
   const events = output
     .split("\n")
@@ -495,4 +498,10 @@ export async function gatewayRestore(
       replace: opts.replace,
     });
   });
+}
+
+/** The two verbs' calls to the host, which a test answers itself. */
+export interface GatewayDataIo {
+  backup: typeof gatewayBackup;
+  restore: typeof gatewayRestore;
 }

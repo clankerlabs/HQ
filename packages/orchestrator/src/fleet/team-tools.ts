@@ -1,8 +1,8 @@
-import { EGRESS_BASELINE_ALLOW } from "../container/egress.js";
-import type { HostSpec } from "../schema/host.js";
-import { webOrigin } from "../schema/origin.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { FleetRepoResolved } from "./read.js";
+import { EGRESS_BASELINE_ALLOW } from "../container/egress.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { webOrigin } from "../schema/origin.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { FleetRepoResolved } from "./read.ts";
 
 /** The team's apps as the agents' config names them, and the name their key goes by in a pod. */
 const TEAM_TOOLS = "team-tools";

@@ -1,7 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as hcloud from "@pulumi/hcloud";
-import { checkLabels, checkRegion } from "../policy.js";
-import { withPriorType } from "./prior-type.js";
+import { checkLabels, checkRegion } from "../app/policy.ts";
 
 export interface ServerArgs {
   /** The machine's OpenSSH public key (`ssh-ed25519 AAAA…`). The private half never reaches this component. */
@@ -53,7 +52,7 @@ export class Server extends pulumi.ComponentResource {
     args: ServerArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super("orchestrator:index:Server", name, {}, withPriorType("Server", opts));
+    super("orchestrator:index:Server", name, {}, opts);
     const hostname = args.hostname ?? name;
     checkRegion("Server", name, args.location);
     checkLabels("Server", name, args.labels);

@@ -1,11 +1,11 @@
 import type {
   OutputsStore,
   StoredOutputs,
-} from "../../src/infra/outputs-store.js";
+} from "../../src/infra/outputs-store.ts";
 import type {
   StateObject,
   StateObjects,
-} from "../../src/providers/state/objects.js";
+} from "../../src/providers/state/objects.ts";
 
 /** An in-memory outputs store: the published outputs a test seeds. */
 export function memoryOutputsStore(

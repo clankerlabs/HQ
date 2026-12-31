@@ -1,10 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
 import {
   readDevcontainer,
   type ReadDevcontainerOptions,
-} from "../src/devcontainer/read.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+} from "../src/devcontainer/read.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * `agents.chat` names the coding agents that answer in the app's chat. `harnesses` is the list,
@@ -55,7 +58,7 @@ describe("agents.chat.harnesses", () => {
   it("the shipped example turns on all three, in the order written", () => {
     const r = readDevcontainer(JSON.stringify(base()), OPTS);
     if (!r.ok) throw new Error(r.errors.join("\n"));
-    expect(r.manifest.agents.chat).toEqual({
+    assert.deepEqual(r.manifest.agents.chat, {
       enabled: true,
       harnesses: ["claude", "codex", "antigravity"],
       listen: "owner",
@@ -69,7 +72,7 @@ describe("agents.chat.harnesses", () => {
       ["antigravity", "claude"],
       ["claude", "codex", "antigravity"],
     ]) {
-      expect(chatOf({ harnesses }).harnesses).toEqual(harnesses);
+      assert.deepEqual(chatOf({ harnesses }).harnesses, harnesses);
     }
   });
 
@@ -80,76 +83,78 @@ describe("agents.chat.harnesses", () => {
       listen: "owner",
       worktrees: true,
     };
-    expect(chatOf(undefined)).toEqual(all);
-    expect(chatOf({ listen: "workspace" })).toEqual({
+    assert.deepEqual(chatOf(undefined), all);
+    assert.deepEqual(chatOf({ listen: "workspace" }), {
       ...all,
       listen: "workspace",
     });
-    expect(chatOf(undefined, { codex: false }).harnesses).toEqual([
+    assert.deepEqual(chatOf(undefined, { codex: false }).harnesses, [
       "claude",
       "antigravity",
     ]);
-    expect(
+    assert.deepEqual(
       chatOf(undefined, { codex: false, antigravity: false }).harnesses,
-    ).toEqual(["claude"]);
+      ["claude"],
+    );
   });
 
   it("`harness` is the shorthand for a list of one, and the resolved manifest does not carry it", () => {
     for (const h of ["claude", "codex", "antigravity"]) {
       const c = chatOf({ harness: h });
-      expect(c.harnesses).toEqual([h]);
-      expect(c).not.toHaveProperty("harness");
+      assert.deepEqual(c.harnesses, [h]);
+      assert.ok(!("harness" in c));
     }
   });
 
   it("setting both is an error that says they are the same setting", () => {
     const r = withChat({ harness: "codex", harnesses: ["codex"] });
-    expect(r.ok).toBe(false);
+    assert.equal(r.ok, false);
     if (r.ok) return;
-    expect(r.errors.join("\n")).toMatch(
+    assert.match(
+      r.errors.join("\n"),
       /`harness` and `harnesses` are the same setting/,
     );
   });
 
   it("an empty list, a name twice and an unknown name are errors", () => {
     const empty = withChat({ harnesses: [] });
-    expect(empty.ok).toBe(false);
+    assert.equal(empty.ok, false);
     if (!empty.ok)
-      expect(empty.errors.join("\n")).toMatch(/at least one coding agent/);
+      assert.match(empty.errors.join("\n"), /at least one coding agent/);
     const twice = withChat({ harnesses: ["codex", "claude", "codex"] });
-    expect(twice.ok).toBe(false);
+    assert.equal(twice.ok, false);
     if (!twice.ok)
-      expect(twice.errors.join("\n")).toMatch(
-        /each coding agent is listed once/,
-      );
+      assert.match(twice.errors.join("\n"), /each coding agent is listed once/);
     for (const bad of [["gemini"], "claude", [1]]) {
-      expect(withChat({ harnesses: bad }).ok).toBe(false);
+      assert.equal(withChat({ harnesses: bad }).ok, false);
     }
-    expect(withChat({ harness: "gemini" }).ok).toBe(false);
+    assert.equal(withChat({ harness: "gemini" }).ok, false);
   });
 
   it("`enabled: false` is kept beside a list, and an unknown key is still refused", () => {
-    expect(chatOf({ enabled: false, harnesses: ["codex"] })).toEqual({
+    assert.deepEqual(chatOf({ enabled: false, harnesses: ["codex"] }), {
       enabled: false,
       harnesses: ["codex"],
       listen: "owner",
       worktrees: true,
     });
-    expect(withChat({ harnesses: ["codex"], threads: 4 }).ok).toBe(false);
+    assert.equal(withChat({ harnesses: ["codex"], threads: 4 }).ok, false);
   });
 });
 
 describe("agents.chat.worktrees", () => {
   it("is on unless it is turned off", () => {
-    expect(chatOf(undefined).worktrees).toBe(true);
-    expect(chatOf({ harnesses: ["claude", "codex"] }).worktrees).toBe(true);
-    expect(
+    assert.equal(chatOf(undefined).worktrees, true);
+    assert.equal(chatOf({ harnesses: ["claude", "codex"] }).worktrees, true);
+    assert.equal(
       chatOf({ harnesses: ["claude", "codex"], worktrees: false }).worktrees,
-    ).toBe(false);
+      false,
+    );
   });
 
   it("`true` is kept beside a list, beside the shorthand and beside `listen`", () => {
-    expect(chatOf({ harnesses: ["claude", "codex"], worktrees: true })).toEqual(
+    assert.deepEqual(
+      chatOf({ harnesses: ["claude", "codex"], worktrees: true }),
       {
         enabled: true,
         harnesses: ["claude", "codex"],
@@ -157,22 +162,24 @@ describe("agents.chat.worktrees", () => {
         worktrees: true,
       },
     );
-    expect(chatOf({ harness: "codex", worktrees: true })).toEqual({
+    assert.deepEqual(chatOf({ harness: "codex", worktrees: true }), {
       enabled: true,
       harnesses: ["codex"],
       listen: "owner",
       worktrees: true,
     });
-    expect(chatOf({ worktrees: true, listen: "workspace" }).listen).toBe(
+    assert.equal(
+      chatOf({ worktrees: true, listen: "workspace" }).listen,
       "workspace",
     );
   });
 
   it("is a yes or a no: anything else is refused", () => {
     for (const bad of ["yes", 1, null, ["claude"]])
-      expect(
+      assert.equal(
         withChat({ harnesses: ["claude", "codex"], worktrees: bad }).ok,
-      ).toBe(false);
+        false,
+      );
   });
 
   it("is in the published schema with its default, and the resolved manifest always carries it", () => {
@@ -188,11 +195,11 @@ describe("agents.chat.worktrees", () => {
       default: Json;
       properties: Record<string, { default?: unknown; type?: string }>;
     };
-    expect(chat.properties.worktrees).toMatchObject({
+    assertParts(chat.properties.worktrees, {
       type: "boolean",
       default: true,
     });
-    expect(chat.default).toEqual({
+    assert.deepEqual(chat.default, {
       enabled: true,
       listen: "owner",
       worktrees: true,

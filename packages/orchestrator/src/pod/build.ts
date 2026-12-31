@@ -1,16 +1,16 @@
-import { isMachineImage } from "../schema/safe.js";
-import { ISOLATED_CACHE_REFUSAL } from "../schema/cache.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { RESERVED_ENV } from "../schema/container-config.js";
+import { isMachineImage } from "../schema/safe.ts";
+import { ISOLATED_CACHE_REFUSAL } from "../schema/cache.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { RESERVED_ENV } from "../schema/container-config.ts";
 import {
   POD_DEFAULT_PIDS,
   POD_SIDECAR_PIDS,
   POD_WORKSPACE_DIR,
   memoryToMib,
-} from "../schema/fleet.js";
-import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan.js";
-import { POD_NET_SERVICE, VOLUME_KEYS } from "./names.js";
-import { BASE_IMAGE_REF } from "../replica.js";
+} from "../schema/fleet.ts";
+import type { ContainerPlan, PodMemberPlan, PodPlan } from "../plan/plan.ts";
+import { POD_NET_SERVICE, VOLUME_KEYS } from "./names.ts";
+import { BASE_IMAGE_REF } from "../replica/replica.ts";
 import {
   CONTAINER_ENV_FILE_PATH,
   CONTAINER_MANIFEST_PATH,
@@ -36,12 +36,12 @@ import {
   S3_ROOT_SECRET_KEY_ENV,
   S3_URL,
   SRH_TOKEN_ENV,
-} from "../container/env.js";
+} from "../container/env.ts";
 import type {
   PodEgressPaths,
   PodMemberPaths,
   PodPaths,
-} from "../container/layout.js";
+} from "../container/layout.ts";
 import {
   EGRESS_CA_CERT_MOUNT,
   EGRESS_CA_KEY_MOUNT,
@@ -55,13 +55,13 @@ import {
   egressIsolatedIp,
   type EgressPlan,
   podEgress,
-} from "../container/egress.js";
-import { FRONT_NETWORK } from "../container/front-network.js";
+} from "../container/egress.ts";
+import { FRONT_NETWORK } from "../container/front-network.ts";
 import {
   type ContainerProxy,
   MACHINE_HOST_NAME,
   PROXY_ENV_NAMES,
-} from "./egress.js";
+} from "./egress.ts";
 import type {
   DevFacts,
   EnvValue,
@@ -72,8 +72,8 @@ import type {
   PodMount,
   PodNetwork,
   PodSharedVolume,
-} from "./model.js";
-import { portRoutes } from "./routes.js";
+} from "./model.ts";
+import { portRoutes } from "./routes.ts";
 
 /**
  * Builds the portable pod model (`model.ts`) from what the engine planned: a single container
@@ -945,7 +945,7 @@ export interface PodModelInput {
   /** Every name `net.env` holds (env.ts `renderNetEnvFile`; `envFileNames` reads them off the file). */
   netEnvNames: readonly string[];
   /**
-   * The egress plan, when the caller has already decided it (lifecycle.ts
+   * The egress plan, when the caller has already decided it (pod-provision.ts
    * drops the `env.optionalSecrets` entries the store lacks). `undefined`
    * with the key present = no proxy. Absent key = computed from the members'
    * manifests (the tests' and the smoke's path).
@@ -1045,9 +1045,8 @@ function memberCacheMounts(
  * Volumes: the pod's (`tailscale-state`, `pod-state`, `pod-requests`,
  * `workspace-data` — `/workspace`, the shared root every member mounts,
  * always) then every member's four prefixed keys (+ `<svc>-redis-data`,
- * `<svc>-s3-data`) — `pod.volumes`, verbatim, so a runtime that derives
- * `<project>_<key>` lets the v1 → pod upgrade copy `dev-alice_repo-data` into
- * `dev-alice_web-repo-data` by name.
+ * `<svc>-s3-data`) — `pod.volumes`, verbatim, so a runtime names each
+ * volume `<project>_<key>`.
  */
 export function buildPodModel(input: PodModelInput): PodModel {
   const { pod, paths } = input;

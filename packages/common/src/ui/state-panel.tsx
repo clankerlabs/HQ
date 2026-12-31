@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 
-import { Button } from "./button.js";
-import { cn } from "./utils.js";
+import { Button } from "./button.tsx";
+import { cn } from "./utils.ts";
 
 export interface StatePanelAction {
   label: string;

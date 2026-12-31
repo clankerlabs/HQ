@@ -1,6 +1,6 @@
 /**
  * The service's view of the Worker runtime: the few methods it calls on each
- * binding, declared here so every module but `entry.ts` runs under Node (jest)
+ * binding, declared here so every module but `entry.ts` runs under Node (tests)
  * against in-memory fakes. Nothing here imports a `cloudflare:*` module.
  */
 

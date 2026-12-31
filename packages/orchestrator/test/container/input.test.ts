@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { loadContainerInput } from "../../src/container/input.js";
-import { isPodInput } from "../../src/container/lifecycle.js";
-import { containerFake, FIXTURES } from "./helpers.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { loadContainerInput } from "../../src/container/load-input.ts";
+import { isPodInput } from "../../src/container/container-input.ts";
+import { containerFake, FIXTURES } from "./helpers.ts";
 
 /**
  * What a fleet file with a `pod:` block loads for the container
@@ -19,7 +21,7 @@ const SHA_OFF = "f4".repeat(20);
 
 function member(name: string, port: number, extra: object = {}): string {
   return JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:4",
+    image: "ghcr.io/clankerlabs/factory-base:5",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: "web" } },
@@ -79,7 +81,7 @@ const GITHUB = {
 };
 
 function fleetDir(text: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-input-"));
+  const dir = tempDir("pod-input-");
   fs.mkdirSync(path.join(dir, "hosts"));
   fs.copyFileSync(
     path.join(FIXTURES, "hosts", "acme-hel1.yml"),
@@ -118,22 +120,25 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       verb: "provision",
     });
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     if (!r.ok || !isPodInput(r.input)) throw new Error("not a pod input");
     const input = r.input;
-    expect(input.kind).toBe("pod");
-    expect(input.fleetPath).toBe(file);
-    expect(input.entry).toBeUndefined();
-    expect(input.pod.project).toBe("dev-alice");
-    expect(input.pod.net).toBe("dev-alice-net-1");
-    expect(input.pod.selected).toBe("acme/cn");
-    expect(input.members.map((m) => m.plan.slug)).toEqual([
-      "acme/ce",
-      "acme/cn",
-    ]);
-    expect(input.members.map((m) => m.plan.sshPort)).toEqual([2201, 2202]);
-    expect(input.members[0]!.manifest.repo.name).toBe("ce");
-    expect(input.members[0]!.fleet).toEqual({
+    assert.equal(input.kind, "pod");
+    assert.equal(input.fleetPath, file);
+    assert.equal(input.entry, undefined);
+    assert.equal(input.pod.project, "dev-alice");
+    assert.equal(input.pod.net, "dev-alice-net-1");
+    assert.equal(input.pod.selected, "acme/cn");
+    assert.deepEqual(
+      input.members.map((m) => m.plan.slug),
+      ["acme/ce", "acme/cn"],
+    );
+    assert.deepEqual(
+      input.members.map((m) => m.plan.sshPort),
+      [2201, 2202],
+    );
+    assert.equal(input.members[0]!.manifest.repo.name, "ce");
+    assert.deepEqual(input.members[0]!.fleet, {
       path: file,
       slug: "acme/ce",
       url: "https://github.com/acme/ce",
@@ -141,7 +146,7 @@ describe("loadContainerInput on a pod fleet", () => {
       sha: SHA_CE,
       devcontainerPath: ".devcontainer/devcontainer.json",
     });
-    expect(input.members[1]!.paths).toEqual({
+    assert.deepEqual(input.members[1]!.paths, {
       dir: "/opt/factory/containers/dev-alice/cn",
       manifest: "/opt/factory/containers/dev-alice/cn/manifest.json",
       envFile: "/opt/factory/containers/dev-alice/cn/env",
@@ -151,7 +156,7 @@ describe("loadContainerInput on a pod fleet", () => {
       gitToken: "/opt/factory/containers/dev-alice/cn/git-token",
       routes: "/opt/factory/containers/dev-alice/routes/cn.yml",
     });
-    expect(input.workspaces).toEqual([
+    assert.deepEqual(input.workspaces, [
       {
         kind: "workspace",
         slug: "acme/labs",
@@ -162,19 +167,22 @@ describe("loadContainerInput on a pod fleet", () => {
         fleet: { ref: "main", sha: SHA_WS },
       },
     ]);
-    expect(input.read.skipped).toEqual(["acme/off"]);
+    assert.deepEqual(input.read.skipped, ["acme/off"]);
     // ONE read of the fleet: the workspace costs one call, a pinned sha none for the ref.
     const gh = f.calls
       .filter((c) => c.url.startsWith("https://api.github.com/repos/"))
       .map((c) => c.url);
-    expect(gh).toEqual([
+    assert.deepEqual(gh, [
       "https://api.github.com/repos/acme/ce/commits/develop",
       `https://api.github.com/repos/acme/ce/contents/.devcontainer/devcontainer.json?ref=${SHA_CE}`,
       `https://api.github.com/repos/acme/cn/contents/.devcontainer/devcontainer.json?ref=${SHA_CN}`,
       "https://api.github.com/repos/acme/labs/commits/main",
     ]);
     // No auth call here: membership is decided when the verb opens the host.
-    expect(f.calls.some((c) => /\/orgs\//.test(c.url))).toBe(false);
+    assert.equal(
+      f.calls.some((c) => /\/orgs\//.test(c.url)),
+      false,
+    );
   });
 
   it("--entry names the member to select; naming a workspace, a disabled or an unknown entry is refused by name", async () => {
@@ -186,11 +194,11 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       entry: "https://github.com/acme/ce",
     });
-    expect(ce.ok).toBe(true);
+    assert.equal(ce.ok, true);
     if (!ce.ok || !isPodInput(ce.input)) throw new Error("not a pod input");
-    expect(ce.input.entry).toBe("acme/ce");
-    expect(ce.input.pod.selected).toBe("acme/ce");
-    expect(ce.input.members).toHaveLength(2);
+    assert.equal(ce.input.entry, "acme/ce");
+    assert.equal(ce.input.pod.selected, "acme/ce");
+    assert.equal(ce.input.members.length, 2);
 
     const ws = await loadContainerInput({
       ...args,
@@ -198,7 +206,7 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       entry: "acme/labs",
     });
-    expect(ws).toEqual({
+    assert.deepEqual(ws, {
       ok: false,
       errors: [
         "--entry labs is a workspace entry: it has no container; it is cloned into your pod at /workspace/labs",
@@ -211,18 +219,20 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       entry: "acme/off",
     });
-    expect(off.ok).toBe(false);
-    if (!off.ok) expect(off.errors[0]).toContain("is `enabled: false`");
+    assert.equal(off.ok, false);
+    if (!off.ok) assert.ok(off.errors[0]?.includes("is `enabled: false`"));
     const nope = await loadContainerInput({
       ...args,
       manifestPath: file,
       user: "alice",
       entry: "acme/nope",
     });
-    expect(nope.ok).toBe(false);
+    assert.equal(nope.ok, false);
     if (!nope.ok)
-      expect(nope.errors[0]).toContain(
-        "lists no entry for acme/nope (entries: acme/ce, acme/cn, acme/labs, acme/off)",
+      assert.ok(
+        nope.errors[0]?.includes(
+          "lists no entry for acme/nope (entries: acme/ce, acme/cn, acme/labs, acme/off)",
+        ),
       );
   });
 
@@ -240,7 +250,7 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       entry: "acme/ce",
     });
-    expect(iso).toEqual({
+    assert.deepEqual(iso, {
       ok: false,
       errors: [
         "--entry acme/ce is an isolated member (`pod.isolated`): it runs in its own network namespace, so the pod's apex and `:22` cannot point at it — reach it through the pod with a jump host (docs/fleet.md)",
@@ -253,12 +263,12 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       entry: "acme/cn",
     });
-    expect(shared.ok).toBe(true);
+    assert.equal(shared.ok, true);
     if (shared.ok && isPodInput(shared.input))
-      expect(shared.input.pod.members.map((m) => m.netns)).toEqual([
-        "isolated",
-        "shared",
-      ]);
+      assert.deepEqual(
+        shared.input.pod.members.map((m) => m.netns),
+        ["isolated", "shared"],
+      );
   });
 
   it("select REQUIRES --entry; teardown and purge REFUSE it (the pod is the unit); devcontainer.json cannot be selected on", async () => {
@@ -270,9 +280,9 @@ describe("loadContainerInput on a pod fleet", () => {
       user: "alice",
       verb: "select",
     });
-    expect(sel.ok).toBe(false);
+    assert.equal(sel.ok, false);
     if (!sel.ok)
-      expect(sel.errors[0]).toContain("container select needs --entry");
+      assert.ok(sel.errors[0]?.includes("container select needs --entry"));
     const selOk = await loadContainerInput({
       ...args,
       manifestPath: file,
@@ -280,7 +290,7 @@ describe("loadContainerInput on a pod fleet", () => {
       verb: "select",
       entry: "acme/cn",
     });
-    expect(selOk.ok).toBe(true);
+    assert.equal(selOk.ok, true);
     for (const verb of ["teardown", "purge"] as const) {
       const r = await loadContainerInput({
         ...args,
@@ -289,9 +299,9 @@ describe("loadContainerInput on a pod fleet", () => {
         verb,
         entry: "acme/cn",
       });
-      expect(r.ok).toBe(false);
+      assert.equal(r.ok, false);
       if (!r.ok)
-        expect(r.errors).toEqual([
+        assert.deepEqual(r.errors, [
           `container ${verb} --entry acme/cn: a pod is torn down as a whole — to drop one repo, remove it from the fleet and run fleet-sync`,
         ]);
       const whole = await loadContainerInput({
@@ -300,12 +310,12 @@ describe("loadContainerInput on a pod fleet", () => {
         user: "alice",
         verb,
       });
-      expect(whole.ok).toBe(true);
+      assert.equal(whole.ok, true);
     }
     const devcontainer = await loadContainerInput({
       ...args,
       manifestPath: path.join(
-        __dirname,
+        import.meta.dirname,
         "..",
         "fixtures",
         "devcontainer",
@@ -315,10 +325,10 @@ describe("loadContainerInput on a pod fleet", () => {
       verb: "select",
       entry: "acme/cn",
     });
-    expect(devcontainer.ok).toBe(false);
+    assert.equal(devcontainer.ok, false);
     if (!devcontainer.ok)
-      expect(devcontainer.errors[0]).toContain(
-        "is not a `version: 1` fleet file",
+      assert.ok(
+        devcontainer.errors[0]?.includes("is not a `version: 1` fleet file"),
       );
   });
 
@@ -347,7 +357,7 @@ describe("loadContainerInput on a pod fleet", () => {
       manifestPath: clash,
       user: "alice",
     });
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.errors.join("\n")).toMatch(/5000/);
+    assert.equal(bad.ok, false);
+    if (!bad.ok) assert.match(bad.errors.join("\n"), /5000/);
   });
 });

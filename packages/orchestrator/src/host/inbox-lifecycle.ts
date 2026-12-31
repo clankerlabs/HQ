@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The secret inbox's one-time key (`host/inbox.ts`), as one lifecycle. A run (`secrets inbox open`,
@@ -22,7 +22,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  * run that burned cannot unseal again. The value is used (stored, exchanged) BEFORE the burn, so a
  * failure in between leaves the same text usable.
  */
-export const inboxKey = defineLifecycle({
+export const inboxKeyLifecycle = defineLifecycle({
   name: "inbox_key",
   initial: "unobserved",
   events: [

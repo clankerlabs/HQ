@@ -1,10 +1,11 @@
 import { createHmac } from "node:crypto";
-import type { HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import { GITHUB_API } from "./identity.js";
-import { engineGatewayOrigin } from "./front-network.js";
-import { runtimeOf } from "../runtime/index.js";
+import { messageOf } from "@clankerlabs/common/core/values";
+import type { HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import { GITHUB_API } from "./identity.ts";
+import { engineGatewayOrigin } from "./front-network.ts";
+import { runtimeOf } from "../runtime/index.ts";
 
 /**
  * Where gateway answers a container's git credential helper with a GitHub App installation token. This is
@@ -207,7 +208,7 @@ export async function githubSubject(
       },
     });
   } catch (e) {
-    throw fail(e instanceof Error ? e.message : String(e));
+    throw fail(messageOf(e));
   }
   if (!res.ok) throw fail(`GitHub answered HTTP ${res.status}`);
   const body = JSON.parse(await res.text()) as {
@@ -306,7 +307,7 @@ async function probeRepos(
       } catch (e) {
         if (delay === undefined) {
           throw new Error(
-            `gateway at ${origin} could not confirm ${login}'s access to ${repo}: ${e instanceof Error ? e.message : String(e)}`,
+            `gateway at ${origin} could not confirm ${login}'s access to ${repo}: ${messageOf(e)}`,
           );
         }
         await sleep(delay);

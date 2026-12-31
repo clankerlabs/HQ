@@ -1,6 +1,7 @@
 // One note to one device: encrypted for it alone (RFC 8291, `aes128gcm`) and signed with this gateway's key (RFC 8292), so
 // the push service of the browser's maker carries it and cannot read it. The body is also valid "declarative" web push
 // (`web_push: 8030`), which iOS shows even when it has put the app's worker away.
+import { messageOf } from "@clankerlabs/common/core/values";
 import {
   base64url,
   concat,
@@ -8,7 +9,6 @@ import {
   unbase64,
   utf8,
 } from "../shared/encoding.ts";
-import { messageOf } from "../shared/http.ts";
 import type { Device } from "./device.ts";
 
 export interface Note {

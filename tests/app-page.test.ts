@@ -10,58 +10,40 @@
  * person ticks that the key's fingerprint matches the one their run printed, its content security policy
  * names exactly the inline script and style it carries, and its words are plain.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
+import { ROOT, read } from "./helpers/repository.ts";
 import {
   buildPurposeManifest,
   buildSetupLink,
-} from "../packages/orchestrator/src/host/github-app-setup";
-import { GITHUB_APP_PURPOSES } from "../packages/orchestrator/src/host/github-app-purposes";
-import { inboxKeyFingerprint } from "../packages/orchestrator/src/host/inbox";
+} from "../packages/orchestrator/src/host/github-app-setup.ts";
+import { GITHUB_APP_PURPOSES } from "../packages/orchestrator/src/host/github-app-purposes.ts";
+import { inboxKeyFingerprint } from "../packages/orchestrator/src/host/inbox.ts";
 import {
   open,
   sealingKeyFromSeed,
   seedFrom,
-} from "../packages/orchestrator/src/mail/crypto";
+} from "../packages/orchestrator/src/mail/crypto.ts";
 import {
   buildManifest,
   signInPermissions,
-} from "../packages/orchestrator/src/setup/github-app";
-import { HostSpecSchema } from "../packages/orchestrator/src/schema/host";
+} from "../packages/orchestrator/src/setup/github-app.ts";
+import { HostSpecSchema } from "../packages/orchestrator/src/schema/host.ts";
+import { inlineOf, hashOf } from "./helpers/pages.ts";
 
-const ROOT = path.resolve(__dirname, "..");
 const SOURCE = "apps/hqrepo/public/app/index.html";
 const SEAL_SOURCE = "apps/hqrepo/public/seal/index.html";
 const HEADERS = ["apps/hqrepo/public/_headers"];
 // The page takes its own address as an argument: any https address will do.
 const PAGE_URL = "https://pages.example.com/app/";
 
-const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const page = read(SOURCE);
 
-// The page carries one style, the theme contract's bootstrap (a classic script that only reads the
-// theme key) and the module script that seals.
-const inlineOf = (
-  html: string,
-  tag: "script" | "style" | "bootstrap",
-): string => {
-  const wanted = tag === "bootstrap" ? "script" : tag;
-  const found = [
-    ...html.matchAll(
-      new RegExp(`<${wanted}\\b([^>]*)>([\\s\\S]*?)</${wanted}>`, "g"),
-    ),
-  ].filter(
-    (m) =>
-      wanted !== "script" || /type="module"/.test(m[1]!) === (tag === "script"),
-  );
-  expect(found).toHaveLength(1);
-  return found[0]![2]!;
-};
 const inline = (tag: "script" | "style" | "bootstrap") => inlineOf(page, tag);
-const hashOf = (text: string) =>
-  `sha256-${crypto.createHash("sha256").update(text).digest("base64")}`;
 
 const HOW =
   `Recompute with sha256 over the exact text between the tags (base64) and put 'sha256-<value>' in the page's ` +
@@ -219,22 +201,24 @@ describe("the GitHub App setup page", () => {
     );
     for (const code of ["0123456789abcdef0123", "a1b2c3d4e5f6a7b8c9d0"]) {
       const sealed = await seal(keys.publicKey, code);
-      expect(sealed).toMatch(
+      assert.match(
+        sealed,
         /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
       );
-      expect(await open(keys.privateKey, keys.publicKey, sealed)).toBe(code);
+      assert.equal(await open(keys.privateKey, keys.publicKey, sealed), code);
     }
-    expect(await seal(keys.publicKey, "x")).not.toBe(
+    assert.notEqual(
+      await seal(keys.publicKey, "x"),
       await seal(keys.publicKey, "x"),
     );
     const other = await sealingKeyFromSeed(await seedFrom("another seed"));
-    await expect(
+    await assert.rejects(
       open(
         other.privateKey,
         other.publicKey,
         await seal(keys.publicKey, "0123456789abcdef0123"),
       ),
-    ).rejects.toThrow();
+    );
 
     // The sealing code is the seal page's text, not a rewrite of it.
     const sealScript = inlineOf(read(SEAL_SOURCE), "script");
@@ -247,14 +231,14 @@ describe("the GitHub App setup page", () => {
             .indexOf("\n}\n") +
           3,
       );
-    expect(block(inline("script")).length).toBeGreaterThan(500);
-    expect(block(inline("script"))).toBe(block(sealScript));
+    assert.ok(block(inline("script")).length > 500);
+    assert.equal(block(inline("script")), block(sealScript));
     for (const line of [
       'const SEAL_INFO = "orchestrator-mail-seal-v1";',
       "const utf8 = (s) => new TextEncoder().encode(s);",
     ]) {
-      expect(inline("script")).toContain(line);
-      expect(sealScript).toContain(line);
+      assert.ok(inline("script").includes(line));
+      assert.ok(sealScript.includes(line), sealScript);
     }
   });
 
@@ -268,24 +252,26 @@ describe("the GitHub App setup page", () => {
     const link = buildSetupLink({ manifest, page: PAGE_URL, state: KEY });
     const params = new URLSearchParams(link.slice(link.indexOf("#") + 1));
     const target = checkAction(params.get("action")!);
-    expect(target).toEqual({
+    assert.deepEqual(target, {
       href: `https://github.com/settings/apps/new?state=${KEY}`,
       state: KEY,
       // No organisation in the address: the App would belong to the signed-in person's own account.
       org: "",
     });
     const info = checkManifest(params.get("manifest")!, PAGE_URL);
-    expect(info.error).toBeUndefined();
-    expect(info.repository).toBe("acme/widgets");
+    assert.equal(info.error, undefined);
+    assert.equal(info.repository, "acme/widgets");
     // The replicator App's four permissions, each with its access.
-    expect(info.permission).toBe(
+    assert.equal(
+      info.permission,
       "Contents, read and write; Metadata, read only; Workflows, read and write; Actions, read and write",
     );
-    expect(JSON.parse(info.manifest!)).toEqual(manifest);
+    assert.deepEqual(JSON.parse(info.manifest!), manifest);
     // The same page address without its trailing slash is the same page.
-    expect(
+    assert.equal(
       checkManifest(params.get("manifest")!, PAGE_URL.replace(/\/$/, "")).error,
-    ).toBeUndefined();
+      undefined,
+    );
 
     // An organization's settings URL is accepted.
     const org = buildSetupLink({
@@ -297,11 +283,12 @@ describe("the GitHub App setup page", () => {
     const orgAction = new URLSearchParams(org.slice(org.indexOf("#") + 1)).get(
       "action",
     )!;
-    expect(checkAction(orgAction)?.href).toBe(
+    assert.equal(
+      checkAction(orgAction)?.href,
       `https://github.com/organizations/acme-inc/settings/apps/new?state=${KEY}`,
     );
     // The owning account is read out of the address, for the page to show.
-    expect(checkAction(orgAction)?.org).toBe("acme-inc");
+    assert.equal(checkAction(orgAction)?.org, "acme-inc");
   });
 
   it("describes a host's sign-in App from the engine's link, and refuses one that sends sign-ins anywhere else", () => {
@@ -326,14 +313,17 @@ describe("the GitHub App setup page", () => {
       "manifest",
     )!;
     const info = checkManifest(text, PAGE_URL);
-    expect(info.error).toBeUndefined();
-    expect(info.repository).toBe("");
+    assert.equal(info.error, undefined);
+    assert.equal(info.repository, "");
     // The site is the app's own origin, and the one sign-in return address is under it.
-    expect(info.site).toBe(manifest.url);
-    expect(manifest.callback_urls).toEqual([
+    assert.equal(info.site, manifest.url);
+    assert.deepEqual(manifest.callback_urls, [
       `${manifest.url}/auth/callback/github`,
     ]);
-    expect(info.permission).toContain("Contents, read and write");
+    assert.ok(
+      info.permission?.includes("Contents, read and write"),
+      info.permission,
+    );
     const change = (o: Record<string, unknown>) =>
       JSON.stringify({ ...manifest, ...o });
     for (const bad of [
@@ -348,7 +338,8 @@ describe("the GitHub App setup page", () => {
       // A repository App never names a sign-in return address.
       change({ url: "https://github.com/acme/widgets" }),
     ])
-      expect({ bad, error: typeof checkManifest(bad, PAGE_URL).error }).toEqual(
+      assert.deepEqual(
+        { bad, error: typeof checkManifest(bad, PAGE_URL).error },
         { bad, error: "string" },
       );
   });
@@ -382,10 +373,13 @@ describe("the GitHub App setup page", () => {
       `https://github.com/settings/apps/new?${s}&state=${KEY}`,
       `https://github.com/settings/apps/new?other=${KEY}`,
     ]) {
-      expect({ target: bad, accepted: checkAction(bad) }).toEqual({
-        target: bad,
-        accepted: null,
-      });
+      assert.deepEqual(
+        { target: bad, accepted: checkAction(bad) },
+        {
+          target: bad,
+          accepted: null,
+        },
+      );
     }
   });
 
@@ -423,13 +417,16 @@ describe("the GitHub App setup page", () => {
       text({ request_oauth_on_install: true }),
       text({ name: "" }),
     ]) {
-      expect({
-        manifest: bad,
-        error: typeof checkManifest(bad, PAGE_URL).error,
-      }).toEqual({
-        manifest: bad,
-        error: "string",
-      });
+      assert.deepEqual(
+        {
+          manifest: bad,
+          error: typeof checkManifest(bad, PAGE_URL).error,
+        },
+        {
+          manifest: bad,
+          error: "string",
+        },
+      );
     }
   });
 
@@ -470,19 +467,23 @@ describe("the GitHub App setup page", () => {
       { description: 7 },
     ]) {
       const got = checkManifest(text(probe), PAGE_URL);
-      expect({ probe, error: typeof got.error }).toEqual({
-        probe,
-        error: "string",
-      });
+      assert.deepEqual(
+        { probe, error: typeof got.error },
+        {
+          probe,
+          error: "string",
+        },
+      );
     }
     // A field of the prototype's name is a field like any other.
-    expect(
-      checkManifest(`{"__proto__":{"x":1},"name":"a"}`, PAGE_URL).error,
-    ).toMatch(/field this page does not describe/);
+    assert.match(
+      checkManifest(`{"__proto__":{"x":1},"name":"a"}`, PAGE_URL).error!,
+      /field this page does not describe/,
+    );
     // What is posted is rebuilt from the checked fields, so what it was given beyond them cannot ride along.
     const ok = checkManifest(text({ public: false }), PAGE_URL);
-    expect(ok.error).toBeUndefined();
-    expect(JSON.parse(ok.manifest!)).toEqual({
+    assert.equal(ok.error, undefined);
+    assert.deepEqual(JSON.parse(ok.manifest!), {
       name: good.name,
       url: good.url,
       redirect_url: good.redirect_url,
@@ -492,7 +493,7 @@ describe("the GitHub App setup page", () => {
       default_events: [],
       request_oauth_on_install: false,
     });
-    expect(Object.keys(JSON.parse(ok.manifest!))).toEqual([
+    assert.deepEqual(Object.keys(JSON.parse(ok.manifest!)), [
       "name",
       "url",
       "redirect_url",
@@ -509,7 +510,8 @@ describe("the GitHub App setup page", () => {
     const sort = (sets: Record<string, string>[]) =>
       sets.map((x) => JSON.stringify(Object.entries(x).sort())).sort();
     // The sets a release App of each purpose holds, and the sign-in App's with and without the members.
-    expect(sort(REPOSITORY_SETS)).toEqual(
+    assert.deepEqual(
+      sort(REPOSITORY_SETS),
       sort(
         Object.values(GITHUB_APP_PURPOSES).map(
           (p) => p.permissions as Record<string, string>,
@@ -529,17 +531,18 @@ describe("the GitHub App setup page", () => {
         ),
         gateway: { host: "gw.acme.example", imageTag: "0.3.0", ...extra },
       });
-    expect(sort(SITE_SETS)).toEqual(
+    assert.deepEqual(
+      sort(SITE_SETS),
       sort([
         signInPermissions(gateway({})),
         signInPermissions(gateway({ githubOrg: "acme" })),
       ]),
     );
-    expect(SITE_SETS).toHaveLength(2);
+    assert.equal(SITE_SETS.length, 2);
     // The sign-in App is never given Workflows (a pod's code would run with the repository's deploy secrets).
     const spec = gateway({});
     const signIn = buildManifest(spec, { redirectUrl: PAGE_URL });
-    expect(
+    assert.match(
       checkManifest(
         JSON.stringify({
           ...signIn,
@@ -549,13 +552,15 @@ describe("the GitHub App setup page", () => {
           },
         }),
         PAGE_URL,
-      ).error,
-    ).toMatch(/set of permissions/);
+      ).error!,
+      /set of permissions/,
+    );
     // Every set the engine builds passes.
-    expect(
+    assert.equal(
       checkManifest(JSON.stringify(signIn), PAGE_URL).error,
-    ).toBeUndefined();
-    expect(
+      undefined,
+    );
+    assert.equal(
       checkManifest(
         JSON.stringify(
           buildManifest(gateway({ githubOrg: "acme" }), {
@@ -564,13 +569,14 @@ describe("the GitHub App setup page", () => {
         ),
         PAGE_URL,
       ).error,
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
   it("fingerprints a key as the engine does", async () => {
     const { fingerprint } = loaded();
-    expect(await fingerprint(VECTOR_KEY)).toBe(VECTOR_FINGERPRINT);
-    expect(inboxKeyFingerprint(VECTOR_KEY)).toBe(VECTOR_FINGERPRINT);
+    assert.equal(await fingerprint(VECTOR_KEY), VECTOR_FINGERPRINT);
+    assert.equal(inboxKeyFingerprint(VECTOR_KEY), VECTOR_FINGERPRINT);
     const made = await sealingKeyFromSeed(await seedFrom("an app fingerprint"));
     for (const key of [
       made.publicKey,
@@ -579,10 +585,13 @@ describe("the GitHub App setup page", () => {
         crypto.randomBytes(32).toString("base64url"),
       ),
     ])
-      expect({ key, fp: await fingerprint(key) }).toEqual({
-        key,
-        fp: inboxKeyFingerprint(key),
-      });
+      assert.deepEqual(
+        { key, fp: await fingerprint(key) },
+        {
+          key,
+          fp: inboxKeyFingerprint(key),
+        },
+      );
   });
 
   it("shows who would own the App, and the key's fingerprint, before it posts anything", async () => {
@@ -607,12 +616,12 @@ describe("the GitHub App setup page", () => {
         dom,
         { hash: link.slice(link.indexOf("#")) },
         () => {
-          expect(dom.el("start").hidden).toBe(false);
-          expect(dom.el("owner").textContent).toMatch(shown);
-          expect(dom.el("startfp").textContent).toBe(VECTOR_FINGERPRINT);
-          expect(dom.el("err").textContent).toBe("");
-          expect(JSON.parse(dom.el("manifest").value)).toEqual(manifest);
-          expect(dom.el("go").action).toContain(VECTOR_KEY);
+          assert.equal(dom.el("start").hidden, false);
+          assert.match(dom.el("owner").textContent, shown);
+          assert.equal(dom.el("startfp").textContent, VECTOR_FINGERPRINT);
+          assert.equal(dom.el("err").textContent, "");
+          assert.deepEqual(JSON.parse(dom.el("manifest").value), manifest);
+          assert.ok(dom.el("go").action.includes(VECTOR_KEY));
         },
         () => !dom.el("start").hidden && dom.el("startfp").textContent !== "",
       );
@@ -626,9 +635,10 @@ describe("the GitHub App setup page", () => {
     const dom = fakeDom(PAGE_IDS);
     dom.el("start").hidden = true;
     await runWired(dom, { hash: link.slice(link.indexOf("#")) }, () => {
-      expect(dom.el("start").hidden).toBe(true);
-      expect(dom.el("manifest").value).toBe("");
-      expect(dom.el("err").textContent).toMatch(
+      assert.equal(dom.el("start").hidden, true);
+      assert.equal(dom.el("manifest").value, "");
+      assert.match(
+        dom.el("err").textContent,
         /field this page does not describe \(setup_url\)/,
       );
     });
@@ -647,28 +657,30 @@ describe("the GitHub App setup page", () => {
       { search: `?code=${code}&state=${keys.publicKey}` },
       async (replaced) => {
         // The code is out of the address bar at once.
-        expect(replaced).toEqual(["/app/"]);
+        assert.deepEqual(replaced, ["/app/"]);
         // The fingerprint is shown, and nothing is sealed yet: the code waits for the person.
-        expect(dom.el("verify").hidden).toBe(false);
-        expect(dom.el("fp").textContent).toBe(
+        assert.equal(dom.el("verify").hidden, false);
+        assert.equal(
+          dom.el("fp").textContent,
           inboxKeyFingerprint(keys.publicKey),
         );
-        expect(dom.el("match").disabled).toBe(false);
-        expect(dom.el("sealit").disabled).toBe(true);
+        assert.equal(dom.el("match").disabled, false);
+        assert.equal(dom.el("sealit").disabled, true);
         await dom.fire("sealit", "click");
-        expect(dom.el("sealed").value).toBe("");
-        expect(dom.el("result").hidden).toBe(true);
+        assert.equal(dom.el("sealed").value, "");
+        assert.equal(dom.el("result").hidden, true);
         // The tick enables the button, and the sealed text opens with the key the fingerprint names.
         dom.el("match").checked = true;
         await dom.fire("match", "change");
-        expect(dom.el("sealit").disabled).toBe(false);
+        assert.equal(dom.el("sealit").disabled, false);
         await dom.fire("sealit", "click");
         await settle(() => !dom.el("result").hidden);
-        expect(dom.el("result").hidden).toBe(false);
-        expect(
+        assert.equal(dom.el("result").hidden, false);
+        assert.equal(
           await open(keys.privateKey, keys.publicKey, dom.el("sealed").value),
-        ).toBe(code);
-        expect(dom.el("sealed").value).not.toContain(code);
+          code,
+        );
+        assert.ok(!dom.el("sealed").value.includes(code));
       },
       () => !dom.el("match").disabled,
     );
@@ -681,11 +693,15 @@ describe("the GitHub App setup page", () => {
       const bad = fakeDom(PAGE_IDS);
       bad.el("verify").hidden = true;
       await runWired(bad, { search }, () => {
-        expect({ search, verify: bad.el("verify").hidden }).toEqual({
-          search,
-          verify: true,
-        });
-        expect(bad.el("err").textContent).toMatch(
+        assert.deepEqual(
+          { search, verify: bad.el("verify").hidden },
+          {
+            search,
+            verify: true,
+          },
+        );
+        assert.match(
+          bad.el("err").textContent,
           /does not carry a one-time code/,
         );
       });
@@ -694,49 +710,57 @@ describe("the GitHub App setup page", () => {
 
   it("names no other host and keeps nothing", () => {
     const script = inline("script");
-    expect(script).not.toMatch(
+    assert.doesNotMatch(
+      script,
       /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|localStorage|sessionStorage|indexedDB|document\.cookie|pushState|import\s*\(|importScripts|\bWorker\b|\.submit\s*\(/,
     );
     // The one use of the history API: the code leaves the address bar, nothing else is written.
-    expect(script.match(/replaceState/g)).toHaveLength(1);
-    expect(script).toContain(
-      'history.replaceState(null, "", location.pathname);',
+    assert.equal(script.match(/replaceState/g)?.length, 1);
+    assert.ok(
+      script.includes('history.replaceState(null, "", location.pathname);'),
+      script,
     );
     // The page names no address. The one place a host is named is the check of the form target.
-    expect(page).not.toMatch(
+    assert.doesNotMatch(
+      page,
       /(?:src|href|action|srcset|poster|data)\s*=\s*["']?\s*(?:https?:)?\/\//i,
     );
-    expect(inline("style")).not.toMatch(/url\s*\(|@import/i);
-    expect(inline("bootstrap")).toMatch(
+    assert.doesNotMatch(inline("style"), /url\s*\(|@import/i);
+    assert.match(
+      inline("bootstrap"),
       /localStorage\.getItem\("clanker-theme"\)/,
     );
-    expect(inline("bootstrap")).not.toMatch(
+    assert.doesNotMatch(
+      inline("bootstrap"),
       /setItem|removeItem|sessionStorage|indexedDB|document\.cookie|fetch\s*\(/,
     );
     const meta = page.match(
       /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/,
     )![1]!;
     const withoutPolicy = page.replace(meta, "");
-    expect(withoutPolicy.match(/https?:\/\/[^\s"'<>)]+/gi) ?? []).toEqual([]);
-    expect(script.match(/github\.com/g)).toHaveLength(2);
-    expect(script).toContain(
-      'u.protocol !== "https:" || u.hostname !== "github.com"',
+    assert.deepEqual(withoutPolicy.match(/https?:\/\/[^\s"'<>)]+/gi) ?? [], []);
+    assert.equal(script.match(/github\.com/g)?.length, 2);
+    assert.ok(
+      script.includes('u.protocol !== "https:" || u.hostname !== "github.com"'),
+      script,
     );
-    expect(page).not.toMatch(
+    assert.doesNotMatch(
+      page,
       /<(?:link|iframe|img|object|embed|audio|video|source|base)\b/i,
     );
     // The only form posts, and its target is set by the script after the check; the markup names none.
-    expect(page.match(/<form\b[^>]*>/g)).toEqual([
+    assert.deepEqual(page.match(/<form\b[^>]*>/g), [
       '<form id="go" method="post" autocomplete="off">',
     ]);
-    expect(script.match(/\.action\s*=/g)).toHaveLength(1);
-    expect(script).toContain('$("go").action = target.href;');
+    assert.equal(script.match(/\.action\s*=/g)?.length, 1);
+    assert.ok(script.includes('$("go").action = target.href;'), script);
     for (const tag of page.match(/<(?:input|textarea)\b[^>]*>/g) ?? []) {
-      expect(tag).toMatch(/autocomplete="off"/);
-      expect(tag).toMatch(/autocapitalize="off"/);
-      expect(tag).toMatch(/spellcheck="false"/);
+      assert.match(tag, /autocomplete="off"/);
+      assert.match(tag, /autocapitalize="off"/);
+      assert.match(tag, /spellcheck="false"/);
     }
-    expect(inline("style")).not.toMatch(
+    assert.doesNotMatch(
+      inline("style"),
       /font-size:\s*(?:[0-9]|1[0-5])(?:\.\d+)?px/,
     );
   });
@@ -746,41 +770,47 @@ describe("the GitHub App setup page", () => {
     const meta = page.match(
       /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/,
     )?.[1];
-    expect({ where: "the page's meta tag", policy: meta, how: HOW }).toEqual({
-      where: "the page's meta tag",
-      policy: want,
-      how: HOW,
-    });
+    assert.deepEqual(
+      { where: "the page's meta tag", policy: meta, how: HOW },
+      {
+        where: "the page's meta tag",
+        policy: want,
+        how: HOW,
+      },
+    );
     for (const file of HEADERS) {
       // The rule ends at the next blank line.
       const rule = read(file)
         .split(/^\/app\/\*\s*$/m)[1]
         ?.split(/\n\s*\n/)[0];
-      expect(rule).toBeDefined();
+      assert.notEqual(rule, undefined);
       const headers = Object.fromEntries(
         [...rule!.matchAll(/^ {2}([A-Za-z-]+): (.*)$/gm)].map((m) => [
           m[1],
           m[2],
         ]),
       );
-      expect({
-        where: file,
-        policy: headers["Content-Security-Policy"],
-        how: HOW,
-      }).toEqual({
-        where: file,
-        policy: `${want}; frame-ancestors 'none'`,
-        how: HOW,
-      });
-      expect(headers["Referrer-Policy"]).toBe("no-referrer");
-      expect(headers["X-Content-Type-Options"]).toBe("nosniff");
-      expect(headers["Cache-Control"]).toBe("no-store");
+      assert.deepEqual(
+        {
+          where: file,
+          policy: headers["Content-Security-Policy"],
+          how: HOW,
+        },
+        {
+          where: file,
+          policy: `${want}; frame-ancestors 'none'`,
+          how: HOW,
+        },
+      );
+      assert.equal(headers["Referrer-Policy"], "no-referrer");
+      assert.equal(headers["X-Content-Type-Options"], "nosniff");
+      assert.equal(headers["Cache-Control"], "no-store");
       // Pages appends matching rules, so the broader rule's values are detached for this path.
-      expect(rule).toMatch(/^ {2}! Cache-Control$/m);
-      expect(rule).toMatch(/^ {2}! Referrer-Policy$/m);
+      assert.match(rule!, /^ {2}! Cache-Control$/m);
+      assert.match(rule!, /^ {2}! Referrer-Policy$/m);
     }
     // GitHub is the only host a form may post to, redirects included.
-    expect(want.match(/form-action ([^;]*)/)![1]).toBe("https://github.com");
+    assert.equal(want.match(/form-action ([^;]*)/)![1], "https://github.com");
   });
 
   it("says its words plainly, in no first person plural", () => {
@@ -795,8 +825,8 @@ describe("the GitHub App setup page", () => {
       .map((m) => m[1])
       .join(" ");
     const words = `${visible} ${meta} ${strings}`;
-    expect(words).not.toMatch(/\b(?:we|us|our|ours|we're|we'll)\b/i);
-    expect(words).not.toMatch(/[—–]/);
+    assert.doesNotMatch(words, /\b(?:we|us|our|ours|we're|we'll)\b/i);
+    assert.doesNotMatch(words, /[—–]/);
     for (const needed of [
       "setup-github-app",
       "sealed",
@@ -808,11 +838,12 @@ describe("the GitHub App setup page", () => {
       "Paste it only to your own agent or workflow.",
       "The run log of a public repository is readable by anyone",
     ]) {
-      expect(page).toContain(needed);
+      assert.ok(page.includes(needed), page);
     }
     // The claims that were not true are gone: the code does pass GitHub and the edge unsealed, and a sealed text
     // opens for whoever holds the key in the link.
-    expect(page).not.toMatch(
+    assert.doesNotMatch(
+      page,
       /never leaves this browser|safe to paste|is not a secret/i,
     );
   });

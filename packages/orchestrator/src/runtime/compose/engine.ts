@@ -52,7 +52,7 @@
  *     engine the engine installs nothing on.
  */
 
-import type { ContainerEngineId } from "../../schema/host.js";
+import type { ContainerEngineId } from "../../schema/host.ts";
 
 export type { ContainerEngineId };
 

@@ -1,4 +1,4 @@
-import type { PodContainer } from "../../pod/model.js";
+import type { PodContainer } from "../../pod/model.ts";
 
 /** The names a namespace owner resolves itself, with where each one is: the machine, and the services that joined it. */
 export function ownHosts(c: PodContainer): [name: string, at: string][] {

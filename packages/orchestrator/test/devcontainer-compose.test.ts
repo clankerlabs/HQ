@@ -1,32 +1,34 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
-import { containerPaths, podPaths } from "../src/container/layout.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { containerPaths, podPaths } from "../src/container/layout.ts";
 import {
   purgeVolumesScript,
   rejoinScript,
-} from "../src/container/lifecycle.js";
-import { parseStorage } from "../src/container/storage.js";
+} from "../src/container/host-scripts.ts";
+import { parseStorage } from "../src/container/storage.ts";
 import {
   envLines,
   loadComposeFiles,
   readCompose,
   shellWords,
-} from "../src/devcontainer/compose.js";
-import { withService } from "../src/devcontainer/ordinary.js";
-import { readDevcontainer } from "../src/devcontainer/read.js";
-import { planContainer, planPod } from "../src/plan.js";
+} from "../src/devcontainer/compose.ts";
+import { withService } from "../src/devcontainer/ordinary.ts";
+import { readDevcontainer } from "../src/devcontainer/read.ts";
+import { planContainer, planPod } from "../src/plan/plan.ts";
 import {
   buildContainerModel,
   buildPodModel,
   podFixedMemoryMib,
-} from "../src/pod/build.js";
-import type { PodModel } from "../src/pod/model.js";
-import { composeDocument } from "../src/runtime/compose/render.js";
-import { fleetCrossCheck } from "../src/validate.js";
-import { acmeHost, memberFile, podRead } from "./helpers/pod-read.js";
+} from "../src/pod/build.ts";
+import type { PodModel } from "../src/pod/model.ts";
+import { composeDocument } from "../src/runtime/compose/render.ts";
+import { fleetCrossCheck } from "../src/validate/validate.ts";
+import { acmeHost, memberFile, podRead } from "./helpers/pod-read.ts";
 
 /**
  * `dockerComposeFile`: the compose file's other services are read, and run beside the dev container in its
@@ -52,8 +54,8 @@ const read = (
 const APP = "services:\n  app: { image: python }\n";
 const only = (compose: string, more?: Record<string, string>) => {
   const r = read(compose, {}, more);
-  expect(r.errors).toEqual([]);
-  expect(r.services).toHaveLength(1);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.services.length, 1);
   return { s: r.services[0]!, warnings: r.warnings };
 };
 
@@ -74,8 +76,8 @@ volumes: { data: , conf: }
 `,
       { ".devcontainer/db.env": "# a comment\nPOSTGRES_PASSWORD='a b'\n" },
     );
-    expect(warnings).toEqual([]);
-    expect(s).toEqual({
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(s, {
       name: "db",
       image: "postgres:16",
       command: ["postgres", "-c", "max_connections = 50"],
@@ -104,14 +106,15 @@ volumes: { data: , conf: }
       {},
       { ".devcontainer/.env": "export TAG=2 # why\n" },
     );
-    expect(r.services[0]).toMatchObject({
+    assertParts(r.services[0], {
       image: "x:2",
       env: { A: "", B: "yes" },
     });
-    expect(r.warnings.join()).toMatch(/`GONE`.*it is empty/);
-    expect(
+    assert.match(r.warnings.join(), /`GONE`.*it is empty/);
+    assert.match(
       read(`${APP}  db: { image: "x:\${TAG:?say it}" }\n`).errors.join(),
-    ).toMatch(/`TAG`.*say it/);
+      /`TAG`.*say it/,
+    );
   });
 
   it("run unless a profile holds them back; `runServices` names others, and what they need comes along, first", () => {
@@ -121,18 +124,19 @@ volumes: { data: , conf: }
 `;
     const names = (over?: Record<string, unknown>) =>
       read(file, over).services.map((s) => s.name);
-    expect(names()).toEqual(["db", "web"]);
-    expect(names({ runServices: ["web"] })).toEqual(["db", "web"]);
-    expect(names({ runServices: ["admin"] })).toEqual(["admin"]);
-    expect(names({ runServices: [] })).toEqual([]);
-    expect(read(file).services[1]!.dependsOn).toEqual([
+    assert.deepEqual(names(), ["db", "web"]);
+    assert.deepEqual(names({ runServices: ["web"] }), ["db", "web"]);
+    assert.deepEqual(names({ runServices: ["admin"] }), ["admin"]);
+    assert.deepEqual(names({ runServices: [] }), []);
+    assert.deepEqual(read(file).services[1]!.dependsOn, [
       { name: "db", until: "healthy" },
     ]);
-    expect(
+    assert.match(
       read(
         `${APP}  a: { image: a, depends_on: [b] }\n  b: { image: b, depends_on: [a] }\n`,
       ).errors.join(),
-    ).toMatch(/in a circle/);
+      /in a circle/,
+    );
   });
 
   it("of several files are joined, the later over the earlier", () => {
@@ -144,21 +148,25 @@ volumes: { data: , conf: }
           "services:\n  db: { image: b, environment: [B=2], expose: ['2'] }\n",
       },
     );
-    expect(r.services[0]).toMatchObject({
+    assertParts(r.services[0], {
       image: "b",
       env: { A: "1", B: "2" },
       ports: [1, 2],
     });
+    assert.equal(r.services[0]!.ports.length, 2);
   });
 
   it("with a `build` run the image `hq devcontainer build` makes", () => {
-    expect(only(`${APP}  jobs: { build: ./jobs }\n`).s.image).toBe(
+    assert.equal(
+      only(`${APP}  jobs: { build: ./jobs }\n`).s.image,
       "built/jobs",
     );
-    expect(withService("ghcr.io/acme/notes-dev:latest", "My_Jobs")).toBe(
+    assert.equal(
+      withService("ghcr.io/acme/notes-dev:latest", "My_Jobs"),
       "ghcr.io/acme/notes-dev-my-jobs:latest",
     );
-    expect(withService("localhost:5000/dev", "jobs")).toBe(
+    assert.equal(
+      withService("localhost:5000/dev", "jobs"),
       "localhost:5000/dev-jobs",
     );
   });
@@ -169,12 +177,12 @@ volumes: { data: , conf: }
 volumes: { kept: { external: true } }
 `,
     );
-    expect(s.volumes).toEqual([{ name: "kept", target: "/d" }]);
+    assert.deepEqual(s.volumes, [{ name: "kept", target: "/d" }]);
     const said = warnings.join("\n");
-    expect(said).toMatch(/`privileged` is not granted/);
-    expect(said).toMatch(/gone\.env, which is not in the repository/);
-    expect(said).toMatch(/\.devcontainer\/init is copied into its image/);
-    expect(said).toMatch(/kept is `external`/);
+    assert.match(said, /`privileged` is not granted/);
+    assert.match(said, /gone\.env, which is not in the repository/);
+    assert.match(said, /\.devcontainer\/init is copied into its image/);
+    assert.match(said, /kept is `external`/);
   });
 
   it("come from what the file includes and extends, each path read from the file that wrote it", () => {
@@ -194,42 +202,47 @@ volumes: { kept: { external: true } }
 `,
       },
     );
-    expect(s).toMatchObject({
+    assertParts(s, {
       name: "db",
       image: "built/db",
       env: { A: "1", B: "2" },
       memoryMib: 256,
       ports: [5432],
     });
+    assert.equal(s.ports.length, 1);
     const r = read(
       `include: [../infra/db.yml]\nservices:\n  app: { image: python }\n`,
       {},
       { "infra/db.yml": 'services:\n  db: { image: "pg:${A:-${B:-16}}" }\n' },
     );
-    expect(r.services[0]!.image).toBe("pg:16");
-    expect(read(`${APP}  a: { extends: a, image: x }\n`).errors.join()).toMatch(
+    assert.equal(r.services[0]!.image, "pg:16");
+    assert.match(
+      read(`${APP}  a: { extends: a, image: x }\n`).errors.join(),
       /`a` extends itself/,
     );
   });
 
   it("two on one port, no such service, no image and a missing file are errors with the name in them", () => {
-    expect(
+    assert.match(
       read(
         `${APP}  a: { image: postgres }\n  b: { image: postgis/postgis }\n`,
       ).errors.join(),
-    ).toMatch(/`b` and `a` both listen on 5432/);
-    expect(read(APP, { service: "web" }).errors.join()).toMatch(
+      /`b` and `a` both listen on 5432/,
+    );
+    assert.match(
+      read(APP, { service: "web" }).errors.join(),
       /`service` must name.*\(app\)/,
     );
-    expect(read(`${APP}  a: {}\n`).errors.join()).toMatch(/no `image`/);
-    expect(read(APP, { dockerComposeFile: "other.yml" }).errors.join()).toMatch(
+    assert.match(read(`${APP}  a: {}\n`).errors.join(), /no `image`/);
+    assert.match(
+      read(APP, { dockerComposeFile: "other.yml" }).errors.join(),
       /\.devcontainer\/other\.yml is not in the repository/,
     );
-    expect(read("services: [").errors.join()).toMatch(/not valid YAML/);
+    assert.match(read("services: [").errors.join(), /not valid YAML/);
   });
 
   it("words and env files are read as the tools that own them read them", () => {
-    expect(shellWords(`a "b c" d\\ e 'f"g' h"i j"k ""`)).toEqual([
+    assert.deepEqual(shellWords(`a "b c" d\\ e 'f"g' h"i j"k ""`), [
       "a",
       "b c",
       "d e",
@@ -237,11 +250,14 @@ volumes: { kept: { external: true } }
       "hi jk",
       "",
     ]);
-    expect(envLines("A=1\n#B=2\n C = 'x # y' # z\nnot a line\nD=\n")).toEqual({
-      A: "1",
-      C: "x # y",
-      D: "",
-    });
+    assert.deepEqual(
+      envLines("A=1\n#B=2\n C = 'x # y' # z\nnot a line\nD=\n"),
+      {
+        A: "1",
+        C: "x # y",
+        D: "",
+      },
+    );
   });
 });
 
@@ -261,20 +277,21 @@ describe("the files it reads", () => {
       asked.push(p);
       return inRepo[p] ?? null;
     });
-    expect(asked.sort()).toEqual([".env", "compose.yml", "conf/db.env"]);
-    expect(files!.get(".env")).toBeNull();
-    await expect(
-      loadComposeFiles('{ "image": "x" }', FILE, async () => null),
-    ).resolves.toBeUndefined();
+    assert.deepEqual(asked.sort(), [".env", "compose.yml", "conf/db.env"]);
+    assert.equal(files!.get(".env"), null);
+    assert.equal(
+      await loadComposeFiles('{ "image": "x" }', FILE, async () => null),
+      undefined,
+    );
   });
 
   it("of a folder of this machine are read from it", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-compose-"));
+    const dir = tempDir("hq-compose-");
     fs.mkdirSync(path.join(dir, "conf"));
     for (const [p, t] of Object.entries(inRepo))
       fs.writeFileSync(path.join(dir, p), t);
     const files = (await loadComposeFiles(text, path.join(dir, FILE)))!;
-    expect(files.get(path.join(dir, "conf/db.env"))).toBe("A=1\n");
+    assert.equal(files.get(path.join(dir, "conf/db.env")), "A=1\n");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -310,24 +327,34 @@ describe("the dev-container file around it", () => {
   it("has the app's environment and ports from the compose file, and the other services beside it", () => {
     const r = file();
     if (!r.ok) throw new Error(r.errors.join("\n"));
-    expect(r.manifest.env.static).toMatchObject({
+    assertParts(r.manifest.env.static, {
       DATABASE_URL: "postgresql://db:5432/notes",
     });
-    expect(Object.values(r.manifest.ports).map((p) => p.port)).toEqual([8000]);
-    expect(r.manifest.services.compose!.map((s) => [s.name, s.image])).toEqual([
-      ["db", "postgres:16-alpine"],
-      ["jobs", "ghcr.io/acme/notes-dev-jobs:latest"],
-    ]);
+    assert.deepEqual(
+      Object.values(r.manifest.ports).map((p) => p.port),
+      [8000],
+    );
+    assert.deepEqual(
+      r.manifest.services.compose!.map((s) => [s.name, s.image]),
+      [
+        ["db", "postgres:16-alpine"],
+        ["jobs", "ghcr.io/acme/notes-dev-jobs:latest"],
+      ],
+    );
   });
 
   it("keeps `db:5432` for the service, and refuses a built-in service on the same port", () => {
     const r = file({ forwardPorts: [3000, "db:5432"] });
     if (!r.ok) throw new Error(r.errors.join("\n"));
-    expect(Object.values(r.manifest.ports).map((p) => p.port)).toEqual([3000]);
+    assert.deepEqual(
+      Object.values(r.manifest.ports).map((p) => p.port),
+      [3000],
+    );
     const clash = file({
       customizations: { orchestrator: { services: { postgres: {} } } },
     });
-    expect(clash.ok ? "" : clash.errors.join()).toMatch(
+    assert.match(
+      clash.ok ? "" : clash.errors.join(),
       /`db` and `customizations\.orchestrator\.services\.postgres` both listen on 5432/,
     );
   });
@@ -344,7 +371,7 @@ describe("where there is no pod", () => {
         noImage: true,
       },
     );
-    expect(r.ok && r.warnings.join()).toMatch(/run in a pod, not here/);
+    assert.match(r.ok ? r.warnings.join() : "", /run in a pod, not here/);
   });
 });
 
@@ -385,24 +412,28 @@ describe("the pod that runs it", () => {
       containerDir: containerPaths(spec, plan.project).dir,
       reservedNames: [],
     });
-    expect(services(model).map((c) => [c.name, c.network])).toEqual([
-      ["svc-db", { mode: "join", owner: "app" }],
-      ["svc-jobs", { mode: "join", owner: "app" }],
-    ]);
-    expect(model.containers[0]!.loopbackNames).toEqual(["db", "jobs"]);
-    expect(services(model)[1]!.dependsOn).toEqual([
+    assert.deepEqual(
+      services(model).map((c) => [c.name, c.network]),
+      [
+        ["svc-db", { mode: "join", owner: "app" }],
+        ["svc-jobs", { mode: "join", owner: "app" }],
+      ],
+    );
+    assert.deepEqual(model.containers[0]!.loopbackNames, ["db", "jobs"]);
+    assert.deepEqual(services(model)[1]!.dependsOn, [
       { name: "svc-db", until: "started" },
     ]);
-    expect(model.volumes).toContain("svc_data");
+    assert.ok(model.volumes.includes("svc_data"));
     // Every volume a purge deletes is one the plan lists.
-    expect(plan.volumes).toEqual(expect.arrayContaining([...model.volumes]));
+    for (const x of model.volumes) assert.ok(plan.volumes.includes(x), x);
     const doc = composeDocument(model) as Doc;
-    expect(doc.services.app!.extra_hosts).toEqual([
+    assert.deepEqual(doc.services.app!.extra_hosts, [
       "db:127.0.0.1",
       "jobs:127.0.0.1",
     ]);
-    expect(doc.services["svc-db"]!.network_mode).toBe("service:app");
-    expect(podFixedMemoryMib([manifest], false)).toBe(
+    assert.equal(doc.services["svc-db"]!.network_mode, "service:app");
+    assert.equal(
+      podFixedMemoryMib([manifest], false),
       podFixedMemoryMib([{ services: {} }], false) + 2048,
     );
   });
@@ -431,14 +462,18 @@ describe("the pod that runs it", () => {
   it("in a pod of several, they join the shared network and carry the member's name; an isolated member keeps its own", () => {
     const { planned, model } = pod([entry("notes", 8000)]);
     const svc = planned.members[0]!.service;
-    expect(services(model).map((c) => [c.name, c.network])).toEqual([
-      [`${svc}-svc-db`, { mode: "join", owner: "net" }],
-      [`${svc}-svc-jobs`, { mode: "join", owner: "net" }],
-    ]);
-    expect(
+    assert.deepEqual(
+      services(model).map((c) => [c.name, c.network]),
+      [
+        [`${svc}-svc-db`, { mode: "join", owner: "net" }],
+        [`${svc}-svc-jobs`, { mode: "join", owner: "net" }],
+      ],
+    );
+    assert.deepEqual(
       model.containers.find((c) => c.name === "net")!.loopbackNames,
-    ).toEqual(["db", "jobs"]);
-    expect(planned.volumes).toContain(`${svc}-svc_data`);
+      ["db", "jobs"],
+    );
+    assert.ok(planned.volumes.includes(`${svc}-svc_data`));
 
     const apart = pod([
       entry("shop", 8001),
@@ -448,10 +483,11 @@ describe("the pod that runs it", () => {
       (m) => m.slug === "acme/notes",
     )!.service;
     const owner = apart.model.containers.find((c) => c.name === own)!;
-    expect(owner.loopbackNames).toEqual(["db", "jobs"]);
-    expect(
+    assert.deepEqual(owner.loopbackNames, ["db", "jobs"]);
+    assert.deepEqual(
       services(apart.model).map((c) => (c.network as { owner: string }).owner),
-    ).toEqual(["net", "net", own, own]);
+      ["net", "net", own, own],
+    );
   });
 
   it("two members whose services listen on one port are refused, unless one is isolated", () => {
@@ -462,16 +498,17 @@ describe("the pod that runs it", () => {
         }),
         [],
       ).join("\n");
-    expect(check()).toMatch(
+    assert.match(
+      check(),
       /acme\/shop: a service of its compose file listens on 5432, which acme\/notes uses too/,
     );
-    expect(check({ isolated: true })).not.toMatch(/listens on 5432/);
+    assert.doesNotMatch(check({ isolated: true }), /listens on 5432/);
   });
 });
 
 describe("removing it", () => {
   it("a purge after a teardown takes the volumes that were kept, and leaves a shared cache", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-purge-"));
+    const dir = tempDir("hq-purge-");
     fs.writeFileSync(
       path.join(dir, "docker"),
       `#!/bin/sh
@@ -487,7 +524,7 @@ esac
       env: { PATH: `${dir}:${process.env.PATH}` },
     });
     fs.rmSync(dir, { recursive: true, force: true });
-    expect(r.stdout.trim().split("\n")).toEqual([
+    assert.deepEqual(r.stdout.trim().split("\n"), [
       "removed volume me-notes_repo-data",
       "removed volume me-notes_svc_data",
     ]);
@@ -498,7 +535,7 @@ esac
       "storage=p_web-repo-data\nstorage=p_web-svc_data\nstorage=p_web-svc-x-svc_d-b\nstorage-done=1\n",
       "p",
     );
-    expect(Object.fromEntries(held)).toEqual({
+    assert.deepEqual(Object.fromEntries(held), {
       web: ["p_web-repo-data", "p_web-svc_data"],
       "web-svc-x": ["p_web-svc-x-svc_d-b"],
     });
@@ -510,7 +547,7 @@ const jqIt = hasJq ? it : it.skip;
 
 describe("starting them", () => {
   const ENTRYPOINT = path.join(
-    __dirname,
+    import.meta.dirname,
     "..",
     "..",
     "..",
@@ -524,7 +561,7 @@ describe("starting them", () => {
       const server = net.createServer((s) => s.end());
       await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
       const port = (server.address() as net.AddressInfo).port;
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-wait-"));
+      const dir = tempDir("hq-wait-");
       const manifest = path.join(dir, "manifest.json");
       fs.writeFileSync(
         manifest,
@@ -552,16 +589,17 @@ describe("starting them", () => {
       );
       server.close();
       fs.rmSync(dir, { recursive: true, force: true });
-      expect(r.stdout).toContain("rc=0");
-      expect(r.stdout + r.stderr).toMatch(
+      assert.ok(r.stdout.includes("rc=0"), r.stdout);
+      assert.match(
+        r.stdout + r.stderr,
         /the service gone does not answer on 1 yet/,
       );
-      expect(r.stdout + r.stderr).not.toMatch(/the service up/);
+      assert.doesNotMatch(r.stdout + r.stderr, /the service up/);
     },
   );
 
   it("a container left in the network of a stopped owner is started again, and only that one", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hq-rejoin-"));
+    const dir = tempDir("hq-rejoin-");
     fs.writeFileSync(
       path.join(dir, "docker"),
       `#!/bin/sh
@@ -578,7 +616,10 @@ esac
       env: { PATH: `${dir}:${process.env.PATH}` },
     });
     fs.rmSync(dir, { recursive: true, force: true });
-    expect(r.stderr).toBe("restarted old\n");
-    expect(r.stdout).toContain("old joins the network of app again");
+    assert.equal(r.stderr, "restarted old\n");
+    assert.ok(
+      r.stdout.includes("old joins the network of app again"),
+      r.stdout,
+    );
   });
 });

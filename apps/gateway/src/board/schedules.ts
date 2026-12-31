@@ -1,6 +1,7 @@
 // Scheduled messages: a row per schedule in `board_schedules`, its next send timed on the board's
 // alarm. A send posts as the schedule's creator through board() (so the middleware sees it as any
 // post), under an id derived from the schedule and the send, so one that lands twice posts once.
+import { messageOf as errorMessage } from "@clankerlabs/common/core/values";
 import {
   type Board,
   type BoardBinding,
@@ -12,7 +13,6 @@ import {
 } from "@vercel/board";
 import type { Access, Known } from "@vercel/board/access";
 import { transition } from "@clankerlabs/common/core/lifecycle";
-import { messageOf as errorMessage } from "../shared/http.ts";
 import { nextTime, type Repeat } from "./automations.ts";
 import type { TokenReference } from "./caller.ts";
 import {
@@ -121,9 +121,9 @@ export const knownOf = ({ id, kind, handle, facts, scope }: Known): Known => ({
   ...(scope !== undefined ? { scope } : {}),
 });
 
-/** A schedule's id as a client may write it: `s12`, `12`, or the `ss12` an older client adds to what it was given. */
+/** A schedule's id as a client may write it: `s12` or `12`. */
 export function scheduleAt(value: string): number {
-  const bare = value.replace(/^s{1,2}/, "");
+  const bare = value.replace(/^s/, "");
   const index = indexOf(bare);
   if (index === null || index === 0)
     throw notFound(`schedule not found: s${bare}`, "schedule_not_found");

@@ -1,63 +1,53 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { filesUnder } from "@clankerlabs/common/testing";
 import * as pulumi from "@pulumi/pulumi";
-import {
-  installMocks,
-  runProgram,
-  resolve,
-} from "./helpers/host-pulumi-mock.js";
+import { resolve, runProgram } from "./helpers/pulumi-monitor.ts";
+import { installMocks } from "./helpers/host-pulumi-mock.ts";
 import {
   freshSpec,
   LEAK_CANARIES,
   loadSpec,
   REPO_ROOT,
   TEST_SECRETS,
-} from "./helpers/specs.js";
-import { buildHostProgram, OUTPUT_ALLOW_LIST } from "../src/program.js";
-import { HostSpecSchema } from "../src/schema/host.js";
+} from "./helpers/specs.ts";
+import { buildHostProgram, OUTPUT_ALLOW_LIST } from "../src/host/program.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
 
 /**
  * NO SECRET OUTPUTS. A program that exports `pulumi.secret(...)` outputs lets
  * a workflow `stack output --show-secrets` its way to every credential;
- * `hostref.ts`'s `stack:` form reads `hostSpec` WITHOUT `--show-secrets`
+ * `host-ref.ts`'s `stack:` form reads `hostSpec` WITHOUT `--show-secrets`
  * precisely because this program guarantees there is nothing secret to show. Three checks:
  * the source never calls `pulumi.secret(` on an output, the output KEYS are
  * exactly the allow-list, and no output VALUE is secret or contains a
  * resolved secret.
  */
-const SRC = path.join(__dirname, "..", "src");
+const SRC = path.join(import.meta.dirname, "..", "src");
 /** The example spec every copy carries: a host with a `gateway:` block, whose zone id is resolved on the runner. */
 const EXAMPLE = path.join(REPO_ROOT, "examples", ".hq", "hosts", "acme.yml");
 const ZONES = { "dev.example.com": "zone-dev-example-com" };
 
-function walk(dir: string): string[] {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) =>
-      e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)],
-    );
-}
-
 describe("no secret outputs", () => {
-  beforeAll(() => installMocks());
+  before(() => installMocks());
 
   it("the allow-list is exactly serverIp, tunnelId, tailscaleHostname, hostSpec", () => {
-    expect([...OUTPUT_ALLOW_LIST]).toEqual([
-      "serverIp",
-      "tunnelId",
-      "tailscaleHostname",
-      "hostSpec",
-    ]);
+    assert.deepEqual(
+      [...OUTPUT_ALLOW_LIST],
+      ["serverIp", "tunnelId", "tailscaleHostname", "hostSpec"],
+    );
   });
 
   it("program.ts never wraps an output in pulumi.secret(", () => {
-    const text = fs.readFileSync(path.join(SRC, "program.ts"), "utf8");
+    const text = fs.readFileSync(path.join(SRC, "host", "program.ts"), "utf8");
     // Comments may mention it (they explain the rule); code may not.
     const code = text
       .split("\n")
       .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
       .join("\n");
-    expect(code).not.toMatch(/pulumi\.secret\(/);
+    assert.doesNotMatch(code, /pulumi\.secret\(/);
   });
 
   it("the ONLY pulumi.secret( in the providers is the fresh tunnel secret input, never an export", () => {
@@ -70,7 +60,7 @@ describe("no secret outputs", () => {
       .filter((e) => !framework.has(e.name))
       .flatMap((e) =>
         e.isDirectory()
-          ? walk(path.join(SRC, e.name))
+          ? filesUnder(path.join(SRC, e.name))
           : [path.join(SRC, e.name)],
       );
     for (const f of hostFiles) {
@@ -79,7 +69,7 @@ describe("no secret outputs", () => {
           hits.push({ file: path.relative(SRC, f), line: l.trim() });
       }
     }
-    expect(hits).toEqual([
+    assert.deepEqual(hits, [
       {
         file: "providers/ingress/cloudflare-tunnel.ts",
         line: "const tunnelSecret = pulumi.secret(secret.base64);",
@@ -103,12 +93,11 @@ describe("no secret outputs", () => {
     ]);
   });
 
-  it.each([
+  for (const [label, spec] of [
     ["example", () => loadSpec(EXAMPLE)],
     ["fresh", () => freshSpec()],
-  ])(
-    "%s host: output keys ⊆ allow-list and no value is secret or leaks a credential",
-    async (_label, spec) => {
+  ] as const)
+    it(`${label} host: output keys ⊆ allow-list and no value is secret or leaks a credential`, async () => {
       const { outputs } = await runProgram(
         buildHostProgram({
           spec: spec(),
@@ -117,22 +106,25 @@ describe("no secret outputs", () => {
         }),
       );
       for (const key of Object.keys(outputs))
-        expect(OUTPUT_ALLOW_LIST).toContain(key);
+        assert.ok((OUTPUT_ALLOW_LIST as readonly string[]).includes(key));
       for (const [key, value] of Object.entries(outputs)) {
         if (value === undefined) continue;
         if (pulumi.Output.isInstance(value)) {
-          expect({ key, secret: await pulumi.isSecret(value) }).toEqual({
-            key,
-            secret: false,
-          });
+          assert.deepEqual(
+            { key, secret: await pulumi.isSecret(value) },
+            {
+              key,
+              secret: false,
+            },
+          );
         }
         const text = JSON.stringify(
           await resolve(value as pulumi.Input<unknown>),
         );
-        for (const canary of LEAK_CANARIES) expect(text).not.toContain(canary);
+        for (const canary of LEAK_CANARIES)
+          assert.ok(!text.includes(canary), text);
       }
-    },
-  );
+    });
 
   it("hostSpec round-trips through the host schema and holds only secret:NAME references", async () => {
     const { outputs } = await runProgram(
@@ -143,7 +135,7 @@ describe("no secret outputs", () => {
       }),
     );
     const spec = await resolve(outputs.hostSpec as pulumi.Input<unknown>);
-    expect(HostSpecSchema.safeParse(spec).success).toBe(true);
-    expect(JSON.stringify(spec)).toMatch(/secret:hetznerToken/);
+    assert.equal(HostSpecSchema.safeParse(spec).success, true);
+    assert.match(JSON.stringify(spec), /secret:hetznerToken/);
   });
 });

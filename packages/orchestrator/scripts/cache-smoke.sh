@@ -21,11 +21,14 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="${1:-$(mktemp -d)}"
 mkdir -p "$work"
-(cd "$here/.." && pnpm exec tsx scripts/render-cache-smoke.ts "$work")
+(cd "$here/.." && node scripts/render-cache-smoke.ts "$work")
 # shellcheck disable=SC1091
 . "$work/plan.env"
 
-fail() { echo "cache-smoke: FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "cache-smoke: FAIL: $*" >&2
+  exit 1
+}
 compose() { docker compose -p "cache-smoke-$1" -f "$work/$1/compose.json" "${@:2}"; }
 cleanup() {
   for u in alice bob; do compose "$u" down -v --remove-orphans >/dev/null 2>&1 || true; done
@@ -35,7 +38,11 @@ trap cleanup EXIT
 cleanup
 
 for img in $(jq -r '.services[].image' "$work/alice/compose.json" | sort -u); do
-  for attempt in 1 2 3 4; do docker pull --quiet "$img" >/dev/null && break; [ "$attempt" = 4 ] && exit 1; sleep $((attempt * 15)); done
+  for attempt in 1 2 3 4; do
+    docker pull --quiet "$img" >/dev/null && break
+    [ "$attempt" = 4 ] && exit 1
+    sleep $((attempt * 15))
+  done
 done
 
 # 1. one volume per repository, manager, architecture and lockfile, whoever holds the pod.
@@ -46,7 +53,10 @@ done
 [ "$(docker volume ls -q --filter "label=$CACHE_LABEL=1" | grep -c -e "^$PNPM_VOLUME\$" -e "^$UV_VOLUME\$")" = 2 ] || fail "the volumes are not there"
 
 install() { # user service
-  compose "$1" run --rm --no-deps "$2" >"$work/$1/$2.run.log" 2>&1 || { cat "$work/$1/$2.run.log"; fail "$1's $2 install failed"; }
+  compose "$1" run --rm --no-deps "$2" >"$work/$1/$2.run.log" 2>&1 || {
+    cat "$work/$1/$2.run.log"
+    fail "$1's $2 install failed"
+  }
 }
 for u in alice bob; do
   install "$u" pnpm
@@ -59,7 +69,8 @@ progress() { grep -E '^Progress: resolved [0-9]+, reused [0-9]+, downloaded [0-9
 field() { sed -nE "s/.* $2 ([0-9]+),.*/\1/p" <<<"$1"; }
 
 # 2. the second pod installs from what the first downloaded.
-pa="$(progress alice)"; pb="$(progress bob)"
+pa="$(progress alice)"
+pb="$(progress bob)"
 [ -n "$pa" ] && [ -n "$pb" ] || fail "no pnpm progress line (alice: '$pa', bob: '$pb')"
 [ "$(field "$pa" downloaded)" -gt 0 ] || fail "alice's pnpm install downloaded nothing: $pa"
 [ "$(field "$pb" downloaded)" = 0 ] || fail "bob's pnpm install downloaded packages: $pb"
@@ -85,7 +96,8 @@ for u in alice bob; do
   if grep -q 'Failed to hardlink' "$work/$u/out/uv.log"; then fail "$u's uv install warned about hard links"; fi
 done
 grep -q "^UV_LINK_MODE='copy'\$" "$work/alice/env" || fail "the env file does not set UV_LINK_MODE"
-cp "$work/alice/out/uv.ms" "$work/alice/out/uv-first.ms"; cp "$work/alice/out/uv.log" "$work/alice/out/uv-first.log"
+cp "$work/alice/out/uv.ms" "$work/alice/out/uv-first.ms"
+cp "$work/alice/out/uv.log" "$work/alice/out/uv-first.log"
 grep -v '^UV_LINK_MODE=' "$work/alice/env" >"$work/alice/env.nolink"
 cp "$work/alice/env.nolink" "$work/alice/env"
 install alice uv

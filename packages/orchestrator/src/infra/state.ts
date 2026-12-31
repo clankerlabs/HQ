@@ -2,26 +2,26 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { HostSpec } from "../schema/host.js";
-import type { EngineState, StateBackend } from "../providers/state/types.js";
+import type { HostSpec } from "../schema/host.ts";
+import type { EngineState, StateBackend } from "../providers/state/types.ts";
 import {
   cloudflareObjects,
   folderObjects,
   s3Objects,
   type StateObjects,
-} from "../providers/state/objects.js";
+} from "../providers/state/objects.ts";
 import {
   r2CredentialFromToken,
   type R2Credential,
-} from "../providers/resources/r2-credentials.js";
-import { STATE_BUCKET } from "./outputs-store.js";
-import { privateBase, privateFolder } from "./workdir.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
+} from "../providers/resources/r2-credentials.ts";
+import { STATE_BUCKET } from "./outputs-store.ts";
+import { privateBase, privateFolder } from "./workdir.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
 import {
   oidcSession,
   oidcSessionHeld,
   type OidcSettings,
-} from "../providers/state/aws-oidc.js";
+} from "../providers/state/aws-oidc.ts";
 
 /** The environment variable the runner's ONE GitHub secret reaches the engine as. */
 export const STATE_TOKEN_ENV = "REPLICATOR_STATE_TOKEN";
@@ -83,12 +83,22 @@ export class CloudflareState implements StateBackend {
   readonly stackName: string;
   readonly backendUrl: string;
 
+  readonly app: string;
+  readonly stage: string;
+  readonly accountId: string;
+  private readonly processEnv: NodeJS.ProcessEnv;
+
   constructor(
-    readonly app: string,
-    readonly stage: string,
-    readonly accountId: string,
-    private readonly processEnv: NodeJS.ProcessEnv,
+    app: string,
+    stage: string,
+    accountId: string,
+    processEnv: NodeJS.ProcessEnv,
   ) {
+    this.app = app;
+    this.stage = stage;
+    this.accountId = accountId;
+    this.processEnv = processEnv;
+
     this.stackName = `${app}/${stage}`;
     this.backendUrl = `r2://${accountId}/${STATE_BUCKET}`;
   }
@@ -186,12 +196,20 @@ class FolderState implements StateBackend {
   readonly backendUrl: string;
   readonly root: string;
 
+  readonly app: string;
+  readonly stage: string;
+  readonly backend: "file" | "ephemeral";
+
   constructor(
-    readonly app: string,
-    readonly stage: string,
-    readonly backend: "file" | "ephemeral",
+    app: string,
+    stage: string,
+    backend: "file" | "ephemeral",
     processEnv: NodeJS.ProcessEnv,
   ) {
+    this.app = app;
+    this.stage = stage;
+    this.backend = backend;
+
     this.stackName = `${app}/${stage}`;
     this.root = folderStateRoot(backend, processEnv);
     this.backendUrl = pathToFileURL(this.root).href;
@@ -255,10 +273,11 @@ class S3State implements StateBackend {
   readonly bucket: string;
   private readonly oidc: OidcSettings | undefined;
 
-  constructor(
-    spec: HostSpec,
-    private readonly processEnv: NodeJS.ProcessEnv = {},
-  ) {
+  private readonly processEnv: NodeJS.ProcessEnv;
+
+  constructor(spec: HostSpec, processEnv: NodeJS.ProcessEnv = {}) {
+    this.processEnv = processEnv;
+
     const region = spec.state.region;
     if (!region) throw new Error("S3State needs `state.region`");
     const bucket = spec.state.bucket;

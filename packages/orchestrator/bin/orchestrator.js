@@ -1,19 +1,22 @@
 #!/usr/bin/env node
-// `orchestrator` entrypoint: registers tsx and runs the TypeScript sources as they are, which is
-// how the composite action runs it (`pnpm install --frozen-lockfile` in packages/orchestrator, no
-// build step). tsx is therefore a runtime dependency, not a dev one.
-"use strict";
-const path = require("node:path");
-const { egressRestart } = require("./standard-egress.js");
+// Starts the engine (src/cli.ts). Plain JavaScript, so that a Node too old to run TypeScript can still say so.
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 18)) {
+  console.error(
+    `error: the orchestrator needs Node 22.18 or newer, and this is ${process.version}`,
+  );
+  process.exit(1);
+}
+const { egressRestart } = await import("../src/shared/standard-egress.ts");
 
 const restart = egressRestart(process.env);
 if (restart) {
-  // Started once more, reading the proxy and the CA (standard-egress.js); signals reach it, and
+  // Started once more, reading the proxy and the CA (standard-egress.ts); signals reach it, and
   // its exit is this process's.
-  const { spawn } = require("node:child_process");
+  const { spawn } = await import("node:child_process");
   const child = spawn(
     process.execPath,
-    [...process.execArgv, __filename, ...process.argv.slice(2)],
+    [...process.execArgv, import.meta.filename, ...process.argv.slice(2)],
     { stdio: "inherit", env: { ...process.env, ...restart } },
   );
   const forward = (signal) => () => child.kill(signal);
@@ -25,8 +28,6 @@ if (restart) {
     } else process.exit(code ?? 1);
   });
 } else {
-  require("tsx/cjs");
-  // `require.main` is THIS file, so cli.ts's own `require.main === module` guard does not fire:
-  // call main() explicitly.
-  require(path.join(__dirname, "..", "src", "cli.ts")).main();
+  const { main } = await import("../src/cli.ts");
+  main();
 }

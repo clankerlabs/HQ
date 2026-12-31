@@ -18,6 +18,10 @@ dns:
   zones: [acme.example]
 access:
   provider: tailscale
+image:
+  namespace: ghcr.io/clankerlabs
+  signedBy: acme/hq@main
+
 secrets:
   provider: orchestrator
 state:

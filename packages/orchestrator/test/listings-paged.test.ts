@@ -1,6 +1,9 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { filesUnder } from "@clankerlabs/common/testing";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * The audit behind the sync at sixty pods: every listing the engine reads either
@@ -17,33 +20,26 @@ import { REPO_ROOT } from "./helpers/specs.js";
  */
 const SRC = path.join(REPO_ROOT, "packages/orchestrator/src");
 
-function sources(dir: string): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const p = path.join(dir, e.name);
-    return e.isDirectory() ? sources(p) : p.endsWith(".ts") ? [p] : [];
-  });
-}
-
 const read = (file: string) => fs.readFileSync(file, "utf8");
 
 describe("every listing is by name or paged to its end", () => {
-  const files = sources(SRC);
+  const files = filesUnder(SRC, /\.ts$/);
 
   it("a DNS record is read by its exact name, never listed", () => {
     const reads = files.flatMap((f) =>
       [...read(f).matchAll(/dns_records\?([a-z_]+)=/g)].map((m) => [f, m[1]]),
     );
-    expect(reads.length).toBeGreaterThan(0);
+    assert.ok(reads.length > 0);
     for (const [f, param] of reads)
-      expect([path.relative(SRC, f!), param]).toEqual([
-        path.relative(SRC, f!),
-        "name",
-      ]);
+      assert.deepEqual(
+        [path.relative(SRC, f!), param],
+        [path.relative(SRC, f!), "name"],
+      );
   });
 
   it("a request for `per_page` sits in a file that goes on to the next page", () => {
     const paged = files.filter((f) => /per_page/.test(read(f)));
-    expect(paged.map((f) => path.relative(SRC, f)).sort()).toEqual([
+    assert.deepEqual(paged.map((f) => path.relative(SRC, f)).sort(), [
       "ci/audit.ts",
       "fleet/discover.ts",
       "fleet/team-membership.ts",
@@ -52,7 +48,7 @@ describe("every listing is by name or paged to its end", () => {
       "providers/state/objects.ts",
     ]);
     for (const f of paged)
-      expect(read(f)).toMatch(/page|cursor|continuation|marker|offset/i);
+      assert.match(read(f), /page|cursor|continuation|marker|offset/i);
   });
 
   it("organisation membership is a lookup of one login, not a list of the organisation", () => {
@@ -60,6 +56,6 @@ describe("every listing is by name or paged to its end", () => {
     // `fleet/team-membership.ts`): placement by team needs the whole team and its people are not
     // known beforehand. The organisation's own list (`/orgs/<org>/members`) stays banned.
     for (const f of files)
-      expect(read(f)).not.toMatch(/\/orgs\/[^`/]*\/members\?/);
+      assert.doesNotMatch(read(f), /\/orgs\/[^`/]*\/members\?/);
   });
 });

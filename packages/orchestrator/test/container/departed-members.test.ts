@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "@jest/globals";
-import { departedMembersScript } from "../../src/container/fleet-sync.js";
-import { podTeardownScript } from "../../src/container/lifecycle.js";
-import { podPaths } from "../../src/container/layout.js";
-import type { HostSpec } from "../../src/schema/host.js";
+
+import { departedMembersScript } from "../../src/container/fleet-sync.ts";
+import { podTeardownScript } from "../../src/container/pod-teardown.ts";
+import { podPaths } from "../../src/container/layout.ts";
+import type { HostSpec } from "../../src/schema/host.ts";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * The files and volumes of a member that left a pod go on the host under the pod's flock. The sweep is
@@ -23,7 +25,7 @@ function runOnFakeHost(
   members: Record<string, { preserveVolumes: boolean }>,
   script: (root: string) => string,
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "departed-"));
+  const dir = tempDir("departed-");
   try {
     const root = path.join(dir, "factory");
     const live = path.join(root, "containers", "dev-alice");
@@ -81,11 +83,14 @@ describe("departedMembersScript, executed", () => {
           keep: ["web"],
         }),
     );
-    expect(r.status).toBe(0);
-    expect(r.left).toEqual(["_egress", "routes", "web"]);
-    expect(r.routes).toEqual(["web.yml"]);
-    expect(r.docker).toContain("volume rm dev-alice_gone-repo-data");
-    expect(r.docker).not.toContain("dev-alice_web-");
+    assert.equal(r.status, 0);
+    assert.deepEqual(r.left, ["_egress", "routes", "web"]);
+    assert.deepEqual(r.routes, ["web.yml"]);
+    assert.ok(
+      r.docker.includes("volume rm dev-alice_gone-repo-data"),
+      r.docker,
+    );
+    assert.ok(!r.docker.includes("dev-alice_web-"), r.docker);
   });
 
   it("finishes a cleanup an earlier run did not: a member directory the pod no longer holds goes from what the host has", () => {
@@ -104,11 +109,14 @@ describe("departedMembersScript, executed", () => {
           keep: ["web"],
         }),
     );
-    expect(r.status).toBe(0);
-    expect(r.left).toEqual(["_egress", "routes", "web"]);
-    expect(r.routes).toEqual(["web.yml"]);
-    expect(r.docker).toContain("volume rm dev-alice_left-repo-data");
-    expect(r.docker).not.toContain("dev-alice_kept-");
+    assert.equal(r.status, 0);
+    assert.deepEqual(r.left, ["_egress", "routes", "web"]);
+    assert.deepEqual(r.routes, ["web.yml"]);
+    assert.ok(
+      r.docker.includes("volume rm dev-alice_left-repo-data"),
+      r.docker,
+    );
+    assert.ok(!r.docker.includes("dev-alice_kept-"), r.docker);
   });
 
   it("never sweeps without knowing the members that stay", () => {
@@ -120,8 +128,8 @@ describe("departedMembersScript, executed", () => {
         keep: [],
       }),
     );
-    expect(r.left).toEqual(["_egress", "routes", "web"]);
-    expect(r.docker).toBe("");
+    assert.deepEqual(r.left, ["_egress", "routes", "web"]);
+    assert.equal(r.docker, "");
   });
 });
 
@@ -138,8 +146,8 @@ describe("podTeardownScript, executed", () => {
           hostnames: [],
         }),
     );
-    expect(r.status).toBe(0);
-    expect(r.docker).toContain("volume rm dev-alice_api-repo-data");
-    expect(r.docker).not.toContain("dev-alice_web-");
+    assert.equal(r.status, 0);
+    assert.ok(r.docker.includes("volume rm dev-alice_api-repo-data"), r.docker);
+    assert.ok(!r.docker.includes("dev-alice_web-"), r.docker);
   });
 });

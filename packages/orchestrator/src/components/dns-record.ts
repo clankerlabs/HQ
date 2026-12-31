@@ -1,7 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { recordComment } from "../tags.js";
-import { withPriorType } from "./prior-type.js";
+import { recordComment } from "../app/tags.ts";
 
 export interface DnsRecordArgs {
   zoneId: pulumi.Input<string>;
@@ -27,12 +26,7 @@ export class DnsRecord extends pulumi.ComponentResource {
     args: DnsRecordArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:DnsRecord",
-      name,
-      {},
-      withPriorType("DnsRecord", opts),
-    );
+    super("orchestrator:index:DnsRecord", name, {}, opts);
     const proxied = args.proxied ?? args.type !== "TXT";
     this.record = new cloudflare.DnsRecord(
       `${name}-record`,

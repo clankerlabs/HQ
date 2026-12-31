@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../../src/cli.js";
-import { containerFake, FIXTURES, findScript } from "./helpers.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../../src/cli.ts";
+import { containerFake, FIXTURES, findScript } from "./helpers.ts";
 
 function io(env: NodeJS.ProcessEnv = {}) {
   const out: string[] = [];
@@ -17,26 +19,27 @@ describe("orchestrator container rejects the retired repo YAML format", () => {
     const { io: i, err } = io();
     i.containerDeps = f.deps;
     const obsolete = path.join(
-      fs.mkdtempSync(path.join(os.tmpdir(), "orchestrator-obsolete-config-")),
+      tempDir("orchestrator-obsolete-config-"),
       "old-config.yml",
     );
     fs.writeFileSync(obsolete, "version: 1\nrepo:\n  name: old-app\n");
 
-    expect(
+    assert.equal(
       await run(
         ["container", "provision", "--repo", obsolete, "--user", "alice"],
         i,
       ),
-    ).toBe(1);
-    expect(err.join("\n")).toContain('Unrecognized key: "repo"');
-    expect(f.sshScripts).toEqual([]);
+      1,
+    );
+    assert.ok(err.join("\n").includes('Unrecognized key: "repo"'));
+    assert.deepEqual(f.sshScripts, []);
   });
 });
 
 describe("orchestrator container <verb> on a pod fleet", () => {
   const SHA = "d2".repeat(20);
   function podFleet(): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orchestrator-pod-cli-"));
+    const dir = tempDir("orchestrator-pod-cli-");
     fs.mkdirSync(path.join(dir, "hosts"));
     fs.copyFileSync(
       path.join(FIXTURES, "hosts", "acme-hel1.yml"),
@@ -64,7 +67,7 @@ repos:
       shas: [SHA],
       files: {
         ".devcontainer/devcontainer.json": JSON.stringify({
-          image: "ghcr.io/clankerlabs/factory-base:4",
+          image: "ghcr.io/clankerlabs/factory-base:5",
           forwardPorts: [4321],
           portsAttributes: { "4321": { label: "site" } },
           customizations: {
@@ -94,18 +97,19 @@ repos:
     });
     const a = io();
     a.io.containerDeps = f.deps;
-    expect(
+    assert.equal(
       await run(
         ["container", "select", "--repo", file, "--user", "alice"],
         a.io,
       ),
-    ).toBe(2);
-    expect(a.err.join("\n")).toContain("container select needs --entry");
-    expect(f.sshScripts).toEqual([]);
+      2,
+    );
+    assert.ok(a.err.join("\n").includes("container select needs --entry"));
+    assert.deepEqual(f.sshScripts, []);
 
     const b = io();
     b.io.containerDeps = f.deps;
-    expect(
+    assert.equal(
       await run(
         [
           "container",
@@ -119,14 +123,18 @@ repos:
         ],
         b.io,
       ),
-    ).toBe(0);
-    expect(b.out[0]).toBe(
+      0,
+    );
+    assert.equal(
+      b.out[0],
       "pod dev-alice now shows acme/cn: https://dev-alice.acme.example (ssh dev-alice → :2201)",
     );
-    expect(findScript(f, "factory-pod-select")).toContain(
-      "docker exec 'dev-alice-net-1' factory-pod-select 'acme/cn'",
+    assert.ok(
+      findScript(f, "factory-pod-select").includes(
+        "docker exec 'dev-alice-net-1' factory-pod-select 'acme/cn'",
+      ),
     );
-    expect(b.out.join("\n")).toContain("## Dev pod switched — alice");
+    assert.ok(b.out.join("\n").includes("## Dev pod switched — alice"));
   });
 
   it("provisions a fleet pod", async () => {
@@ -134,37 +142,42 @@ repos:
     const f = await containerFake({ github: GITHUB, frontDoor: 2201 });
     const a = io();
     a.io.containerDeps = f.deps;
-    expect(
+    assert.equal(
       await run(
         ["container", "provision", "--repo", file, "--user", "alice"],
         a.io,
       ),
-    ).toBe(0);
-    expect(a.out[0]).toBe(
+      0,
+    );
+    assert.equal(
+      a.out[0],
       "pod dev-alice provisioned for alice: https://dev-alice.acme.example → acme/cn (ssh dev-alice; cn :2201)",
     );
-    expect(findScript(f, "pod-selected=")).toContain("factory-pod-front");
+    assert.ok(findScript(f, "pod-selected=").includes("factory-pod-front"));
   });
 
-  it.each(["teardown", "purge"])(
-    "%s --dry-run on a pod is refused before anything is called: it has no preview, so it never runs for real",
-    async (verb) => {
+  for (const verb of ["teardown", "purge"])
+    it(`${verb} --dry-run on a pod is refused before anything is called: it has no preview, so it never runs for real`, async () => {
       const file = podFleet();
       const f = await containerFake({ github: GITHUB, frontDoor: 2201 });
       const a = io();
       a.io.containerDeps = f.deps;
-      expect(
+      assert.equal(
         await run(
           ["container", verb, "--repo", file, "--user", "alice", "--dry-run"],
           a.io,
         ),
-      ).toBe(1);
-      expect(a.err.join("\n")).toContain(
-        `container ${verb} --dry-run: pod dev-alice runs its members with compose, which has no preview of a removal; run the verb without --dry-run`,
+        1,
+      );
+      assert.ok(
+        a.err
+          .join("\n")
+          .includes(
+            `container ${verb} --dry-run: pod dev-alice runs its members with compose, which has no preview of a removal; run the verb without --dry-run`,
+          ),
       );
       // Nothing reached the host: no script, no stack.
-      expect(f.sshScripts).toEqual([]);
-      expect(a.out).toEqual([]);
-    },
-  );
+      assert.deepEqual(f.sshScripts, []);
+      assert.deepEqual(a.out, []);
+    });
 });

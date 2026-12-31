@@ -1,19 +1,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { devcontainerIn } from "./find.js";
-import { isRecord } from "./jsonc.js";
-import { inBackground, lifecycleHooks, type HookInput } from "./lifecycle.js";
-import { BUILD_KEYS } from "./ordinary.js";
+import { isObject } from "@clankerlabs/common/core/values";
+import { devcontainerIn } from "./find.ts";
+import { inBackground, lifecycleHooks, type HookInput } from "./lifecycle.ts";
+import { BUILD_KEYS } from "./ordinary.ts";
 import {
   featureInstallLines,
   type FeatureManifest,
-} from "../features/build.js";
+} from "../features/build.ts";
 import {
   parseFeatures,
   type FeatureName,
   type FeatureRequest,
-} from "../features/catalog.js";
-import type { MachineImage } from "../host/images.js";
+} from "../features/catalog.ts";
+import type { MachineImage } from "../host/images.ts";
 
 /**
  * THE IMAGE OF A DEV-CONTAINER FILE, built so that a pod can run it (`hq devcontainer build`). Two steps:
@@ -73,7 +73,7 @@ export function ownBuildFile(
   // The CLI would write them into the image as well, and the pod runs them from the file itself.
   for (const key of FROM_THE_FILE) delete out[key];
   const { others } = parseFeatures(raw.features);
-  if (isRecord(raw.features))
+  if (isObject(raw.features))
     out.features = Object.fromEntries(
       Object.entries(raw.features)
         .filter(([id]) => others.includes(id))
@@ -86,7 +86,7 @@ export function ownBuildFile(
     out.dockerFile = deeper(raw.dockerFile);
     out.context = deeper(raw.context ?? ".");
   }
-  if (isRecord(raw.build))
+  if (isObject(raw.build))
     out.build = {
       ...raw.build,
       ...(raw.build.dockerfile !== undefined
@@ -123,7 +123,7 @@ export function imageMetadata(
   } catch {
     // Not the standard's label.
   }
-  return (Array.isArray(entries) ? entries : [entries]).filter(isRecord);
+  return (Array.isArray(entries) ? entries : [entries]).filter(isObject);
 }
 
 /** The user the image is used as: the file's own, then what the image says of itself. */
@@ -193,7 +193,7 @@ export function contributed(metadata: readonly Record<string, unknown>[]): {
  */
 export function imageEnv(blocks: readonly unknown[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const block of blocks.filter(isRecord))
+  for (const block of blocks.filter(isObject))
     for (const [name, value] of Object.entries(block)) {
       if (
         typeof value !== "string" ||

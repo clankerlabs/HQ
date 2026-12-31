@@ -1,16 +1,17 @@
+import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as pulumi from "@pulumi/pulumi";
-import type { AppDefinition } from "../index.js";
-import type { Conventions } from "../schema/standard.js";
-import { CROSS_OUTPUTS_ENV, makeContext } from "../index.js";
-import { IMPORTS_KEY } from "./host-entry.js";
-import { ENV_FILE_VARIABLE, ENV_OUTPUT, parseEnvOutput } from "./env-file.js";
+import type { AppDefinition } from "../index.ts";
+import type { Conventions } from "../schema/standard.ts";
+import { CROSS_OUTPUTS_ENV, makeContext } from "../index.ts";
+import { IMPORTS_KEY } from "./host-entry.ts";
+import { ENV_FILE_VARIABLE, ENV_OUTPUT, parseEnvOutput } from "./env-file.ts";
 
 /**
  * What the rendered entry's `run()` calls for a REPOSITORY (infra/workdir.ts):
  * load the pre-bundled config, build the run context over the app's secrets,
- * and call the stage's `run(ctx)`. The import map (the migration's adopted
- * resources) arrives as the secret `__imports`, like the host's.
+ * and call the stage's `run(ctx)`. The import map (live
+ * resources the stage adopts) arrives as the secret `__imports`, like the host's.
  */
 export interface RepoEntryInput {
   configModule: string;
@@ -55,8 +56,9 @@ export async function orchestratorRepo(
         opts: { ...args.opts, import: id } as pulumi.ResourceOptions,
       };
     });
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require(input.configModule) as { default: AppDefinition };
+  const mod = createRequire(import.meta.filename)(input.configModule) as {
+    default: AppDefinition;
+  };
   const def = mod.default;
   // The other apps' plain outputs the engine resolved for `dependsOn` (never a secret).
   const cross = JSON.parse(process.env[CROSS_OUTPUTS_ENV] ?? "{}") as Record<

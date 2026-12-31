@@ -1,9 +1,12 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { HostSpecSchema } from "../packages/orchestrator/src/schema/host.js";
-import { requiredSecrets } from "../packages/orchestrator/src/schema/preflight.js";
-import { runtimeOf } from "../packages/orchestrator/src/runtime/index.js";
+import { ROOT } from "./helpers/repository.ts";
+import { HostSpecSchema } from "../packages/orchestrator/src/schema/host.ts";
+import { requiredSecrets } from "../packages/orchestrator/src/schema/preflight.ts";
+import { runtimeOf } from "../packages/orchestrator/src/runtime/index.ts";
 
 /**
  * NO committed secret of any kind: no ciphertext blob and no plaintext
@@ -24,7 +27,6 @@ import { runtimeOf } from "../packages/orchestrator/src/runtime/index.js";
  * parser to answer.
  */
 
-const ROOT = path.resolve(__dirname, "..");
 /** Where a PLAINTEXT credential shape is refused. Docs and workflows carry git SHAs (the 40-hex shape) legitimately, so they get the ciphertext check only. */
 const SCANNED_DIRS = [".hq", "examples"] as const;
 const BLOB_DIRS = [".hq", "examples", "docs", ".github"] as const;
@@ -65,38 +67,36 @@ const PLAINTEXT_SHAPES: [string, RegExp][] = [
 
 describe("credential text under .hq/ and examples/", () => {
   it("scans at least the generic example (vacuity floor)", () => {
-    expect(files.map(rel)).toEqual(
-      expect.arrayContaining(["examples/.hq/hosts/acme.yml"]),
-    );
+    assert.ok(files.map(rel).includes("examples/.hq/hosts/acme.yml"));
   });
 
   it("there is no committed stack directory: nothing of the retired state service is kept in the tree", () => {
-    expect(fs.existsSync(path.join(ROOT, "pulumi"))).toBe(false);
+    assert.equal(fs.existsSync(path.join(ROOT, "pulumi")), false);
   });
 
-  it.each(files.map((f) => [rel(f), f]))(
-    "%s carries no PLAINTEXT credential-shaped value",
-    (_rel, abs) => {
+  for (const abs of files)
+    it(`${rel(abs)} carries no PLAINTEXT credential-shaped value`, () => {
       const text = fs.readFileSync(abs, "utf8");
       for (const [what, shape] of PLAINTEXT_SHAPES)
-        expect({ what, hit: shape.exec(text)?.[0] ?? null }).toEqual({
-          what,
-          hit: null,
-        });
-    },
-  );
+        assert.deepEqual(
+          { what, hit: shape.exec(text)?.[0] ?? null },
+          {
+            what,
+            hit: null,
+          },
+        );
+    });
 
-  it.each(blobFiles.map((f) => [rel(f), f]))(
-    "%s carries no ciphertext blob (a `secure:` value: the retired committed form)",
-    (_rel, abs) => {
+  for (const abs of blobFiles)
+    it(`${rel(abs)} carries no ciphertext blob (a \`secure:\` value: the retired committed form)`, () => {
       const text = fs.readFileSync(abs, "utf8");
-      expect(
+      assert.deepEqual(
         text
           .split("\n")
           .filter((l) => /^\s*[\w:.-]+:\s*\{?\s*secure\s*:/.test(l)),
-      ).toEqual([]);
-    },
-  );
+        [],
+      );
+    });
 
   it("the shape list is not vacuous: each shape matches its own paste", () => {
     const pastes = [
@@ -111,10 +111,13 @@ describe("credential text under .hq/ and examples/", () => {
       "-----BEGIN OPENSSH PRIVATE KEY-----",
     ];
     for (const paste of pastes)
-      expect({
-        paste,
-        matched: PLAINTEXT_SHAPES.some(([, s]) => s.test(paste)),
-      }).toEqual({ paste, matched: true });
+      assert.deepEqual(
+        {
+          paste,
+          matched: PLAINTEXT_SHAPES.some(([, s]) => s.test(paste)),
+        },
+        { paste, matched: true },
+      );
   });
 });
 
@@ -125,29 +128,28 @@ describe("every host spec names credentials only as `secret:NAME` references", (
       f.startsWith(path.join(ROOT, "examples", ".hq", "hosts")),
   );
   it("scans the generic example", () => {
-    expect(hostFiles.map(rel)).toEqual(
-      expect.arrayContaining(["examples/.hq/hosts/acme.yml"]),
-    );
+    assert.ok(hostFiles.map(rel).includes("examples/.hq/hosts/acme.yml"));
   });
-  it.each(hostFiles.map((f) => [rel(f), f]))("%s", (_rel, abs) => {
-    const doc = yaml.parse(fs.readFileSync(abs, "utf8"));
-    const walkValues = (v: unknown, at: string): void => {
-      if (v && typeof v === "object") {
-        for (const [k, child] of Object.entries(v as Record<string, unknown>))
-          walkValues(child, `${at}.${k}`);
-      } else if (
-        typeof v === "string" &&
-        /(token|secret|key|password|from)$/i.test(at.split(".").pop() ?? "")
-      ) {
-        // Any key whose NAME says credential must hold a reference, not a value.
-        expect(`${at}=${v}`).toMatch(/=secret:[A-Za-z_][A-Za-z0-9_]*$/);
-      }
-    };
-    walkValues(doc, path.basename(abs));
-    // The host's secrets live in the orchestrator's own store beside its state.
-    if (abs.startsWith(path.join(ROOT, ".hq", "hosts")))
-      expect(doc.secrets).toEqual({ provider: "orchestrator" });
-  });
+  for (const abs of hostFiles)
+    it(`${rel(abs)}`, () => {
+      const doc = yaml.parse(fs.readFileSync(abs, "utf8"));
+      const walkValues = (v: unknown, at: string): void => {
+        if (v && typeof v === "object") {
+          for (const [k, child] of Object.entries(v as Record<string, unknown>))
+            walkValues(child, `${at}.${k}`);
+        } else if (
+          typeof v === "string" &&
+          /(token|secret|key|password|from)$/i.test(at.split(".").pop() ?? "")
+        ) {
+          // Any key whose NAME says credential must hold a reference, not a value.
+          assert.match(`${at}=${v}`, /=secret:[A-Za-z_][A-Za-z0-9_]*$/);
+        }
+      };
+      walkValues(doc, path.basename(abs));
+      // The host's secrets live in the orchestrator's own store beside its state.
+      if (abs.startsWith(path.join(ROOT, ".hq", "hosts")))
+        assert.deepEqual(doc.secrets, { provider: "orchestrator" });
+    });
 });
 
 describe("every `secret:NAME` an example host spec references is in the docs", () => {
@@ -159,7 +161,7 @@ describe("every `secret:NAME` an example host spec references is in the docs", (
     const specs = walk(path.join(ROOT, "examples", ".hq", "hosts")).filter(
       (f) => /\.ya?ml$/.test(f),
     );
-    expect(specs.length).toBeGreaterThanOrEqual(1);
+    assert.ok(specs.length >= 1);
     const missing: string[] = [];
     for (const file of specs) {
       const spec = HostSpecSchema.parse(
@@ -177,6 +179,6 @@ describe("every `secret:NAME` an example host spec references is in the docs", (
       for (const name of names)
         if (!docs.includes(name)) missing.push(`${rel(file)}: ${name}`);
     }
-    expect(missing).toEqual([]);
+    assert.deepEqual(missing, []);
   });
 });

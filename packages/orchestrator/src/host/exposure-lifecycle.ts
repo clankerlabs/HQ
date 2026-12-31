@@ -1,4 +1,4 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The public TCP/22 of a host whose spec says it is closed (`access: tailscale`, no
@@ -18,7 +18,7 @@ import { defineLifecycle } from "../lifecycle/lifecycle.js";
  *   apply did not close it). Closing now would strand the host, leaving it open strands the
  *   exposure: the run FAILS loudly (effect `fail-loudly`) until a person fixes the path.
  */
-export const exposure = defineLifecycle({
+export const exposureLifecycle = defineLifecycle({
   name: "exposure",
   initial: "unobserved",
   events: [
@@ -86,5 +86,5 @@ export const exposure = defineLifecycle({
   },
 });
 
-export type ExposureState = (typeof exposure.stateNames)[number];
-export type ExposureEvent = (typeof exposure.events)[number];
+export type ExposureState = (typeof exposureLifecycle.stateNames)[number];
+export type ExposureEvent = (typeof exposureLifecycle.events)[number];

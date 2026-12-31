@@ -1,8 +1,9 @@
 // What waits for the person at the tools server, read and answered in the app: an agent's call that asks first, and a
 // scheduled run that does.
+import { isObject } from "@clankerlabs/common/core/values";
 import { clean, fieldsOf } from "../shared/fields.ts";
 import { fail, json } from "../shared/http.ts";
-import { at, isObject, type JsonObject, list, string } from "../shared/json.ts";
+import { at, type JsonObject, list, string } from "../shared/json.ts";
 import { ID_RE, type Session, ToolsFailure } from "./session.ts";
 
 type Answer =

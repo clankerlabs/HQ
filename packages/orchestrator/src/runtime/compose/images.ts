@@ -1,8 +1,8 @@
 import * as command from "@pulumi/command";
 import * as docker from "@pulumi/docker";
 import * as pulumi from "@pulumi/pulumi";
-import { PROXY_ENV_NAMES } from "../../pod/egress.js";
-import { renderMachineImageBuild, type MachineImage } from "./image-build.js";
+import { PROXY_ENV_NAMES } from "../../pod/egress.ts";
+import { renderMachineImageBuild, type MachineImage } from "./image-build.ts";
 
 /**
  * THE IMAGES BUILT ON THE MACHINE, as resources of their own stage (`<host>-images`, applied by

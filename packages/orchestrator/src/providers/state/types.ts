@@ -8,8 +8,8 @@
  * environment the program runs with. Nothing else about the engine knows which
  * backend is in use.
  */
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
-import type { StateObjects } from "./objects.js";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
+import type { StateObjects } from "./objects.ts";
 
 /**
  * The backend a host spec names (`state.backend`): a bucket of the owner's own account, a
@@ -39,7 +39,7 @@ export interface StateBackend {
    * home that opens with a role (`state.oidc`), which swaps the
    * runner's identity token for short-lived credentials. Idempotent and cached
    * for the process; absent where `env()` needs nothing asynchronous. Callers
-   * that are about to run the program go through `openState` (host/engine.ts),
+   * that are about to run the program go through `openState` (host/state.ts),
    * which awaits it.
    */
   prepare?(deps: { fetch: FetchLike }): Promise<void>;

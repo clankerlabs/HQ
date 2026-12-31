@@ -1,4 +1,4 @@
-import type { FetchLike } from "./ingress/cloudflare-tunnel.js";
+import type { FetchLike } from "./ingress/cloudflare-tunnel.ts";
 
 /**
  * The Cloudflare account a token belongs to, when it belongs to exactly one:

@@ -1,10 +1,10 @@
-import type { HostSpec } from "../schema/host.js";
+import type { HostSpec } from "../schema/host.ts";
 import {
   APT_PINNED_KEY_FUNCTION,
   INSTALL_DOCKER,
   INSTALL_TAILSCALE,
-} from "./apt-sources.js";
-import { CLOUDFLARED_IMAGE, TRAEFIK_IMAGE, hostDir } from "./layout.js";
+} from "./apt-sources.ts";
+import { CLOUDFLARED_IMAGE, TRAEFIK_IMAGE, hostDir } from "./layout.ts";
 
 /**
  * The FIRST-BOOT script for a fresh Hetzner host. Deliberately minimal

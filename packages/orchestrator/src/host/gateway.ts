@@ -1,25 +1,25 @@
-import { ingressProvider } from "../providers/ingress/index.js";
-import type { HostSpec } from "../schema/host.js";
+import { ingressProvider } from "../providers/ingress/index.ts";
+import type { HostSpec } from "../schema/host.ts";
 import {
   coordinationRepo,
   memberName,
   normaliseRepoUrl,
   type Integration,
-} from "../schema/fleet.js";
-import { secretName } from "../schema/refs.js";
-import { isMachineImage } from "../schema/safe.js";
-import { webOrigin } from "../schema/origin.js";
+} from "../schema/fleet.ts";
+import { secretName } from "../schema/refs.ts";
+import { isMachineImage } from "../schema/safe.ts";
+import { webOrigin } from "../schema/origin.ts";
 import {
   TRAEFIK_CONTAINER,
   gatewayThroughTraefik,
   podGatewayOrigin,
-} from "../container/front-network.js";
-import { GATEWAY_IMAGE_REPOSITORY } from "../replica.js";
-import type { PodMachineEgress } from "../pod/build.js";
-import { MACHINE_HOST_NAME } from "../pod/egress.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { tailscaleHostname } from "./layout.js";
-import { withToolsRoute } from "./tools.js";
+} from "../container/front-network.ts";
+import { GATEWAY_IMAGE_REPOSITORY } from "../replica/replica.ts";
+import type { PodMachineEgress } from "../pod/build.ts";
+import { MACHINE_HOST_NAME } from "../pod/egress.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { tailscaleHostname } from "./layout.ts";
+import { withToolsRoute } from "./tools.ts";
 import {
   GATEWAY_APP_DIR,
   GATEWAY_APP_PORT,
@@ -43,7 +43,7 @@ import {
   hostServesApp,
   podGateDefaults,
   type GatewayConfigEntry,
-} from "../schema/gateway-config.js";
+} from "../schema/gateway-config.ts";
 
 /**
  * gateway as a host-stack service: `packages/orchestrator/host/docker-compose.gateway.yml` plus
@@ -346,7 +346,7 @@ export function gatewayEnv(
     if (value === undefined || value === "") continue;
     env[row.env] = value;
   }
-  // Both are made by the verb that applies them (host/engine.ts `mintToolsSecrets`): the one the two share, and the
+  // Both are made by the verb that applies them (host/stored-secrets.ts `mintToolsSecrets`): the one the two share, and the
   // key each person's sign-in to the tools server is kept under.
   for (const name of ["GATEWAY_TOOLS_SECRET", "GATEWAY_CONNECT_KEY"])
     if (block.tools && !env[name])

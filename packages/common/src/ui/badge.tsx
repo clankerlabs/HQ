@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 // A status set as a label (the theme's label tokens); colour is the signal.
 const badgeVariants = cva(

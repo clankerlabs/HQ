@@ -1,24 +1,6 @@
 # Prettier reads .gitignore too (node_modules, dist, coverage). What is
 # listed here is TRACKED and still never formatted.
 
-# Vendored code is someone else's: a formatted byte is drift. Never lint, never
-# format.
-vendor/
-
-# The web app is its own package with its own tooling (never a root workspace).
-apps/client/
-
-# The landing page is its own package (own lockfile, never a root workspace), with its own checks.
-apps/hqrepo/
-
-# The coordinator client: plain ES modules, `node --test`, written as they are and
-# neither formatted by this repo's prettier nor linted by its oxlint.
-packages/coordinator/
-
-# The static-site toolkit is its own dependency-free package (plain ES modules,
-# `node --test`); consumers pin its commit, so a reformat is a diff in each.
-/packages/orchestrator/deploy/
-
 # Generated from the engine's zod schemas; packages/orchestrator/test/json-schema.test.ts
 # asserts the committed bytes equal a fresh generation.
 schemas/factory-fleet.v1.json
@@ -26,7 +8,7 @@ schemas/factory-fleet-list.v1.json
 schemas/devcontainer-customizations.v1.json
 
 # The mail service Worker, bundled from packages/orchestrator/src/mail/service/
-# by packages/orchestrator/scripts/build-mail-service.mjs; the committed bytes are
+# by packages/orchestrator/scripts/build-mail-service.ts; the committed bytes are
 # pinned by packages/orchestrator/test/mail-service-bundle.test.ts.
 packages/orchestrator/mail/service.mjs
 
@@ -45,6 +27,9 @@ pnpm-lock.yaml
 
 # Agent-authoring assets — skill-authoring forbids formatting them.
 .claude/
+
+# Written by husky itself.
+.husky/_/
 
 # Scratch.
 .local/

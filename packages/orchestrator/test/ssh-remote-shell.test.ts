@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   defaultSshRunner,
   remoteShell,
   sshDestination,
-} from "../src/transport/ssh.js";
-import { HostSpecSchema } from "../src/schema/host.js";
+} from "../src/transport/ssh.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
 
 /**
  * Every script the engine sends is written for root. A login that is not root
@@ -23,21 +25,25 @@ describe("the remote shell", () => {
   });
 
   it("a login or an address that ssh would read as an option is refused, in the spec and at the call", () => {
-    expect(sshDestination({ user: "ubuntu", host: "203.0.113.7" })).toBe(
+    assert.equal(
+      sshDestination({ user: "ubuntu", host: "203.0.113.7" }),
       "ubuntu@203.0.113.7",
     );
-    expect(sshDestination({ user: "root", host: "2001:db8::1" })).toBe(
+    assert.equal(
+      sshDestination({ user: "root", host: "2001:db8::1" }),
       "root@2001:db8::1",
     );
-    expect(() =>
-      sshDestination({ user: "-oProxyCommand=id", host: "203.0.113.7" }),
-    ).toThrow(/not a login name/);
-    expect(() =>
-      sshDestination({ user: "root", host: "-oProxyCommand=id" }),
-    ).toThrow(/not a host name or an address/);
-    expect(() => sshDestination({ user: "root", host: "a b" })).toThrow(
-      /not a host name/,
+    assert.throws(
+      () => sshDestination({ user: "-oProxyCommand=id", host: "203.0.113.7" }),
+      { message: /not a login name/ },
     );
+    assert.throws(
+      () => sshDestination({ user: "root", host: "-oProxyCommand=id" }),
+      { message: /not a host name or an address/ },
+    );
+    assert.throws(() => sshDestination({ user: "root", host: "a b" }), {
+      message: /not a host name/,
+    });
     const spec = (ssh: { address: string; user: string }) =>
       HostSpecSchema.safeParse({
         id: "dev",
@@ -48,21 +54,25 @@ describe("the remote shell", () => {
       });
     const messages = (r: ReturnType<typeof spec>) =>
       r.success ? [] : r.error.issues.map((i) => i.message);
-    expect(
-      messages(spec({ address: "-oProxyCommand=id", user: "root" })),
-    ).toContain("a host name or an IP address");
-    expect(
-      messages(spec({ address: "203.0.113.7", user: "-l root" })),
-    ).toContain("a login name: letters, digits, `_`, `.` and `-`");
+    assert.ok(
+      messages(spec({ address: "-oProxyCommand=id", user: "root" })).includes(
+        "a host name or an IP address",
+      ),
+    );
+    assert.ok(
+      messages(spec({ address: "203.0.113.7", user: "-l root" })).includes(
+        "a login name: letters, digits, `_`, `.` and `-`",
+      ),
+    );
   });
 
   it("root pipes into bash; any other login pipes into non-interactive sudo", () => {
-    expect(remoteShell("root")).toEqual(["bash", "-s"]);
-    expect(remoteShell("ubuntu")).toEqual(["sudo", "-n", "-H", "bash", "-s"]);
+    assert.deepEqual(remoteShell("root"), ["bash", "-s"]);
+    assert.deepEqual(remoteShell("ubuntu"), ["sudo", "-n", "-H", "bash", "-s"]);
   });
 
   it("EXECUTED against a stand-in ssh: the argv after user@host is the remote shell, and the script arrives on stdin", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-ssh-"));
+    const dir = tempDir("fake-ssh-");
     dirs.push(dir);
     const log = path.join(dir, "argv.log");
     fs.writeFileSync(
@@ -96,9 +106,10 @@ describe("the remote shell", () => {
       "echo as-ubuntu",
     );
     const [root, ubuntu] = fs.readFileSync(log, "utf8").trim().split("\n");
-    expect(root).toMatch(/ root@h1 bash -s$/);
-    expect(ubuntu).toMatch(/ ubuntu@h2 sudo -n -H bash -s$/);
-    expect(fs.readFileSync(path.join(dir, "stdin.log"), "utf8")).toBe(
+    assert.match(root!, / root@h1 bash -s$/);
+    assert.match(ubuntu!, / ubuntu@h2 sudo -n -H bash -s$/);
+    assert.equal(
+      fs.readFileSync(path.join(dir, "stdin.log"), "utf8"),
       "echo as-rootecho as-ubuntu",
     );
   });

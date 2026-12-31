@@ -16,7 +16,7 @@ import {
   type ThreadView,
 } from "@vercel/board";
 import type { Known } from "@vercel/board/access";
-import { redactCredentials } from "@clankerlabs/coordinator/diff-safety";
+import { redactCredentials } from "@clankerlabs/coordinator/board/diff-safety";
 import { createAutomations } from "./automations.ts";
 import { createDataSchemas } from "./data-schemas.ts";
 import { createFeed } from "./feed.ts";

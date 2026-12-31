@@ -1,6 +1,6 @@
 /**
  * The mail service Worker: the ONLY file that imports a `cloudflare:*` module.
- * Bundled by scripts/build-mail-service.mjs to mail/service.mjs, which the
+ * Bundled by scripts/build-mail-service.ts to mail/service.mjs, which the
  * `MailService` component uploads. Generic: no client, domain or owner is
  * named anywhere in the service; every client is a registry entry.
  */
@@ -10,8 +10,8 @@ import {
   createMailService,
   type MailDeps,
   type MailEnv,
-} from "./service.js";
-import type { DurableStateLike } from "./types.js";
+} from "./service.ts";
+import type { DurableStateLike } from "./types.ts";
 
 const deps: MailDeps = {
   EmailMessage,

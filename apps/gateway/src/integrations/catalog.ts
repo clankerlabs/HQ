@@ -2,9 +2,10 @@
 //
 //   Entry  {id, name, description, way?, url?}: `way` is how its account is connected; one with a `url` is added as the
 //          server at that address
+import { isObject } from "@clankerlabs/common/core/values";
 import { clean } from "../shared/fields.ts";
 import { fail, json, noContent } from "../shared/http.ts";
-import { at, isObject } from "../shared/json.ts";
+import { at } from "../shared/json.ts";
 import { shareWithEveryone } from "./access.ts";
 import { appOf, isItself } from "./apps.ts";
 import {

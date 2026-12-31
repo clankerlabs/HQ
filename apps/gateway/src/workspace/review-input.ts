@@ -1,9 +1,10 @@
 // What a request about a review carries, every value of it checked and bounded.
+import { isObject } from "@clankerlabs/common/core/values";
 import { hasControls, plainText } from "../shared/text.ts";
 import { TEXT_MAX } from "../board/text-limits.ts";
 import { utf8 } from "../shared/encoding.ts";
 import { Refused } from "../shared/http.ts";
-import { isObject, type JsonObject, string } from "../shared/json.ts";
+import { type JsonObject, string, isEmpty } from "../shared/json.ts";
 import { AGENT_LABEL_RE, LOGIN_RE } from "../shared/names.ts";
 import { isPublicLink } from "./hooks.ts";
 import { agentParts } from "./host.ts";
@@ -57,8 +58,6 @@ export interface DraftComment {
 
 export const bad = (code: string, detail: string, status = 400): Refused =>
   new Refused(status, code, detail);
-const isEmpty = (value: unknown): value is undefined | null | "" =>
-  value === undefined || value === null || value === "";
 const natural = (value: unknown): number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0
     ? Math.min(value, 1e9)

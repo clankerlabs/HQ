@@ -14,11 +14,11 @@ import {
   type FormDefinition,
   type MailErrorCode,
   type WebhookPayload,
-} from "../contract.js";
-import { open, sha256Hex } from "../crypto.js";
-import { callObject, corsFor, type HandlerContext } from "./context.js";
-import { hashIp } from "./keys.js";
-import type { Delivery, SubmitCommand } from "./object.js";
+} from "../contract.ts";
+import { open, sha256Hex } from "../crypto.ts";
+import { callObject, corsFor, type HandlerContext } from "./context.ts";
+import { hashIp } from "./keys.ts";
+import type { Delivery, SubmitCommand } from "./object.ts";
 import {
   errorResponse,
   fetchOf,
@@ -28,7 +28,7 @@ import {
   nowOf,
   readBody,
   redirect,
-} from "./util.js";
+} from "./util.ts";
 
 /** The largest form body the service reads. */
 const MAX_FORM_BODY = 256 * 1024;

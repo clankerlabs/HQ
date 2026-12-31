@@ -1,4 +1,4 @@
-import { type FeatureName } from "../../features/catalog.js";
+import { type FeatureName } from "../../features/catalog.ts";
 
 /**
  * WHAT EACH ENGINE FEATURE IS WHEN THERE IS NO CONTAINER (`runtime: in-place`). A Feature is one

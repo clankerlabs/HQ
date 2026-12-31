@@ -1,16 +1,16 @@
 import {
   hostSecretNames,
   storableOptionalSecretNames,
-  secretsList,
-  type HostEngineDeps,
-} from "../host/engine.js";
-import type { HostSpec } from "../schema/host.js";
+} from "../host/secrets.ts";
+import { secretsList } from "../host/stored-secrets.ts";
+import { type HostEngineDeps } from "../host/deps.ts";
+import type { HostSpec } from "../schema/host.ts";
 import {
   credentialFor,
   phoneRoute,
   type Credential,
   type Method,
-} from "./credential-catalog.js";
+} from "./credential-catalog.ts";
 
 /**
  * `orchestrator setup plan --host <id>`: which credentials the host still needs,

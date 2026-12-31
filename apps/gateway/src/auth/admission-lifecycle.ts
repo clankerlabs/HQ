@@ -15,7 +15,7 @@
 //
 // The state is DERIVED from the row (`admissionState`), so there is nothing to keep in step with the
 // clock; the one write that moves it (`PeopleStore`, src/auth/people.ts) names the event and the checked
-// time it was made from. The table test is test/admission-lifecycle.test.mjs.
+// time it was made from. The table test is test/admission-lifecycle.test.ts.
 import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 export type AdmissionState = "admitted" | "stale" | "unknown" | "refused";

@@ -1,7 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   HOST_FIREWALL_CONFIRM_SCRIPT,
   HOST_PROBE_SCRIPT,
@@ -13,10 +16,10 @@ import {
   renderHostFirewallSection,
   renderHostNft,
   settleHostFirewall,
-} from "../src/host/host-firewall.js";
-import { inboundRules } from "../src/providers/machine/firewall.js";
-import { HostSpecSchema } from "../src/schema/host.js";
-import { freshSpec } from "./helpers/specs.js";
+} from "../src/host/host-firewall.ts";
+import { inboundRules } from "../src/providers/machine/firewall.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
+import { freshSpec } from "./helpers/specs.ts";
 
 const existing = freshSpec({
   machine: { provider: "existing" },
@@ -30,29 +33,32 @@ const existing = freshSpec({
 
 describe("hostFirewallEnabled", () => {
   it("is on for a host the engine firewalls and reaches over the tailnet, off for an existing host, and the spec's word wins either way", () => {
-    expect(hostFirewallEnabled(freshSpec())).toBe(true);
-    expect(hostFirewallEnabled(existing)).toBe(false);
+    assert.equal(hostFirewallEnabled(freshSpec()), true);
+    assert.equal(hostFirewallEnabled(existing), false);
     const on = structuredClone(existing);
     on.machine.firewall.host = true;
-    expect(hostFirewallEnabled(on)).toBe(true);
+    assert.equal(hostFirewallEnabled(on), true);
     const off = freshSpec();
     off.machine.firewall.host = false;
-    expect(hostFirewallEnabled(off)).toBe(false);
+    assert.equal(hostFirewallEnabled(off), false);
   });
 });
 
 describe("renderHostNft", () => {
   it("drops inbound by default and lets in only the tailnet's ssh, replies, ping and WireGuard", () => {
     const t = renderHostNft(freshSpec());
-    expect(t).toContain("type filter hook input priority -10; policy drop;");
-    expect(t).toContain('iifname "tailscale0" tcp dport 22 accept');
-    expect(t).toContain("ct state established,related accept");
-    expect(t).toContain("udp dport 41641 accept");
+    assert.ok(
+      t.includes("type filter hook input priority -10; policy drop;"),
+      t,
+    );
+    assert.ok(t.includes('iifname "tailscale0" tcp dport 22 accept'), t);
+    assert.ok(t.includes("ct state established,related accept"), t);
+    assert.ok(t.includes("udp dport 41641 accept"), t);
     // Nothing from the world: none of the cloud firewall's optional lines.
-    expect(t).not.toMatch(/^\s+tcp dport (22|80|443) accept # (SSH|Web)/m);
-    expect(t).not.toContain("Mosh");
+    assert.doesNotMatch(t, /^\s+tcp dport (22|80|443) accept # (SSH|Web)/m);
+    assert.ok(!t.includes("Mosh"), t);
     // The table replaces itself in one transaction (create-if-absent, delete, define).
-    expect(t.split("\n").slice(1, 4)).toEqual([
+    assert.deepEqual(t.split("\n").slice(1, 4), [
       "table inet orchestrator_host",
       "delete table inet orchestrator_host",
       "table inet orchestrator_host {",
@@ -61,32 +67,40 @@ describe("renderHostNft", () => {
 
   it("keeps a container from the host's ssh on any local address and from the host's own tailnet identity", () => {
     const t = renderHostNft(freshSpec());
-    expect(t).toMatch(
+    assert.match(
+      t,
       /iifname \{ "docker0", "br-\*" \} meta l4proto tcp fib daddr type local tcp dport 22 reject/,
     );
     // Nothing from a bridge is accepted by input: the explicit drop precedes every accept for other interfaces.
-    expect(t.indexOf('iifname { "docker0", "br-*" } drop')).toBeLessThan(
-      t.indexOf('iifname "tailscale0" tcp dport 22 accept'),
+    assert.ok(
+      t.indexOf('iifname { "docker0", "br-*" } drop') <
+        t.indexOf('iifname "tailscale0" tcp dport 22 accept'),
     );
     for (const l of [
       'oifname "tailscale0" drop',
       "ip daddr 100.64.0.0/10 drop",
       "ip6 daddr fd7a:115c:a1e0::/48 drop",
     ])
-      expect(t).toContain(l);
+      assert.ok(t.includes(l), t);
   });
 
   it("keeps a container from the cloud's metadata address, which answers as the server; the host's own requests are never forwarded", () => {
     const t = renderHostNft(freshSpec());
     const forward = t.slice(t.indexOf("chain forward {"));
-    expect(forward).toContain(
-      'iifname { "docker0", "br-*" } ip daddr 169.254.0.0/16 drop',
+    assert.ok(
+      forward.includes(
+        'iifname { "docker0", "br-*" } ip daddr 169.254.0.0/16 drop',
+      ),
+      forward,
     );
-    expect(forward).toContain(
-      'iifname { "docker0", "br-*" } ip6 daddr fd00:ec2::254 drop',
+    assert.ok(
+      forward.includes(
+        'iifname { "docker0", "br-*" } ip6 daddr fd00:ec2::254 drop',
+      ),
+      forward,
     );
     // Only in forward: nothing in input or output names the address.
-    expect(t.slice(0, t.indexOf("chain forward {"))).not.toContain("169.254");
+    assert.ok(!t.slice(0, t.indexOf("chain forward {")).includes("169.254"));
   });
 
   it("opens to the world exactly what the cloud firewall opens: the SAME list, so they cannot disagree", () => {
@@ -98,14 +112,15 @@ describe("renderHostNft", () => {
     const lines = inboundRules(spec, false).filter(
       (r) => r.protocol !== "icmp",
     );
-    expect(lines.length).toBe(4);
+    assert.equal(lines.length, 4);
     for (const r of lines)
-      expect(t).toContain(
-        `${r.protocol} dport ${r.port} accept # ${r.description}`,
+      assert.ok(
+        t.includes(`${r.protocol} dport ${r.port} accept # ${r.description}`),
+        t,
       );
     // The bootstrap-only opening is never part of the table: it is loaded over the tailnet.
     const closed = renderHostNft(freshSpec());
-    expect(closed).not.toContain("bootstrap");
+    assert.ok(!closed.includes("bootstrap"), closed);
   });
 
   const haveNft = (() => {
@@ -121,7 +136,7 @@ describe("renderHostNft", () => {
   (haveNft ? it : it.skip)(
     "is accepted by the real nftables parser (nft -c), with and without the public lines",
     () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-nft-"));
+      const dir = tempDir("host-nft-");
       const open = freshSpec();
       open.machine.firewall.ssh = true;
       open.machine.firewall.web = true;
@@ -131,9 +146,9 @@ describe("renderHostNft", () => {
       ] as const) {
         const f = path.join(dir, `${name}.nft`);
         fs.writeFileSync(f, renderHostNft(spec));
-        expect(() =>
+        assert.doesNotThrow(() =>
           execFileSync("nft", ["-c", "-f", f], { stdio: "pipe" }),
-        ).not.toThrow();
+        );
       }
     },
   );
@@ -146,64 +161,76 @@ describe("renderHostFirewallSection", () => {
   );
 
   it("is valid shell", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-fw-"));
+    const dir = tempDir("host-fw-");
     for (const [n, s] of [
       ["apply", section],
       ["remove", renderHostFirewallSection({ remove: true }, "X")],
     ] as const) {
       const f = path.join(dir, `${n}.sh`);
       fs.writeFileSync(f, `set -euo pipefail\n${s}`);
-      expect(() => execFileSync("bash", ["-n", f])).not.toThrow();
+      assert.doesNotThrow(() => execFileSync("bash", ["-n", f]));
     }
   });
 
   it("orders its steps so a mistake cannot lock the host: sshd checked, rules syntax-checked, rollback armed, THEN the table loaded", () => {
     const at = (needle: string) => {
       const i = section.indexOf(needle);
-      expect(i).toBeGreaterThan(-1);
+      assert.ok(i > -1);
       return i;
     };
-    expect(at("sshd -t")).toBeLessThan(at("nft -c -f"));
-    expect(at("nft -c -f")).toBeLessThan(at("systemd-run"));
+    assert.ok(at("sshd -t") < at("nft -c -f"));
+    assert.ok(at("nft -c -f") < at("systemd-run"));
     // The load is the indented `nft -f` of the else branch (the unit's ExecStart is not it).
     const load = at("\n  nft -f /etc/orchestrator/host.nft\n");
-    expect(at("systemd-run")).toBeLessThan(load);
-    expect(load).toBeLessThan(at('echo "host-firewall=armed"'));
+    assert.ok(at("systemd-run") < load);
+    assert.ok(load < at('echo "host-firewall=armed"'));
     // The rollback is five minutes and takes the persisted copy out with the table.
-    expect(section).toContain("--on-active=300");
-    expect(section).toMatch(
+    assert.ok(section.includes("--on-active=300"), section);
+    assert.match(
+      section,
       /nft delete table inet orchestrator_host 2>\/dev\/null; rm -f \/etc\/orchestrator\/host\.nft/,
     );
     // Our table is not the distribution's service: that one is never touched.
-    expect(section).not.toMatch(
+    assert.doesNotMatch(
+      section,
       /nftables\.service|systemctl (restart|reload|stop) nftables/,
     );
   });
 
   it("is a no-op on a host whose table already equals the rules, and persists across reboots only through the confirm", () => {
-    expect(section).toContain('echo "host-firewall=unchanged"');
-    expect(section).toMatch(
+    assert.ok(section.includes('echo "host-firewall=unchanged"'), section);
+    assert.match(
+      section,
       /cmp -s \/etc\/orchestrator\/host\.nft\.new \/etc\/orchestrator\/host\.nft/,
     );
-    expect(HOST_FIREWALL_CONFIRM_SCRIPT).toContain(
-      "systemctl stop orchestrator-firewall-rollback.timer",
+    assert.ok(
+      HOST_FIREWALL_CONFIRM_SCRIPT.includes(
+        "systemctl stop orchestrator-firewall-rollback.timer",
+      ),
+      HOST_FIREWALL_CONFIRM_SCRIPT,
     );
-    expect(HOST_FIREWALL_CONFIRM_SCRIPT).toContain(
-      "systemctl enable orchestrator-host-firewall.service",
+    assert.ok(
+      HOST_FIREWALL_CONFIRM_SCRIPT.includes(
+        "systemctl enable orchestrator-host-firewall.service",
+      ),
+      HOST_FIREWALL_CONFIRM_SCRIPT,
     );
     // The confirm checks the table is really loaded before it cancels anything.
-    expect(HOST_FIREWALL_CONFIRM_SCRIPT.indexOf("nft list table")).toBeLessThan(
-      HOST_FIREWALL_CONFIRM_SCRIPT.indexOf("systemctl stop"),
+    assert.ok(
+      HOST_FIREWALL_CONFIRM_SCRIPT.indexOf("nft list table") <
+        HOST_FIREWALL_CONFIRM_SCRIPT.indexOf("systemctl stop"),
     );
   });
 
   it("refuses rules that would end its heredoc", () => {
-    expect(() =>
-      renderHostFirewallSection(
-        { apply: "x\nFACTORY_FILE_EOF\ny" },
-        "FACTORY_FILE_EOF",
-      ),
-    ).toThrow(/heredoc delimiter/);
+    assert.throws(
+      () =>
+        renderHostFirewallSection(
+          { apply: "x\nFACTORY_FILE_EOF\ny" },
+          "FACTORY_FILE_EOF",
+        ),
+      { message: /heredoc delimiter/ },
+    );
   });
 
   it("the sshd drop-in is keys-only with no forwarding, and sorts BEFORE a cloud image's own", () => {
@@ -215,9 +242,12 @@ describe("renderHostFirewallSection", () => {
       "AllowAgentForwarding no",
       "PermitTunnel no",
     ])
-      expect(HOST_SSHD_CONF).toContain(l);
+      assert.ok(HOST_SSHD_CONF.includes(l), HOST_SSHD_CONF);
     // sshd keeps the FIRST value of a keyword; 00- is read before 50-cloud-init.conf.
-    expect(section).toContain("/etc/ssh/sshd_config.d/00-orchestrator.conf");
+    assert.ok(
+      section.includes("/etc/ssh/sshd_config.d/00-orchestrator.conf"),
+      section,
+    );
   });
 });
 
@@ -243,25 +273,25 @@ describe("settleHostFirewall", () => {
   };
 
   it("parses what the converge prints", () => {
-    expect(parseHostFirewall("x\nhost-firewall=armed\ny")).toBe("armed");
-    expect(parseHostFirewall("host-firewall=unchanged")).toBe("unchanged");
-    expect(parseHostFirewall("host-firewall=removed")).toBe("removed");
-    expect(parseHostFirewall("")).toBe("none");
-    expect(parseHostFirewall("host-firewall=armedish")).toBe("none");
+    assert.equal(parseHostFirewall("x\nhost-firewall=armed\ny"), "armed");
+    assert.equal(parseHostFirewall("host-firewall=unchanged"), "unchanged");
+    assert.equal(parseHostFirewall("host-firewall=removed"), "removed");
+    assert.equal(parseHostFirewall(""), "none");
+    assert.equal(parseHostFirewall("host-firewall=armedish"), "none");
   });
 
   it("confirms a loaded table over a fresh run, and touches the host for nothing else", async () => {
     const a = mk(async () => "host-firewall=confirmed\n");
-    expect(await settleHostFirewall("armed", a.c)).toBe("confirmed");
-    expect(a.runs).toEqual([HOST_FIREWALL_CONFIRM_SCRIPT]);
+    assert.equal(await settleHostFirewall("armed", a.c), "confirmed");
+    assert.deepEqual(a.runs, [HOST_FIREWALL_CONFIRM_SCRIPT]);
     for (const [report, want] of [
       ["unchanged", "confirmed"],
       ["removed", "off"],
       ["none", "untouched"],
     ] as const) {
       const b = mk(async () => "");
-      expect(await settleHostFirewall(report, b.c)).toBe(want);
-      expect(b.runs).toEqual([]);
+      assert.equal(await settleHostFirewall(report, b.c), want);
+      assert.deepEqual(b.runs, []);
     }
   });
 
@@ -269,16 +299,17 @@ describe("settleHostFirewall", () => {
     const down = mk(async () => {
       throw new Error("ssh: timed out");
     });
-    await expect(settleHostFirewall("armed", down.c)).rejects.toThrow(
+    await assert.rejects(
+      settleHostFirewall("armed", down.c),
       HostFirewallError,
     );
-    await expect(settleHostFirewall("armed", down.c)).rejects.toThrow(
-      /ssh: timed out.*rollback timer is still running/s,
-    );
+    await assert.rejects(settleHostFirewall("armed", down.c), {
+      message: /ssh: timed out.*rollback timer is still running/s,
+    });
     const odd = mk(async () => "something else");
-    await expect(settleHostFirewall("armed", odd.c)).rejects.toThrow(
-      /did not report the table confirmed/,
-    );
+    await assert.rejects(settleHostFirewall("armed", odd.c), {
+      message: /did not report the table confirmed/,
+    });
   });
 });
 
@@ -299,50 +330,57 @@ describe("the host table, probed from a container", () => {
     "host-probe=bridge:refused\nhost-probe=tailnet:refused\nhost-probe=public:refused\nhost-probe=metadata:refused\nhost-probe=done\n";
 
   it("is a script that parses, runs one dropped throwaway container per address and removes its network", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-probe-"));
+    const dir = tempDir("host-probe-");
     const f = path.join(dir, "probe.sh");
     fs.writeFileSync(f, HOST_PROBE_SCRIPT);
-    expect(() => execFileSync("bash", ["-n", f])).not.toThrow();
-    expect(HOST_PROBE_SCRIPT).toContain("--cap-drop ALL");
-    expect(HOST_PROBE_SCRIPT).toContain("--read-only");
-    expect(HOST_PROBE_SCRIPT).toContain("trap cleanup EXIT");
+    assert.doesNotThrow(() => execFileSync("bash", ["-n", f]));
+    assert.ok(HOST_PROBE_SCRIPT.includes("--cap-drop ALL"), HOST_PROBE_SCRIPT);
+    assert.ok(HOST_PROBE_SCRIPT.includes("--read-only"), HOST_PROBE_SCRIPT);
+    assert.ok(
+      HOST_PROBE_SCRIPT.includes("trap cleanup EXIT"),
+      HOST_PROBE_SCRIPT,
+    );
     for (const t of [
       'try bridge "$GW" 22',
       'try tailnet "$TSIP" 22',
       'try public "$PUBIP" 22',
       "try metadata 169.254.169.254 80",
     ])
-      expect(HOST_PROBE_SCRIPT).toContain(t);
+      assert.ok(HOST_PROBE_SCRIPT.includes(t), HOST_PROBE_SCRIPT);
   });
 
   it("passes when every address refuses, and says what it tried", async () => {
     const a = run(clean);
-    expect(await probeHostFirewall(a.c)).toBe("proved");
-    expect(a.logs.join("\n")).toContain(
-      "proved from a container (refused: bridge, tailnet, public, metadata)",
+    assert.equal(await probeHostFirewall(a.c), "proved");
+    assert.ok(
+      a.logs
+        .join("\n")
+        .includes(
+          "proved from a container (refused: bridge, tailnet, public, metadata)",
+        ),
     );
   });
 
-  it.each(["bridge", "tailnet", "public", "metadata"])(
-    "fails the converge when %s opens",
-    async (what) => {
+  for (const what of ["bridge", "tailnet", "public", "metadata"])
+    it(`fails the converge when ${what} opens`, async () => {
       const out = clean.replace(`${what}:refused`, `${what}:reachable`);
-      await expect(probeHostFirewall(run(out).c)).rejects.toThrow(
-        new RegExp(`host's own address \\(${what}\\)`),
-      );
-    },
-  );
+      await assert.rejects(probeHostFirewall(run(out).c), {
+        message: new RegExp(`host's own address \\(${what}\\)`),
+      });
+    });
 
   it("a probe with no tool, or one that never finished, proves nothing and fails; no router to borrow an image from is said, not hidden", async () => {
-    await expect(
+    await assert.rejects(
       probeHostFirewall(run("host-probe=tool:missing\n").c),
-    ).rejects.toThrow(/no `nc`/);
-    await expect(
+      { message: /no `nc`/ },
+    );
+    await assert.rejects(
       probeHostFirewall(run("host-probe=bridge:refused\n").c),
-    ).rejects.toThrow(/did not finish/);
+      { message: /did not finish/ },
+    );
     const none = run("host-probe=skipped\n");
-    expect(await probeHostFirewall(none.c)).toBe("skipped");
-    expect(none.logs.join("\n")).toContain("was not tested from a container");
+    assert.equal(await probeHostFirewall(none.c), "skipped");
+    assert.ok(none.logs.join("\n").includes("was not tested from a container"));
   });
 });
 
@@ -355,10 +393,10 @@ describe("machine.firewall.sshFrom: who may open port 22", () => {
       mosh: false,
     };
     const refused = HostSpecSchema.safeParse(base);
-    expect(refused.success).toBe(false);
-    expect(JSON.stringify(refused.error?.issues)).toContain("sshFrom");
+    assert.equal(refused.success, false);
+    assert.ok(JSON.stringify(refused.error?.issues).includes("sshFrom"));
     base.machine.firewall.host = true;
-    expect(HostSpecSchema.safeParse(base).success).toBe(true);
+    assert.equal(HostSpecSchema.safeParse(base).success, true);
   });
 
   const open = () => {
@@ -370,10 +408,10 @@ describe("machine.firewall.sshFrom: who may open port 22", () => {
     inboundRules(spec, false).find((r) => r.port === "22")!;
 
   it("is anyone without a range, and exactly the listed ranges with one, in the cloud's rules", () => {
-    expect(ssh(open()).sourceIps).toEqual(["0.0.0.0/0", "::/0"]);
+    assert.deepEqual(ssh(open()).sourceIps, ["0.0.0.0/0", "::/0"]);
     const narrowed = open();
     narrowed.machine.firewall.sshFrom = ["203.0.113.0/24", "2001:db8::/32"];
-    expect(ssh(narrowed).sourceIps).toEqual([
+    assert.deepEqual(ssh(narrowed).sourceIps, [
       "203.0.113.0/24",
       "2001:db8::/32",
     ]);
@@ -382,9 +420,10 @@ describe("machine.firewall.sshFrom: who may open port 22", () => {
   it("stays open to anyone for the one bootstrap converge that joins the tailnet", () => {
     const spec = freshSpec();
     spec.machine.firewall.sshFrom = ["203.0.113.0/24"];
-    expect(
+    assert.deepEqual(
       inboundRules(spec, true).find((r) => r.port === "22")!.sourceIps,
-    ).toEqual(["0.0.0.0/0", "::/0"]);
+      ["0.0.0.0/0", "::/0"],
+    );
   });
 
   it("is the same list in the host's own table, one match per address family", () => {
@@ -392,19 +431,19 @@ describe("machine.firewall.sshFrom: who may open port 22", () => {
     spec.machine.firewall.host = true;
     spec.machine.firewall.sshFrom = ["203.0.113.0/24", "2001:db8::/32"];
     const t = renderHostNft(spec);
-    expect(t).toContain("ip saddr { 203.0.113.0/24 } tcp dport 22 accept");
-    expect(t).toContain("ip6 saddr { 2001:db8::/32 } tcp dport 22 accept");
+    assert.ok(t.includes("ip saddr { 203.0.113.0/24 } tcp dport 22 accept"), t);
+    assert.ok(t.includes("ip6 saddr { 2001:db8::/32 } tcp dport 22 accept"), t);
     // One family open never widens the other.
     const half = open();
     half.machine.firewall.host = true;
     half.machine.firewall.sshFrom = ["::/0"];
-    expect(renderHostNft(half)).toContain(
-      "meta nfproto ipv6 tcp dport 22 accept",
+    assert.ok(
+      renderHostNft(half).includes("meta nfproto ipv6 tcp dport 22 accept"),
     );
-    expect(renderHostNft(half)).not.toContain("meta nfproto ipv4 tcp dport 22");
+    assert.ok(!renderHostNft(half).includes("meta nfproto ipv4 tcp dport 22"));
     // Without a range the line has no source match at all.
     const anyone = open();
     anyone.machine.firewall.host = true;
-    expect(renderHostNft(anyone)).toMatch(/^\s+tcp dport 22 accept # SSH/m);
+    assert.match(renderHostNft(anyone), /^\s+tcp dport 22 accept # SSH/m);
   });
 });

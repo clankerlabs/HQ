@@ -13,8 +13,9 @@
 //
 // The Worker (src/index.ts) verifies the token on every request and states the principal it resolved in PRINCIPAL_HEADER,
 // which it takes off anything a client sends; this object then refuses a request that names a different agent.
+import { isObject } from "@clankerlabs/common/core/values";
 import { DurableObject } from "cloudflare:workers";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { BODY_MAX_BYTES } from "../shared/body.ts";
 import { utf8 } from "../shared/encoding.ts";
 import {
@@ -25,7 +26,7 @@ import {
   refusal,
   text,
 } from "../shared/http.ts";
-import { isObject, type JsonObject, parseJson } from "../shared/json.ts";
+import { type JsonObject, parseJson } from "../shared/json.ts";
 import { LOGIN_RE } from "../shared/names.ts";
 import { migrate } from "../shared/sql.ts";
 import { Agents } from "./agents.ts";

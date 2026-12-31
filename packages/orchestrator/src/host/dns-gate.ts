@@ -1,6 +1,6 @@
 /**
  * Refuse a host `up`/`converge` whose plan would DELETE or REPLACE a DNS
- * record. Run before every HOST apply (host/engine.ts). Container records are not
+ * record. Run before every HOST apply (host/stack.ts). Container records are not
  * program resources (dns/cloudflare.ts), so this gate never sees them — their
  * safety is the in-code ownership tag.
  *

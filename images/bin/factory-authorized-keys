@@ -44,9 +44,9 @@ FACTORY_SSH_KEYS_TTL="${FACTORY_SSH_KEYS_TTL:-86400}"
 factory_keys_url() {
   case "$1" in
     github-keys) printf 'https://github.com/%s.keys\n' "$2" ;;
-    sshid)       printf 'https://sshid.io/%s/keys\n' "$2" ;;
-    list)        ;;
-    *)           return 1 ;;
+    sshid) printf 'https://sshid.io/%s/keys\n' "$2" ;;
+    list) ;;
+    *) return 1 ;;
   esac
 }
 
@@ -56,13 +56,18 @@ factory_live_keys() {
   src=$(cat "$STATE/keysource" 2>/dev/null) || return 1
   case "$src" in
     github-keys)
-      login=$(cat "$STATE/login" 2>/dev/null); [ -n "$login" ] || return 1
-      curl -sf --max-time 3 "$(factory_keys_url github-keys "$login")" ;;
+      login=$(cat "$STATE/login" 2>/dev/null)
+      [ -n "$login" ] || return 1
+      curl -sf --max-time 3 "$(factory_keys_url github-keys "$login")"
+      ;;
     sshid)
-      user=$(cat "$STATE/sshid" 2>/dev/null); [ -n "$user" ] || return 1
-      curl -sf --max-time 1 "$(factory_keys_url sshid "$user")" ;;
+      user=$(cat "$STATE/sshid" 2>/dev/null)
+      [ -n "$user" ] || return 1
+      curl -sf --max-time 1 "$(factory_keys_url sshid "$user")"
+      ;;
     list)
-      cat "$STATE/keys" 2>/dev/null ;;
+      cat "$STATE/keys" 2>/dev/null
+      ;;
     *) return 1 ;;
   esac
 }

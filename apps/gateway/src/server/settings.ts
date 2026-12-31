@@ -302,7 +302,7 @@ export function clusterProblem({
 }
 
 // ---- The web app ---------------------------------------------------------------
-// `apps/client/` (a single-page app and its worker, apps/client/pages/_worker.js) is
+// `apps/client/` (a single-page app and its worker, apps/client/pages/_worker.ts) is
 // normally published to a hosted static platform. With GATEWAY_APP_DIR naming
 // a directory that holds the built app -- index.html and its files, with
 // `_worker.js` and `_headers` beside them, exactly the directory that platform
@@ -353,7 +353,7 @@ export function checkAppDir(dir: string): { readonly headers: boolean } {
   for (const file of APP_REQUIRED_FILES) {
     if (!existsSync(path.join(dir, file))) {
       throw new Error(
-        `GATEWAY_APP_DIR ${dir} has no ${file}: it must hold the built app (apps/client/dist) with apps/client/pages/_worker.js and _headers copied into it`,
+        `GATEWAY_APP_DIR ${dir} has no ${file}: it must hold the built app (apps/client/dist, with its _worker.js and _headers)`,
       );
     }
   }

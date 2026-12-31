@@ -1,4 +1,7 @@
-import { neonProjectProvider } from "../src/components/postgres.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { neonProjectProvider } from "../src/components/postgres.ts";
 
 const base = {
   apiKey: "napi_SECRET",
@@ -49,19 +52,19 @@ describe("the database project provider", () => {
   it("creates the project with its first database and role, bearer auth, no key in the body", async () => {
     const calls = stub([{ status: 201, body: created }]);
     const r = await neonProjectProvider.create!(base);
-    expect(calls[0]!.url).toBe("https://console.neon.tech/api/v2/projects");
-    expect(calls[0]!.init.method).toBe("POST");
-    expect(calls[0]!.init.headers.Authorization).toBe("Bearer napi_SECRET");
-    expect(calls[0]!.init.body).not.toContain("napi_SECRET");
+    assert.equal(calls[0]!.url, "https://console.neon.tech/api/v2/projects");
+    assert.equal(calls[0]!.init.method, "POST");
+    assert.equal(calls[0]!.init.headers.Authorization, "Bearer napi_SECRET");
+    assert.ok(!calls[0]!.init.body.includes("napi_SECRET"));
     const sent = JSON.parse(calls[0]!.init.body).project;
-    expect(sent.branch).toEqual({ database_name: "app", role_name: "app" });
-    expect(sent.default_endpoint_settings).toEqual({
+    assert.deepEqual(sent.branch, { database_name: "app", role_name: "app" });
+    assert.deepEqual(sent.default_endpoint_settings, {
       autoscaling_limit_min_cu: 0.25,
       autoscaling_limit_max_cu: 1,
       suspend_timeout_seconds: 300,
     });
-    expect(r.id).toBe("proj-1");
-    expect(r.outs).toMatchObject({
+    assert.equal(r.id, "proj-1");
+    assertParts(r.outs, {
       host: "ep-1.neon.tech",
       pooledHost: "ep-1-pooler.neon.tech",
       user: "app",
@@ -74,7 +77,7 @@ describe("the database project provider", () => {
     const { suspendSeconds: _unset, ...withoutSuspend } = base;
     await neonProjectProvider.create!(withoutSuspend);
     const sent = JSON.parse(calls[0]!.init.body).project;
-    expect(sent.default_endpoint_settings).toEqual({
+    assert.deepEqual(sent.default_endpoint_settings, {
       autoscaling_limit_min_cu: 0.25,
       autoscaling_limit_max_cu: 1,
     });
@@ -82,13 +85,13 @@ describe("the database project provider", () => {
 
   it("names the failure without the key, and refuses an answer with no connection", async () => {
     stub([{ status: 401, body: { message: "bad key" } }]);
-    await expect(neonProjectProvider.create!(base)).rejects.toThrow(
-      /\(401\): bad key$/,
-    );
+    await assert.rejects(neonProjectProvider.create!(base), {
+      message: /\(401\): bad key$/,
+    });
     stub([{ status: 201, body: { project: { id: "x" } } }]);
-    await expect(neonProjectProvider.create!(base)).rejects.toThrow(
-      /no connection/,
-    );
+    await assert.rejects(neonProjectProvider.create!(base), {
+      message: /no connection/,
+    });
   });
 
   it("replaces on an immutable input, updates in place on a size change, and is quiet when nothing changed", async () => {
@@ -96,17 +99,22 @@ describe("the database project provider", () => {
       NonNullable<typeof neonProjectProvider.diff>
     >[1];
     const same = await neonProjectProvider.diff!("proj-1", olds, base);
-    expect(same.changes).toBe(false);
+    assert.equal(same.changes, false);
     const grown = await neonProjectProvider.diff!("proj-1", olds, {
       ...base,
       maxCu: 2,
     });
-    expect(grown).toMatchObject({ changes: true, replaces: [] });
+    assertParts(grown, { changes: true, replaces: [] });
+    assert.equal(grown.replaces!.length, 0);
     const moved = await neonProjectProvider.diff!("proj-1", olds, {
       ...base,
       region: "aws-us-east-2",
     });
-    expect(moved).toMatchObject({ changes: true, replaces: ["region"] });
+    assertParts(moved, {
+      changes: true,
+      replaces: ["region"],
+    });
+    assert.equal(moved.replaces!.length, 1);
   });
 
   it("patches the settings and deletes the project, tolerating one already gone", async () => {
@@ -119,15 +127,16 @@ describe("the database project provider", () => {
         maxCu: 2,
       } as never,
     );
-    expect(calls[0]!.init.method).toBe("PATCH");
-    expect(calls[0]!.url).toMatch(/\/projects\/proj-1$/);
+    assert.equal(calls[0]!.init.method, "PATCH");
+    assert.match(calls[0]!.url, /\/projects\/proj-1$/);
     calls = stub([{ status: 404, body: {} }]);
-    await expect(
-      neonProjectProvider.delete!("proj-1", base as never),
-    ).resolves.toBeUndefined();
+    assert.equal(
+      await neonProjectProvider.delete!("proj-1", base as never),
+      undefined,
+    );
     stub([{ status: 500, body: { message: "boom" } }]);
-    await expect(
-      neonProjectProvider.delete!("proj-1", base as never),
-    ).rejects.toThrow(/\(500\): boom$/);
+    await assert.rejects(neonProjectProvider.delete!("proj-1", base as never), {
+      message: /\(500\): boom$/,
+    });
   });
 });

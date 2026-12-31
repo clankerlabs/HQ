@@ -4,9 +4,9 @@ import {
   INSTALL_DOCKER,
   INSTALL_TAILSCALE,
   TAILSCALE_VERSION_FUNCTIONS,
-} from "../../host/apt-sources.js";
-import { TAILSCALE_MIN_VERSION } from "../../tailscale-pin.js";
-import type { ProviderContext } from "../context.js";
+} from "../../host/apt-sources.ts";
+import { TAILSCALE_MIN_VERSION } from "../../host/tailscale-pin.ts";
+import type { ProviderContext } from "../context.ts";
 
 /**
  * `machine.provider: existing` over `transport.provider: ssh` — a server the

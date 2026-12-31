@@ -1,10 +1,10 @@
-import { SECRET_SIGNATURE } from "./automation.js";
-import { isInfrastructure, urnLogicalName } from "../host/engine.js";
-import { phase } from "../host/phase.js";
-import type { DiffEvent, ExportedState } from "./driver.js";
-import { infraDriftLifecycle } from "./infra-lifecycle.js";
-import { programEnv, type RepoInfra } from "./repo.js";
-import type { PolicyOptions } from "./policy.js";
+import { SECRET_SIGNATURE } from "./automation.ts";
+import { isInfrastructure, urnLogicalName } from "../host/stack.ts";
+import { phase } from "../host/phase.ts";
+import type { DiffEvent, ExportedState } from "./driver.ts";
+import { infraDriftLifecycle } from "./infra-lifecycle.ts";
+import { programEnv, type RepoInfra } from "./repo.ts";
+import type { PolicyOptions } from "./policy.ts";
 
 /**
  * DRIFT: a resource changed outside the orchestrator. Detected without applying

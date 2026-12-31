@@ -24,22 +24,22 @@ import {
   type ListInfo,
   type ListSendResult,
   type MailErrorCode,
-} from "../contract.js";
-import { sha256Hex } from "../crypto.js";
-import { callList, corsFor, type HandlerContext } from "./context.js";
+} from "../contract.ts";
+import { sha256Hex } from "../crypto.ts";
+import { callList, corsFor, type HandlerContext } from "./context.ts";
 import {
   captchaPasses,
   errorLocation,
   parseInput,
   wantsJson,
-} from "./forms.js";
-import { hashIp } from "./keys.js";
+} from "./forms.ts";
+import { hashIp } from "./keys.ts";
 import {
   badLinkPage,
   confirmedPage,
   notEnabledPage,
   unsubscribedPage,
-} from "./list-pages.js";
+} from "./list-pages.ts";
 import {
   PENDING_TTL_MS,
   confirmToken,
@@ -52,10 +52,10 @@ import {
   type ListSendCommand,
   type SubscribeCommand,
   type UnsubscribeCommand,
-} from "./list-store.js";
-import type { Delivery } from "./object.js";
-import { tokenMatches } from "./send.js";
-import type { ServiceConfig } from "./util.js";
+} from "./list-store.ts";
+import type { Delivery } from "./object.ts";
+import { tokenMatches } from "./send.ts";
+import type { ServiceConfig } from "./util.ts";
 import {
   errorResponse,
   idOf,
@@ -63,7 +63,7 @@ import {
   logEvent,
   readBody,
   redirect,
-} from "./util.js";
+} from "./util.ts";
 
 const SUBSCRIBE_PATH = /^\/v1\/lists\/([^/]{1,130})\/([^/]{1,40})\/subscribe$/;
 const SEND_PATH = /^\/v1\/lists\/([^/]{1,130})\/([^/]{1,40})\/send$/;

@@ -43,6 +43,12 @@ dns:
 access:
   provider: none
 
+image:
+  # Where this host's images come from: the namespace your own image pipeline pushes to, and the
+  # repository and branch whose signature the host accepts on them.
+  namespace: ghcr.io/acme
+  signedBy: acme/hq@main
+
 # One Secrets Manager secret per name, `acme/hosts/<NAME>`, read with the same
 # role: grant it `secretsmanager:GetSecretValue`, `CreateSecret`,
 # `PutSecretValue` and `ListSecrets` on that prefix.

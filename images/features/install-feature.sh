@@ -22,24 +22,39 @@ set -euo pipefail
 folder="${1:?usage: install-feature.sh <feature-folder> [option=value ...]}"
 shift
 meta="$folder/devcontainer-feature.json"
-[ -f "$meta" ] || { echo "install-feature: $meta is not there" >&2; exit 1; }
-[ -f "$folder/install.sh" ] || { echo "install-feature: $folder/install.sh is not there" >&2; exit 1; }
-command -v jq >/dev/null || { echo "install-feature: jq is not installed" >&2; exit 1; }
+[ -f "$meta" ] || {
+  echo "install-feature: $meta is not there" >&2
+  exit 1
+}
+[ -f "$folder/install.sh" ] || {
+  echo "install-feature: $folder/install.sh is not there" >&2
+  exit 1
+}
+command -v jq >/dev/null || {
+  echo "install-feature: jq is not installed" >&2
+  exit 1
+}
 
 id="$(jq -er '.id' "$meta")"
 declare -A given=()
 for kv in "$@"; do
   case "$kv" in
     *=*) given["${kv%%=*}"]="${kv#*=}" ;;
-    *) echo "install-feature: $id: an option is name=value, got '$kv'" >&2; exit 1 ;;
+    *)
+      echo "install-feature: $id: an option is name=value, got '$kv'" >&2
+      exit 1
+      ;;
   esac
 done
 for name in "${!given[@]}"; do
   jq -e --arg n "$name" '.options // {} | has($n)' "$meta" >/dev/null \
-    || { echo "install-feature: $id has no option '$name' (it has: $(jq -r '.options // {} | keys | join(", ")' "$meta"))" >&2; exit 1; }
+    || {
+      echo "install-feature: $id has no option '$name' (it has: $(jq -r '.options // {} | keys | join(", ")' "$meta"))" >&2
+      exit 1
+    }
 done
 
-env_name() { printf '%s' "$1" | tr 'a-z' 'A-Z' | sed -e 's/[^A-Z0-9_]/_/g' -e 's/^[0-9_]*//'; }
+env_name() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | sed -e 's/[^A-Z0-9_]/_/g' -e 's/^[0-9_]*//'; }
 
 while IFS= read -r name; do
   type="$(jq -r --arg n "$name" '.options[$n].type' "$meta")"
@@ -48,9 +63,16 @@ while IFS= read -r name; do
     value="$(jq -er --arg n "$name" '.options[$n].default | tostring' "$meta")"
   fi
   case "$type" in
-    boolean) case "$value" in true|false) ;; *) echo "install-feature: $id: option '$name' is true or false, got '$value'" >&2; exit 1 ;; esac ;;
+    boolean) case "$value" in true | false) ;; *)
+      echo "install-feature: $id: option '$name' is true or false, got '$value'" >&2
+      exit 1
+      ;;
+    esac ;;
     string) ;;
-    *) echo "install-feature: $id: option '$name' has the type '$type' (string or boolean)" >&2; exit 1 ;;
+    *)
+      echo "install-feature: $id: option '$name' has the type '$type' (string or boolean)" >&2
+      exit 1
+      ;;
   esac
   if jq -e --arg n "$name" '.options[$n] | has("enum")' "$meta" >/dev/null \
     && ! jq -e --arg n "$name" --arg v "$value" '.options[$n].enum | index($v)' "$meta" >/dev/null; then

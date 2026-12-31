@@ -1,6 +1,7 @@
+import { after } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * The process environment a stage under test is given, with every folder the engine's own
@@ -14,8 +15,8 @@ import * as path from "node:path";
  * shares with the user's own is written through. Nothing here is the user's or another test file's.
  */
 export function hermeticStateEnv(): NodeJS.ProcessEnv {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "hq-state-env-"));
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDir("hq-state-env-");
+  after(() => fs.rmSync(root, { recursive: true, force: true }));
   return {
     XDG_CONFIG_HOME: path.join(root, "config"),
     XDG_DATA_HOME: path.join(root, "data"),

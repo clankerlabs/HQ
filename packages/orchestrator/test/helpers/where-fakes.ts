@@ -1,5 +1,5 @@
-import type { ExecResult } from "../../src/readiness.js";
-import type { HostAnswer, Route, WhereProbes } from "../../src/where.js";
+import type { ExecResult } from "../../src/doctor/readiness.ts";
+import type { HostAnswer, Route, WhereProbes } from "../../src/where/where.ts";
 
 /** A program's answer, as a test writes it: `ok("text")`, `fail(1, "stderr")`, or `GONE` (not installed). */
 export const ok = (out: string): ExecResult => ({ code: 0, out, err: "" });

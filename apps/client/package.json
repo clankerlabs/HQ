@@ -1,16 +1,16 @@
 {
-  "name": "client",
+  "name": "@clankerlabs/client",
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "node --import ./test-support/register.mjs --test src/*.test.ts",
+    "test": "node --import ./test/register.ts --test \"test/**/*.test.ts\"",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.ts",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "screens": "node e2e/screens.ts",
     "knip": "knip",
-    "check:types": "tsc --noEmit -p tsconfig.json"
+    "check:types": "tsc -p ."
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",

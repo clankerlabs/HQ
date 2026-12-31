@@ -1,9 +1,9 @@
-import { mailbox, MimeError, unsubscribeHeaders } from "../mime.js";
-import { signV4 } from "../sigv4.js";
-import type { MailDeps, MailEnv } from "../types.js";
-import { fetchOf } from "../util.js";
-import { httpFailure, ProviderError } from "./error.js";
-import type { MailProvider } from "./index.js";
+import { mailbox, MimeError, unsubscribeHeaders } from "../mime.ts";
+import { signV4 } from "../sigv4.ts";
+import type { MailDeps, MailEnv } from "../types.ts";
+import { fetchOf } from "../util.ts";
+import { httpFailure, ProviderError } from "./error.ts";
+import type { MailProvider } from "./index.ts";
 
 /** SESv2 `SendEmail` over HTTPS, signed with SigV4. */
 export function sesProvider(env: MailEnv, deps: MailDeps): MailProvider {

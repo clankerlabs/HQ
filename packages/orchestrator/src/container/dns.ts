@@ -1,13 +1,13 @@
-import { ingressProvider } from "../providers/ingress/index.js";
-import type { HostSpec } from "../schema/host.js";
-import { dnsProvider } from "../providers/dns/index.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
+import { ingressProvider } from "../providers/ingress/index.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { dnsProvider } from "../providers/dns/index.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
 import {
   assertNotReserved,
   type ContainerPlan,
   type PodPlan,
-} from "../plan.js";
-import { publicHostnames } from "./routes.js";
+} from "../plan/plan.ts";
+import { publicHostnames } from "./routes.ts";
 
 /**
  * CONTAINER DNS: one proxied CNAME per public hostname, pointed at the
@@ -33,13 +33,13 @@ import { publicHostnames } from "./routes.js";
 export {
   isAdoptable,
   reconcileContainerDns,
-} from "../providers/dns/cloudflare-records.js";
-export type { ContainerDnsResult } from "../providers/dns/types.js";
-import type { ContainerDnsResult, DnsTarget } from "../providers/dns/types.js";
+} from "../providers/dns/cloudflare-records.ts";
+export type { ContainerDnsResult } from "../providers/dns/types.ts";
+import type { ContainerDnsResult, DnsTarget } from "../providers/dns/types.ts";
 import {
   reconcilePodProgram,
   type PodProgramDeps,
-} from "../providers/dns/pod-program.js";
+} from "../providers/dns/pod-program.ts";
 
 /**
  * What a publish or a removal is FOR: one container (its plan's public

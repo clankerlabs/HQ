@@ -6,15 +6,20 @@
  * outside an `enum` is refused before install.sh runs, `containerEnv` is in the install's environment,
  * and `_REMOTE_USER` names the developer.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
-const RUNNER = path.resolve(__dirname, "../images/features/install-feature.sh");
+const RUNNER = path.resolve(
+  import.meta.dirname,
+  "../images/features/install-feature.sh",
+);
 
 function feature(manifest: Record<string, unknown>, install: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feature-"));
+  const dir = tempDir("feature-");
   fs.writeFileSync(
     path.join(dir, "devcontainer-feature.json"),
     JSON.stringify({ id: "probe", version: "1.0.0", ...manifest }),
@@ -48,9 +53,12 @@ describe("install-feature.sh", () => {
 
   it("gives install.sh the declared defaults, the containerEnv and the user, from the Feature's own folder", () => {
     const r = run(dir);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain(
-      `VERSION=1.2.3 ACPVERSION=0.1.0 MODE=fast FLAG=false ENV=from-the-manifest USER=nobody PWD=${path.basename(dir)}`,
+    assert.equal(r.status, 0);
+    assert.ok(
+      r.stdout.includes(
+        `VERSION=1.2.3 ACPVERSION=0.1.0 MODE=fast FLAG=false ENV=from-the-manifest USER=nobody PWD=${path.basename(dir)}`,
+      ),
+      r.stdout,
     );
   });
 
@@ -62,46 +70,50 @@ describe("install-feature.sh", () => {
       "mode=slow",
       "flag=true",
     );
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain(
-      "VERSION=9.9.9 ACPVERSION=8.8.8 MODE=slow FLAG=true",
+    assert.equal(r.status, 0);
+    assert.ok(
+      r.stdout.includes("VERSION=9.9.9 ACPVERSION=8.8.8 MODE=slow FLAG=true"),
+      r.stdout,
     );
   });
 
   it("refuses an option the Feature does not declare, naming the ones it has", () => {
     const r = run(dir, "nope=1");
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("probe has no option 'nope'");
-    expect(r.stderr).toContain("acpVersion, flag, mode, version");
-    expect(r.stdout).not.toContain("VERSION=");
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes("probe has no option 'nope'"), r.stderr);
+    assert.ok(r.stderr.includes("acpVersion, flag, mode, version"), r.stderr);
+    assert.ok(!r.stdout.includes("VERSION="), r.stdout);
   });
 
   it("refuses a value outside an enum, and a boolean that is not true or false", () => {
     const e = run(dir, "mode=medium");
-    expect(e.status).toBe(1);
-    expect(e.stderr).toContain("is one of fast, slow, got 'medium'");
+    assert.equal(e.status, 1);
+    assert.ok(
+      e.stderr.includes("is one of fast, slow, got 'medium'"),
+      e.stderr,
+    );
     const b = run(dir, "flag=yes");
-    expect(b.status).toBe(1);
-    expect(b.stderr).toContain("is true or false");
+    assert.equal(b.status, 1);
+    assert.ok(b.stderr.includes("is true or false"), b.stderr);
   });
 
   it("refuses an option that is not name=value", () => {
     const r = run(dir, "version");
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("an option is name=value");
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes("an option is name=value"), r.stderr);
   });
 
   it("stops when install.sh fails, with its status", () => {
     const failing = feature({}, "exit 7");
-    expect(run(failing).status).toBe(7);
+    assert.equal(run(failing).status, 7);
   });
 
   it("refuses a folder with no manifest or no install script", () => {
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), "feature-"));
-    expect(run(empty).status).toBe(1);
+    const empty = tempDir("feature-");
+    assert.equal(run(empty).status, 1);
     fs.writeFileSync(path.join(empty, "devcontainer-feature.json"), "{}");
     const r = run(empty);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("install.sh is not there");
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes("install.sh is not there"), r.stderr);
   });
 });

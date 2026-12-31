@@ -1,4 +1,7 @@
-import { openState, withHostShell } from "../host/engine.js";
+import { sha256 } from "../shared/values.ts";
+import { isPodInput } from "./container-input.ts";
+import { openState } from "../host/state.ts";
+import { withHostShell } from "../host/host-shell.ts";
 import {
   ARCHIVE_MAX_BYTES,
   archiveQuiet,
@@ -7,24 +10,23 @@ import {
   readMarks,
   receivedArchive,
   SEND_ARCHIVE_SH,
-  sha256,
   sizeOf,
   SUM256_SH,
   sumLine,
   unpacks,
   UNPACKED_MAX_BYTES,
-} from "../host/archive-wire.js";
-import { shellQuote } from "../host/shell.js";
-import type { SshRunner, SshTarget } from "../transport/ssh.js";
-import { projectName } from "../plan.js";
-import type { StateObjects } from "../providers/state/objects.js";
-import { containerName } from "../runtime/compose/render.js";
-import { assertRuntimeBuilt } from "../runtime/index.js";
-import { normaliseRepoUrl } from "../schema/fleet.js";
-import type { HostSpec } from "../schema/host.js";
-import { registryHost } from "../schema/safe.js";
-import type { ContainerDeps } from "./deps.js";
-import type { PodInput, VerbInput } from "./lifecycle.js";
+} from "../host/archive-wire.ts";
+import { shellQuote } from "../host/shell.ts";
+import type { SshRunner, SshTarget } from "../transport/ssh.ts";
+import { projectName } from "../plan/plan.ts";
+import type { StateObjects } from "../providers/state/objects.ts";
+import { containerName } from "../runtime/compose/render.ts";
+import { assertRuntimeBuilt } from "../runtime/index.ts";
+import { normaliseRepoUrl } from "../schema/fleet.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { registryHost } from "../schema/safe.ts";
+import type { ContainerDeps } from "./deps.ts";
+import type { VerbInput } from "./container-input.ts";
 
 /**
  * POD CHECKPOINTS: one developer container, saved and put back, on the same host or another.
@@ -65,7 +67,7 @@ import type { PodInput, VerbInput } from "./lifecycle.js";
  * the container keeps running it: a later provision (plain, or for another member of the pod) reads
  * the image the container runs and keeps it, until the container is purged. A retry of the same
  * checkpoint after a provision that failed reuses what the first run made, and a provision that
- * failed before the container existed removes what the restore made (container/lifecycle.ts).
+ * failed before the container existed removes what the restore made (container/single-container.ts, container/pod-provision.ts).
  *
  * What a checkpoint never holds is what the engine wrote into the container for its own boot, which
  * a person would be handed with the archive: the broker credential file (`/run/factory`, which the
@@ -197,9 +199,6 @@ function assertCheckpointId(id: string): void {
     );
 }
 
-const isPod = (input: VerbInput): input is PodInput =>
-  "kind" in input && input.kind === "pod";
-
 /**
  * The container a checkpoint is taken of: a lone container's, or the pod member `entry` names
  * (else the pod's selected one, else its only one).
@@ -208,7 +207,7 @@ export function checkpointSubject(
   input: VerbInput,
   entry?: string,
 ): CheckpointSubject {
-  if (!isPod(input)) {
+  if (!isPodInput(input)) {
     const project = projectName(input.manifest, input.user);
     const id = normaliseRepoUrl(input.manifest.repo.url ?? "");
     return {
@@ -761,7 +760,7 @@ export async function checkpointForProvision(
   const store = await checkpointStore(input.spec, deps);
   const { meta, archive } = await readCheckpoint(store, input.user, id);
   let subject: CheckpointSubject | undefined;
-  if (isPod(input)) {
+  if (isPodInput(input)) {
     const m = input.members.find((x) =>
       sameRepo(meta.repo, {
         name: x.manifest.repo.name,

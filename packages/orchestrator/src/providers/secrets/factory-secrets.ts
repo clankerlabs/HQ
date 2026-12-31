@@ -1,4 +1,4 @@
-import { pickResolved, type SecretsProvider } from "./types.js";
+import { pickResolved, type SecretsProvider } from "./types.ts";
 
 /** The environment variable the reusable workflow forwards its ONE secret into. */
 const FACTORY_SECRETS_ENV = "FACTORY_SECRETS";

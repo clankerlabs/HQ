@@ -1,9 +1,9 @@
-import type { ClientRecord } from "../contract.js";
-import type { KeyRing } from "./keys.js";
-import type { CommandAnswer } from "./object.js";
-import type { Registry } from "./registry.js";
-import type { MailDeps, MailEnv } from "./types.js";
-import type { ServiceConfig } from "./util.js";
+import type { ClientRecord } from "../contract.ts";
+import type { KeyRing } from "./keys.ts";
+import type { CommandAnswer } from "./object.ts";
+import type { Registry } from "./registry.ts";
+import type { MailDeps, MailEnv } from "./types.ts";
+import type { ServiceConfig } from "./util.ts";
 
 /** What every handler is given: the request's bindings and the isolate's caches. */
 export interface HandlerContext {

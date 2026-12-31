@@ -1,7 +1,7 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as hcloud from "@pulumi/hcloud";
-import { secretValue, type ProviderContext } from "../context.js";
-import { sshSettings } from "../../schema/host.js";
+import { secretValue, type ProviderContext } from "../context.ts";
+import { sshSettings } from "../../schema/host.ts";
 
 /**
  * `machine.provider: hetzner` — the SSH key, the firewall and the server.
@@ -10,7 +10,7 @@ import { sshSettings } from "../../schema/host.js";
  *   - The SshKey's public key comes from the SECRETS PROVIDER,
  *     not from a `tls.PrivateKey` resource whose private half then had to be
  *     exported as a secret output. `host up` mints the pair on the runner
- *     before the first apply and stores it there (host/engine.ts
+ *     before the first apply and stores it there (host/up.ts
  *     `ensureHostKeypair`), so no operator ever handles the private half.
  *   - `userData` is the minimal, secret-free first-boot script
  *     (host/cloud-init.ts). It is ForceNew, and an ignored input (below), so
@@ -22,8 +22,8 @@ import { sshSettings } from "../../schema/host.js";
  * and torn down by `orchestrator host down`. The data-bearing
  * backends (resources/*) are the protected ones, not the box.
  */
-export { firewallRules } from "./firewall.js";
-import { firewallRules } from "./firewall.js";
+export { firewallRules } from "./firewall.ts";
+import { firewallRules } from "./firewall.ts";
 
 export interface HetznerHost {
   server: hcloud.Server;

@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   mintContainerAuthKey,
   removeContainerDevices,
   selectContainerDevices,
   tailscaleClient,
-} from "../../src/container/tailscale.js";
-import { isHostDeviceName } from "../../src/providers/access/tailscale.js";
-import { fakeFetch } from "../helpers/fake-fetch.js";
-import { CONTAINER_SECRETS, loadInput } from "./helpers.js";
+} from "../../src/container/tailscale.ts";
+import { isHostDeviceName } from "../../src/providers/access/tailscale.ts";
+import { fakeFetch } from "../helpers/fake-fetch.ts";
+import { CONTAINER_SECRETS, loadInput } from "./helpers.ts";
 
 /**
  * The device matcher is EXACT: `name.split('.')[0] === hostname
@@ -25,7 +27,7 @@ const TAILNET = [
 ];
 
 describe("the device-name predicate (`isHostDeviceName`)", () => {
-  it.each([
+  for (const [hostname, device, expected] of [
     ["dev-al", "dev-al.tail.ts.net", true],
     ["dev-al", "dev-al-1.tail.ts.net", true],
     ["dev-al", "dev-alice.tail.ts.net", false],
@@ -38,30 +40,34 @@ describe("the device-name predicate (`isHostDeviceName`)", () => {
     ["alice-repoA", "alice-repoAB.tail.ts.net", false],
     ["alice-repo", "alice-repoA.tail.ts.net", false],
     ["dev-alice", "dev-alice", true],
-  ])("hostname %s vs device %s → %s", (hostname, device, expected) => {
-    expect(isHostDeviceName(hostname, device)).toBe(expected);
-  });
+  ] as [string, string, boolean][])
+    it(`hostname ${hostname} vs device ${device} → ${expected}`, () => {
+      assert.equal(isHostDeviceName(hostname, device), expected);
+    });
 });
 
 describe("selectContainerDevices over the plan's tailnet", () => {
   it("removing dev-al selects dev-al and dev-al-1 ONLY — never dev-alice", () => {
-    expect(selectContainerDevices("dev-al", TAILNET).map((d) => d.id)).toEqual([
-      "1",
-      "5",
-    ]);
+    assert.deepEqual(
+      selectContainerDevices("dev-al", TAILNET).map((d) => d.id),
+      ["1", "5"],
+    );
   });
   it("removing dev-alice selects dev-alice and dev-alice-12, not dev-al", () => {
-    expect(
+    assert.deepEqual(
       selectContainerDevices("dev-alice", TAILNET).map((d) => d.id),
-    ).toEqual(["2", "7"]);
+      ["2", "7"],
+    );
   });
   it("alice-repoA and alice-repoB are distinct containers", () => {
-    expect(
+    assert.deepEqual(
       selectContainerDevices("alice-repoA", TAILNET).map((d) => d.id),
-    ).toEqual(["3"]);
-    expect(
+      ["3"],
+    );
+    assert.deepEqual(
       selectContainerDevices("alice-repoB", TAILNET).map((d) => d.id),
-    ).toEqual(["4"]);
+      ["4"],
+    );
   });
   it("ONE device per pod: the pod's name selects itself and its -N duplicates only — never a per-repo name", () => {
     const withResidue = [
@@ -69,10 +75,11 @@ describe("selectContainerDevices over the plan's tailnet", () => {
       { id: "8", name: "dev-alice-web.tail.ts.net" },
       { id: "9", name: "dev-alice-storefront.tail.ts.net" },
     ];
-    expect(
+    assert.deepEqual(
       selectContainerDevices("dev-alice", withResidue).map((d) => d.name),
-    ).toEqual(["dev-alice.tail.ts.net", "dev-alice-12.tail.ts.net"]);
-    expect(isHostDeviceName("dev-alice", "dev-alice-web")).toBe(false);
+      ["dev-alice.tail.ts.net", "dev-alice-12.tail.ts.net"],
+    );
+    assert.equal(isHostDeviceName("dev-alice", "dev-alice-web"), false);
   });
 });
 
@@ -101,16 +108,26 @@ describe("removeContainerDevices", () => {
       clientId: "id",
       clientSecret: "s",
     });
-    expect(r.removed.map((d) => d.id)).toEqual(["2"]);
-    expect(r.failed.map((d) => d.id)).toEqual(["7"]);
+    assert.deepEqual(
+      r.removed.map((d) => d.id),
+      ["2"],
+    );
+    assert.deepEqual(
+      r.failed.map((d) => d.id),
+      ["7"],
+    );
     const deletes = calls.filter((c) => c.method === "DELETE");
-    expect(deletes.map((c) => c.url)).toEqual([
-      "https://api.tailscale.com/api/v2/device/2",
-      "https://api.tailscale.com/api/v2/device/7",
-    ]);
-    expect(deletes[0]!.headers.Authorization).toBe("Bearer bearer-1");
+    assert.deepEqual(
+      deletes.map((c) => c.url),
+      [
+        "https://api.tailscale.com/api/v2/device/2",
+        "https://api.tailscale.com/api/v2/device/7",
+      ],
+    );
+    assert.equal(deletes[0]!.headers.Authorization, "Bearer bearer-1");
     // The OAuth client is exchanged, never sent as a bearer.
-    expect(deletes.some((c) => c.headers.Authorization?.includes("id"))).toBe(
+    assert.equal(
+      deletes.some((c) => c.headers.Authorization?.includes("id")),
       false,
     );
 
@@ -132,7 +149,10 @@ describe("removeContainerDevices", () => {
         keep: (d) => d.id === "2",
       },
     );
-    expect(k.removed.map((d) => d.id)).toEqual(["7"]);
+    assert.deepEqual(
+      k.removed.map((d) => d.id),
+      ["7"],
+    );
   });
 });
 
@@ -172,7 +192,7 @@ describe("removeContainerDevices with a recorded device id", () => {
       ],
       { deviceId: "ours" },
     );
-    expect(r.removed).toEqual(["ours"]);
+    assert.deepEqual(r.removed, ["ours"]);
   });
 
   it("still clears the offline leftovers of its own name beside the recorded device", async () => {
@@ -183,7 +203,7 @@ describe("removeContainerDevices with a recorded device id", () => {
       ],
       { deviceId: "ours" },
     );
-    expect(r.removed.sort()).toEqual(["ours", "stale"]);
+    assert.deepEqual(r.removed.sort(), ["ours", "stale"]);
   });
 
   it("without a recorded id (an older record) the name decides, as before", async () => {
@@ -191,7 +211,7 @@ describe("removeContainerDevices with a recorded device id", () => {
       [{ id: "x", name: "dev-alice.tail.ts.net", online: true }],
       {},
     );
-    expect(r.removed).toEqual(["x"]);
+    assert.deepEqual(r.removed, ["x"]);
   });
 });
 
@@ -209,29 +229,30 @@ describe("mintContainerAuthKey", () => {
           : undefined,
     ]);
     const client = tailscaleClient(input.spec, CONTAINER_SECRETS, fetch)!;
-    expect(client.clientId).toBe("ts-client-id-LEAK-CANARY");
+    assert.equal(client.clientId, "ts-client-id-LEAK-CANARY");
     const key = await mintContainerAuthKey(
       input.spec,
       client,
       "orchestrator container dev-alice provision",
     );
-    expect(key).toBe("tskey-auth-1");
-    expect(
+    assert.equal(key, "tskey-auth-1");
+    assert.deepEqual(
       JSON.parse(calls.find((c) => c.url.endsWith("/keys"))!.body!),
-    ).toEqual({
-      capabilities: {
-        devices: {
-          create: {
-            reusable: false,
-            ephemeral: false,
-            preauthorized: true,
-            tags: ["tag:dev"],
+      {
+        capabilities: {
+          devices: {
+            create: {
+              reusable: false,
+              ephemeral: false,
+              preauthorized: true,
+              tags: ["tag:dev"],
+            },
           },
         },
+        expirySeconds: 3600,
+        description: "orchestrator container dev-alice provision",
       },
-      expirySeconds: 3600,
-      description: "orchestrator container dev-alice provision",
-    });
+    );
   });
 
   it("a pod's key carries `podTag` when the host spec names one, and the host's own tag otherwise", async () => {
@@ -255,17 +276,18 @@ describe("mintContainerAuthKey", () => {
       "orchestrator container dev-alice",
     );
     const body = JSON.parse(calls.find((c) => c.url.endsWith("/keys"))!.body!);
-    expect(body.capabilities.devices.create.tags).toEqual(["tag:dev-pod"]);
+    assert.deepEqual(body.capabilities.devices.create.tags, ["tag:dev-pod"]);
   });
 
   it("is undefined on a host without Tailscale, and refuses an unresolved OAuth client", async () => {
     const direct = await loadInput("minimal", "bob");
-    expect(
+    assert.equal(
       tailscaleClient(direct.spec, CONTAINER_SECRETS, fakeFetch([]).fetch),
-    ).toBeUndefined();
-    const ts = await loadInput("engineer", "alice");
-    expect(() => tailscaleClient(ts.spec, {}, fakeFetch([]).fetch)).toThrow(
-      "Tailscale OAuth client",
+      undefined,
     );
+    const ts = await loadInput("engineer", "alice");
+    assert.throws(() => tailscaleClient(ts.spec, {}, fakeFetch([]).fetch), {
+      message: /Tailscale OAuth client/,
+    });
   });
 });

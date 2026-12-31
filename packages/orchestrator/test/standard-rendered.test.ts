@@ -1,36 +1,34 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { app as defineApp } from "../src/app.js";
-import { REPLICA } from "../src/replica.js";
-import { checkStandard } from "../src/standard/check.js";
-import { loadStandard, standardSearchDirs } from "../src/standard/load.js";
 import { parse as parseYaml } from "yaml";
-import { checkWorkflows } from "../src/standard/workflow-rules.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { app as defineApp } from "../src/app/app.ts";
+import { REPLICA } from "../src/replica/replica.ts";
+import { checkStandard } from "../src/standard/check.ts";
+import { loadStandard, standardSearchDirs } from "../src/standard/load.ts";
+import { checkWorkflows } from "../src/standard/workflow-rules.ts";
 import {
   activeRendered,
   renderEntry,
   resolveValues,
   templateDigest,
-} from "../src/standard/render.js";
-import { initStandard } from "../src/standard/init.js";
+} from "../src/standard/render.ts";
+import { initStandard } from "../src/standard/init.ts";
 import {
   checkStandardRemote,
   extractStandardDeclaration,
   parseTree,
-} from "../src/standard/remote.js";
-import { standardSync } from "../src/standard/sync.js";
+} from "../src/standard/remote.ts";
+import { standardSync } from "../src/standard/sync.ts";
 
 /**
  * The `rendered` tier: a set's templates filled with the repository's values, checked byte for
  * byte, with a path the repository can take over. Real folders in a temp dir.
  */
 const COMMIT = "a".repeat(40);
-
-function tmp(prefix: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
 
 function put(dir: string, files: Record<string, string>) {
   for (const [rel, text] of Object.entries(files)) {
@@ -41,7 +39,7 @@ function put(dir: string, files: Record<string, string>) {
 
 /** A set that extends the engine's `repo` and renders three files. */
 function house(extra: Record<string, unknown> = {}): string {
-  const dir = tmp("standard-set-");
+  const dir = tempDir("standard-set-");
   put(dir, {
     "house.json": JSON.stringify({
       id: "house",
@@ -96,32 +94,38 @@ function load(set: string) {
 describe("the schema of a set that renders files", () => {
   it("merges rendered entries, values, secrets and conventions over the base", () => {
     const std = load(house({ conventions: { productionBranch: "trunk" } }));
-    expect(std.rendered.map((r) => r.path)).toEqual([
-      ".github/workflows/ci.yml",
-      ".github/workflows/deploy.yml",
-      ".github/workflows/infra.yml",
-      ".github/workflows/drift.yml",
-      ".github/workflows/previews.yml",
-      ".github/workflows/images.yml",
-      ".github/workflows/replicas.yml",
-      ".github/workflows/npm.yml",
-      "scripts/run.sh",
-      "conf.json",
-    ]);
+    assert.deepEqual(
+      std.rendered.map((r) => r.path),
+      [
+        ".github/workflows/ci.yml",
+        ".github/workflows/deploy.yml",
+        ".github/workflows/infra.yml",
+        ".github/workflows/drift.yml",
+        ".github/workflows/previews.yml",
+        ".github/workflows/images.yml",
+        ".github/workflows/replicas.yml",
+        ".github/workflows/npm.yml",
+        "scripts/run.sh",
+        "conf.json",
+      ],
+    );
     // The base's values (the pipelines') stay; the set's own are laid over the same names.
-    expect(Object.keys(std.values)).toEqual(
-      expect.arrayContaining(["engineRef", "stage", "buildCommand", "deploy"]),
+    assert.deepEqual(
+      ["engineRef", "stage", "buildCommand", "deploy"].filter(
+        (x) => !Object.keys(std.values).includes(x),
+      ),
+      [],
     );
     // A set's names join the base's (the engine's own secrets), never replace them.
-    expect(std.secretsAllowed).toEqual(
-      expect.arrayContaining([
-        "REPLICATOR_STATE_TOKEN",
-        "FACTORY_GITHUB_TOKEN",
-      ]),
+    assert.deepEqual(
+      ["REPLICATOR_STATE_TOKEN", "FACTORY_GITHUB_TOKEN"].filter(
+        (x) => !std.secretsAllowed.includes(x),
+      ),
+      [],
     );
     // A key the set states replaces the base's; the others keep the engine's defaults.
-    expect(std.conventions.productionBranch).toBe("trunk");
-    expect(std.conventions.protectedTypes.length).toBeGreaterThan(0);
+    assert.equal(std.conventions.productionBranch, "trunk");
+    assert.ok(std.conventions.protectedTypes.length > 0);
   });
 
   it("a layer on top replaces an entry by path and a value by name", () => {
@@ -145,20 +149,21 @@ describe("the schema of a set that renders files", () => {
       "mine/conf.json.tpl": '{ "mine": "%%stage%%" }\n',
     });
     const std = loadStandard("mine", standardSearchDirs([base]));
-    expect(std.rendered).toHaveLength(10);
-    expect(std.rendered.find((r) => r.path === "conf.json")?.why).toBe(
+    assert.equal(std.rendered.length, 10);
+    assert.equal(
+      std.rendered.find((r) => r.path === "conf.json")?.why,
       "mine instead",
     );
-    expect(std.values.stage?.default).toBe("preview");
+    assert.equal(std.values.stage?.default, "preview");
     const out = renderEntry(
       std,
       std.rendered.find((r) => r.path === "conf.json")!,
       { stage: "x" },
     );
-    expect(out.text).toBe('{ "mine": "x" }\n');
+    assert.equal(out.text, '{ "mine": "x" }\n');
   });
 
-  it.each([
+  for (const [name, values] of [
     ["an enum without options", { stage: { type: "enum", why: "x" } }],
     [
       "a default that is not one of the options",
@@ -173,9 +178,10 @@ describe("the schema of a set that renders files", () => {
       { flag: { type: "boolean", default: "yes", why: "x" } },
     ],
     ["a value name with a digit", { a1: { type: "string", why: "x" } }],
-  ])("refuses %s", (_name, values) => {
-    expect(() => load(house({ values }))).toThrow(/invalid/);
-  });
+  ] as const)
+    it(`refuses ${name}`, () => {
+      assert.throws(() => load(house({ values })), { message: /invalid/ });
+    });
 });
 
 describe("resolving the values", () => {
@@ -186,8 +192,8 @@ describe("resolving the values", () => {
       dir: "/x/My_App",
       declared: { stage: "production", engineRef: COMMIT },
     });
-    expect(r.problems).toEqual([]);
-    expect(r.values).toMatchObject({
+    assert.deepEqual(r.problems, []);
+    assertParts(r.values, {
       stage: "production",
       buildCommand: "pnpm run build",
       engineRef: COMMIT,
@@ -201,18 +207,24 @@ describe("resolving the values", () => {
       declared: { stage: "prod", nope: "x", buildCommand: true },
     });
     const text = r.problems.map((p) => p.message).join("\n");
-    expect(text).toContain("`standard.values.nope` is not a value");
-    expect(text).toContain("`stage` must be one of staging, production");
-    expect(text).toContain("`buildCommand` must be a string");
-    expect(text).toContain("`engineRef` is not set");
+    assert.ok(text.includes("`standard.values.nope` is not a value"), text);
+    assert.ok(
+      text.includes("`stage` must be one of staging, production"),
+      text,
+    );
+    assert.ok(text.includes("`buildCommand` must be a string"), text);
+    assert.ok(text.includes("`engineRef` is not set"), text);
   });
 
   it("renders a commit nobody set as the placeholder only when asked to", () => {
     const strict = resolveValues(std, { dir: "/x/app" });
-    expect(strict.problems.map((p) => p.name)).toEqual(["engineRef"]);
+    assert.deepEqual(
+      strict.problems.map((p) => p.name),
+      ["engineRef"],
+    );
     const lenient = resolveValues(std, { dir: "/x/app", lenient: true });
-    expect(lenient.problems).toEqual([]);
-    expect(lenient.values.engineRef).toBe("REPLACE_WITH_RELEASE_SHA");
+    assert.deepEqual(lenient.problems, []);
+    assert.equal(lenient.values.engineRef, "REPLACE_WITH_RELEASE_SHA");
   });
 });
 
@@ -232,26 +244,28 @@ describe("rendering a file", () => {
       path.join(std.dir, "house/ci.yml.tpl"),
       "utf8",
     );
-    expect(out.text.split("\n")[0]).toBe(
+    assert.equal(
+      out.text.split("\n")[0],
       `# orchestrator standard house@3, template ci.yml.tpl ${templateDigest(source)}`,
     );
-    expect(out.text).toContain("- run: make");
-    expect(out.text).toContain(`echo staging ${COMMIT} app`);
+    assert.ok(out.text.includes("- run: make"), out.text);
+    assert.ok(out.text.includes(`echo staging ${COMMIT} app`), out.text);
   });
 
   it("keeps a script's shebang first and gives a format with no comments no header", () => {
     const sh = renderEntry(std, entry("scripts/run.sh"), values).text;
-    expect(sh.split("\n")[0]).toBe("#!/usr/bin/env bash");
-    expect(sh.split("\n")[1]).toMatch(/^# orchestrator standard house@3/);
-    expect(renderEntry(std, entry("conf.json"), values).text).toBe(
+    assert.equal(sh.split("\n")[0], "#!/usr/bin/env bash");
+    assert.match(sh.split("\n")[1]!, /^# orchestrator standard house@3/);
+    assert.equal(
+      renderEntry(std, entry("conf.json"), values).text,
       '{ "stage": "staging" }\n',
     );
   });
 
   it("is the same bytes for the same input, and a changed template changes the header", () => {
     const a = renderEntry(std, entry("scripts/run.sh"), values).text;
-    expect(renderEntry(std, entry("scripts/run.sh"), values).text).toBe(a);
-    expect(templateDigest("a")).not.toBe(templateDigest("b"));
+    assert.equal(renderEntry(std, entry("scripts/run.sh"), values).text, a);
+    assert.notEqual(templateDigest("a"), templateDigest("b"));
   });
 });
 
@@ -261,21 +275,21 @@ describe("standard sync renders the tier", () => {
   it("creates the files, does nothing the second time, and renders again when a value changes", () => {
     const set = house();
     const std = load(set);
-    const dir = tmp("repo-");
+    const dir = tempDir("repo-");
     const first = standardSync({
       dir,
       standard: std,
       values: declared,
       write: true,
     });
-    expect(first.created).toEqual(
-      expect.arrayContaining([
-        ".github/workflows/ci.yml",
-        "scripts/run.sh",
-        "conf.json",
-      ]),
+    assert.deepEqual(
+      [".github/workflows/ci.yml", "scripts/run.sh", "conf.json"].filter(
+        (x) => !first.created.includes(x),
+      ),
+      [],
     );
-    expect(fs.readFileSync(path.join(dir, "conf.json"), "utf8")).toBe(
+    assert.equal(
+      fs.readFileSync(path.join(dir, "conf.json"), "utf8"),
       '{ "stage": "staging" }\n',
     );
     const again = standardSync({
@@ -284,36 +298,41 @@ describe("standard sync renders the tier", () => {
       values: declared,
       write: true,
     });
-    expect(again.created).not.toContain("conf.json");
-    expect(again.refreshed).toEqual([]);
+    assert.ok(!again.created.includes("conf.json"));
+    assert.deepEqual(again.refreshed, []);
     const moved = standardSync({
       dir,
       standard: std,
       values: { ...declared, stage: "production" },
       write: true,
     });
-    expect(moved.refreshed).toEqual(
-      expect.arrayContaining(["conf.json", ".github/workflows/ci.yml"]),
+    assert.deepEqual(
+      ["conf.json", ".github/workflows/ci.yml"].filter(
+        (x) => !moved.refreshed.includes(x),
+      ),
+      [],
     );
-    expect(fs.readFileSync(path.join(dir, "conf.json"), "utf8")).toContain(
-      "production",
+    assert.ok(
+      fs
+        .readFileSync(path.join(dir, "conf.json"), "utf8")
+        .includes("production"),
     );
   });
 
   it("without `write` says what it would do and writes nothing", () => {
-    const dir = tmp("repo-");
+    const dir = tempDir("repo-");
     const r = standardSync({
       dir,
       standard: load(house()),
       values: declared,
       write: false,
     });
-    expect(r.created).toContain("conf.json");
-    expect(fs.existsSync(path.join(dir, "conf.json"))).toBe(false);
+    assert.ok(r.created.includes("conf.json"));
+    assert.equal(fs.existsSync(path.join(dir, "conf.json")), false);
   });
 
   it("never writes a path the repository owns, and says what is left to pin when the commit is unset", () => {
-    const dir = tmp("repo-");
+    const dir = tempDir("repo-");
     put(dir, { "conf.json": '{ "mine": true }\n' });
     const r = standardSync({
       dir,
@@ -321,22 +340,25 @@ describe("standard sync renders the tier", () => {
       own: [{ path: "conf.json", reason: "ours" }],
       write: true,
     });
-    expect(r.kept).toContain("conf.json");
-    expect(fs.readFileSync(path.join(dir, "conf.json"), "utf8")).toBe(
+    assert.ok(r.kept.includes("conf.json"));
+    assert.equal(
+      fs.readFileSync(path.join(dir, "conf.json"), "utf8"),
       '{ "mine": true }\n',
     );
-    expect(r.next.join("\n")).toContain("standard.values.engineRef");
+    assert.ok(r.next.join("\n").includes("standard.values.engineRef"));
   });
 
   it("refuses a value the set does not declare", () => {
-    expect(() =>
-      standardSync({
-        dir: tmp("repo-"),
-        standard: load(house()),
-        values: { ...declared, nope: "x" },
-        write: true,
-      }),
-    ).toThrow(/not a value of the house standard/);
+    assert.throws(
+      () =>
+        standardSync({
+          dir: tempDir("repo-"),
+          standard: load(house()),
+          values: { ...declared, nope: "x" },
+          write: true,
+        }),
+      { message: /not a value of the house standard/ },
+    );
   });
 });
 
@@ -349,15 +371,16 @@ describe("standard check holds a rendered file to its render", () => {
     );
 
   function synced(): string {
-    const dir = tmp("repo-");
+    const dir = tempDir("repo-");
     standardSync({ dir, standard: std, values: declared, write: true });
     return dir;
   }
 
   it("passes a tree that was just rendered", () => {
-    expect(
+    assert.deepEqual(
       rendered({ dir: synced(), standard: std, values: declared }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("says where a hand edit differs, and how to fix it", () => {
@@ -365,28 +388,32 @@ describe("standard check holds a rendered file to its render", () => {
     const file = path.join(dir, "conf.json");
     fs.writeFileSync(file, '{ "stage": "hand" }\n');
     const [f] = rendered({ dir, standard: std, values: declared });
-    expect(f).toMatchObject({
+    assertParts(f, {
       rule: "rendered-file",
       path: "conf.json",
       severity: "error",
     });
-    expect(f!.message).toContain('line 1: expected `{ "stage": "staging" }`');
-    expect(f!.fix).toContain("standard.own");
+    assert.ok(
+      f!.message.includes('line 1: expected `{ "stage": "staging" }`'),
+      f!.message,
+    );
+    assert.ok(f!.fix.includes("standard.own"), f!.fix);
   });
 
   it("flags a missing file and a value change that was not rendered", () => {
     const dir = synced();
     fs.rmSync(path.join(dir, "scripts/run.sh"));
-    expect(
+    assert.deepEqual(
       rendered({ dir, standard: std, values: declared }).map((f) => f.path),
-    ).toEqual(["scripts/run.sh"]);
+      ["scripts/run.sh"],
+    );
     const dir2 = synced();
     const moved = rendered({
       dir: dir2,
       standard: std,
       values: { ...declared, stage: "production" },
     });
-    expect(moved.map((f) => f.path).sort()).toEqual([
+    assert.deepEqual(moved.map((f) => f.path).sort(), [
       ".github/workflows/ci.yml",
       "conf.json",
       "scripts/run.sh",
@@ -397,22 +424,23 @@ describe("standard check holds a rendered file to its render", () => {
     const dir = synced();
     fs.writeFileSync(path.join(dir, "conf.json"), "hand\n");
     const found = rendered({ dir, standard: std });
-    expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ path: "orchestrator.config.ts" });
-    expect(found[0]!.message).toContain("`engineRef` is not set");
+    assert.equal(found.length, 1);
+    assertParts(found[0], { path: "orchestrator.config.ts" });
+    assert.ok(found[0]!.message.includes("`engineRef` is not set"));
   });
 
   it("a path the repository owns is not compared, and the finding goes quiet", () => {
     const dir = synced();
     fs.writeFileSync(path.join(dir, "conf.json"), "hand\n");
-    expect(
+    assert.deepEqual(
       rendered({
         dir,
         standard: std,
         values: declared,
         own: [{ path: "conf.json", reason: "ours" }],
       }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("an own entry that names no file of the set, or whose file is its render again, is stale", () => {
@@ -426,18 +454,22 @@ describe("standard check holds a rendered file to its render", () => {
         { path: "nothing.txt", reason: "never rendered" },
       ],
     });
-    expect(found.map((f) => `${f.rule}:${f.path}`).sort()).toEqual([
+    assert.deepEqual(found.map((f) => `${f.rule}:${f.path}`).sort(), [
       "stale-own:conf.json",
       "stale-own:nothing.txt",
     ]);
-    expect(found.every((f) => f.severity === "warn")).toBe(true);
+    assert.equal(
+      found.every((f) => f.severity === "warn"),
+      true,
+    );
   });
 
   it("a standard that renders nothing checks nothing here", () => {
-    const dir = tmp("repo-");
-    expect(
+    const dir = tempDir("repo-");
+    assert.deepEqual(
       rendered({ dir, standard: { ...loadStandard("repo"), rendered: [] } }),
-    ).toEqual([]);
+      [],
+    );
   });
 });
 
@@ -445,7 +477,7 @@ describe("the declaration", () => {
   const base = { name: "app", stages: { production: {} } };
 
   it("accepts values and an own list with reasons", () => {
-    expect(() =>
+    assert.doesNotThrow(() =>
       defineApp({
         ...base,
         standard: {
@@ -455,30 +487,34 @@ describe("the declaration", () => {
         },
         run() {},
       }),
-    ).not.toThrow();
+    );
   });
 
   it("refuses an own entry without a reason and a value that is neither a string nor a flag", () => {
-    expect(() =>
-      defineApp({
-        ...base,
-        standard: {
-          profile: "house",
-          own: [{ path: "conf.json", reason: " " }],
-        },
-        run() {},
-      }),
-    ).toThrow(/needs a reason/);
-    expect(() =>
-      defineApp({
-        ...base,
-        standard: {
-          profile: "house",
-          values: { stage: 3 as unknown as string },
-        },
-        run() {},
-      }),
-    ).toThrow(/must be a string or a boolean/);
+    assert.throws(
+      () =>
+        defineApp({
+          ...base,
+          standard: {
+            profile: "house",
+            own: [{ path: "conf.json", reason: " " }],
+          },
+          run() {},
+        }),
+      { message: /needs a reason/ },
+    );
+    assert.throws(
+      () =>
+        defineApp({
+          ...base,
+          standard: {
+            profile: "house",
+            values: { stage: 3 as unknown as string },
+          },
+          run() {},
+        }),
+      { message: /must be a string or a boolean/ },
+    );
   });
 });
 
@@ -491,27 +527,26 @@ describe("init skeletons are the set's data", () => {
       path.join(set, "house", "config.ts.tpl"),
       '// house skeleton for %%name%%\nexport default { standard: "%%standardProfile%%" };\n',
     );
-    const dir = tmp("init-house-");
+    const dir = tempDir("init-house-");
     const r = initStandard({ dir, name: "demo", ref: COMMIT }, load(set));
-    expect(r.ok).toBe(true);
+    assert.equal(r.ok, true);
     const config = fs.readFileSync(
       path.join(dir, "orchestrator.config.ts"),
       "utf8",
     );
-    expect(config).toContain("// house skeleton for demo");
-    expect(config).toContain('standard: "house"');
+    assert.ok(config.includes("// house skeleton for demo"), config);
+    assert.ok(config.includes('standard: "house"'), config);
     // The engine's own skeleton of another name is still in use.
-    expect(
-      fs.readFileSync(
-        path.join(dir, ".devcontainer/devcontainer.json"),
-        "utf8",
-      ),
-    ).toContain("orchestrator");
+    assert.ok(
+      fs
+        .readFileSync(path.join(dir, ".devcontainer/devcontainer.json"), "utf8")
+        .includes("orchestrator"),
+    );
   });
 
   it("the engine's set carries the five skeletons init starts from", () => {
     const std = loadStandard("repo");
-    expect(Object.keys(std.init).sort()).toEqual([
+    assert.deepEqual(Object.keys(std.init).sort(), [
       "orchestrator.config.site-and-worker.ts.tpl",
       "orchestrator.config.standard.ts.tpl",
       "orchestrator.config.static.ts.tpl",
@@ -532,18 +567,19 @@ describe("a repository read through the host's API", () => {
 });`;
 
   it("reads values and own out of the config's text", () => {
-    expect(extractStandardDeclaration(CONFIG)).toEqual({
+    assert.deepEqual(extractStandardDeclaration(CONFIG), {
       profile: "house",
       values: { stage: "production", engineRef: COMMIT, flag: true },
       own: [
         { path: "scripts/run.sh", reason: "this one runs on the build host" },
       ],
     });
-    expect(
+    assert.deepEqual(
       extractStandardDeclaration(
         'x({ standard: { profile: "h", own: [{ path: "a" }] } })',
       ),
-    ).toEqual({ error: "an `own` entry's `path` or `reason` is not a string" });
+      { error: "an `own` entry's `path` or `reason` is not a string" },
+    );
   });
 
   it("counts the rendered files that match, lists own, and judges a stale one from the listing", async () => {
@@ -569,31 +605,37 @@ describe("a repository read through the host's API", () => {
         ...extra,
       });
     const clean = await check(have);
-    expect(clean.rendered).toEqual({ total: 3, matching: 3 });
-    expect(clean.findings.filter((f) => f.rule === "rendered-file")).toEqual(
+    assert.deepEqual(clean.rendered, { total: 3, matching: 3 });
+    assert.deepEqual(
+      clean.findings.filter((f) => f.rule === "rendered-file"),
       [],
     );
 
     const edited = new Map(have).set("conf.json", '{ "stage": "other" }\n');
     const stale = await check(edited);
-    expect(stale.rendered).toEqual({ total: 3, matching: 2 });
-    expect(
+    assert.deepEqual(stale.rendered, { total: 3, matching: 2 });
+    assert.deepEqual(
       stale.findings
         .filter((f) => f.rule === "rendered-file")
         .map((f) => f.path),
-    ).toEqual(["conf.json"]);
+      ["conf.json"],
+    );
 
     const own = await check(edited, {
       own: [{ path: "conf.json", reason: "kept by hand" }],
     });
-    expect(own.own).toEqual([{ path: "conf.json", reason: "kept by hand" }]);
-    expect(own.findings.filter((f) => f.rule === "rendered-file")).toEqual([]);
+    assert.deepEqual(own.own, [{ path: "conf.json", reason: "kept by hand" }]);
+    assert.deepEqual(
+      own.findings.filter((f) => f.rule === "rendered-file"),
+      [],
+    );
 
     // A file the host would not give is neither missing nor stale.
     const unread = await check(have, {
       read: async (p: string) => (p === "conf.json" ? undefined : have.get(p)),
     });
-    expect(unread.findings.filter((f) => f.rule === "rendered-file")).toEqual(
+    assert.deepEqual(
+      unread.findings.filter((f) => f.rule === "rendered-file"),
       [],
     );
   });
@@ -619,9 +661,9 @@ describe("the engine's pipeline templates", () => {
     dir: string;
     paths: string[];
   } {
-    const dir = tmp("pipelines-");
+    const dir = tempDir("pipelines-");
     const { values, problems } = resolveValues(repo, { dir, declared });
-    expect(problems).toEqual([]);
+    assert.deepEqual(problems, []);
     const paths: string[] = [];
     for (const e of activeRendered(repo, values)) {
       put(dir, { [e.path]: renderEntry(repo, e, values).text });
@@ -631,10 +673,10 @@ describe("the engine's pipeline templates", () => {
   }
 
   it("a repository that only checks renders ci.yml alone; one that deploys renders three files", () => {
-    expect(renderAll({ engineRef: COMMIT }).paths).toEqual([
+    assert.deepEqual(renderAll({ engineRef: COMMIT }).paths, [
       ".github/workflows/ci.yml",
     ]);
-    expect(renderAll({ engineRef: COMMIT, deploy: true }).paths).toEqual([
+    assert.deepEqual(renderAll({ engineRef: COMMIT, deploy: true }).paths, [
       ".github/workflows/ci.yml",
       ".github/workflows/deploy.yml",
       ".github/workflows/infra.yml",
@@ -650,14 +692,14 @@ describe("the engine's pipeline templates", () => {
         ) as { on: Record<string, unknown> }
       ).on;
     };
-    expect(Object.keys(on({ engineRef: COMMIT }))).toEqual([
+    assert.deepEqual(Object.keys(on({ engineRef: COMMIT })), [
       "push",
       "pull_request",
       "workflow_dispatch",
       "workflow_call",
     ]);
     const withRelease = on({ engineRef: COMMIT, deploy: true });
-    expect(Object.keys(withRelease)).toEqual([
+    assert.deepEqual(Object.keys(withRelease), [
       "pull_request",
       "workflow_dispatch",
       "workflow_call",
@@ -669,12 +711,13 @@ describe("the engine's pipeline templates", () => {
       on: Record<string, unknown>;
       jobs: Record<string, { uses?: string }>;
     };
-    expect(Object.keys(release.on)).toContain("push");
-    expect(
+    assert.ok(Object.keys(release.on).includes("push"));
+    assert.equal(
       Object.values(release.jobs).some(
         (j) => j.uses === "./.github/workflows/ci.yml",
       ),
-    ).toBe(true);
+      true,
+    );
   });
 
   describe("a release on a timer (`deployCron`)", () => {
@@ -698,22 +741,22 @@ describe("the engine's pipeline templates", () => {
 
     it("is off by default: a push releases and no job decides whether it is due", () => {
       const doc = deploy({});
-      expect(doc.on.push).toEqual({ branches: ["main"] });
-      expect(doc.on.schedule).toBeUndefined();
-      expect(Object.keys(doc.jobs)).toEqual(["ci", "release"]);
-      expect(doc.jobs.ci!.needs).toBeUndefined();
+      assert.deepEqual(doc.on.push, { branches: ["main"] });
+      assert.equal(doc.on.schedule, undefined);
+      assert.deepEqual(Object.keys(doc.jobs), ["ci", "release"]);
+      assert.equal(doc.jobs.ci!.needs, undefined);
     });
 
     it("replaces the push, and the CI (so the release) waits for the verdict", () => {
       const doc = deploy({ deployCron: "23 */2 * * *" });
-      expect(doc.on.push).toBeUndefined();
-      expect(doc.on.schedule).toEqual([{ cron: "23 */2 * * *" }]);
-      expect(doc.on).toHaveProperty("workflow_dispatch");
-      expect(doc.jobs.ci).toMatchObject({
+      assert.equal(doc.on.push, undefined);
+      assert.deepEqual(doc.on.schedule, [{ cron: "23 */2 * * *" }]);
+      assert.ok("workflow_dispatch" in doc.on);
+      assertParts(doc.jobs.ci, {
         needs: "due",
         if: "needs.due.outputs.due == 'true'",
       });
-      expect(doc.jobs.release).toMatchObject({
+      assertParts(doc.jobs.release, {
         needs: "ci",
         if: "needs.ci.result == 'success'",
       });
@@ -724,7 +767,7 @@ describe("the engine's pipeline templates", () => {
       const script = deploy({
         deployCron: "23 */2 * * *",
       }).jobs.due!.steps.find((x) => x.id === "due")!.run!;
-      const dir = tmp("due-");
+      const dir = tempDir("due-");
       put(dir, { "bin/gh": `#!/usr/bin/env bash\n${gh}\n`, out: "" });
       fs.chmodSync(path.join(dir, "bin/gh"), 0o755);
       const r = spawnSync("bash", ["-c", script], {
@@ -747,17 +790,18 @@ describe("the engine's pipeline templates", () => {
       };
     }
 
-    it.each([
+    for (const [_, event, gh, out] of [
       ["a new commit", "schedule", "echo 0", "due=true"],
       ["a commit a timed run took", "schedule", "echo 1", "due=false"],
       ["an API that does not answer", "schedule", "exit 1", "due=true"],
       ["a dispatch, always", "workflow_dispatch", "echo 1", "due=true"],
-    ])("%s", (_, event, gh, out) => {
-      expect(verdict(event, "refs/heads/main", gh)).toMatchObject({
-        status: 0,
-        out,
+    ] as [string, string, string, string][])
+      it(`${_}`, () => {
+        assertParts(verdict(event, "refs/heads/main", gh), {
+          status: 0,
+          out,
+        });
       });
-    });
 
     it("asks for the timed runs of this very commit", () => {
       const r = verdict(
@@ -765,33 +809,34 @@ describe("the engine's pipeline templates", () => {
         "refs/heads/main",
         `case "$2" in *event=schedule*head_sha=${COMMIT}*) echo 1 ;; *) echo 0 ;; esac`,
       );
-      expect(r.out).toBe("due=false");
+      assert.equal(r.out, "due=false");
     });
 
     it("fails, and says why, where the default branch is not the production branch", () => {
       const r = verdict("schedule", "refs/heads/develop", "echo 0");
-      expect(r).toMatchObject({ status: 1, out: "" });
-      expect(r.stdout).toContain("default branch");
+      assertParts(r, { status: 1, out: "" });
+      assert.ok(r.stdout.includes("default branch"), r.stdout);
     });
   });
 
-  it.each([
+  for (const [_, declared] of [
     ["the defaults", { engineRef: COMMIT, deploy: true }],
     [
       "a timer",
       { engineRef: COMMIT, deploy: true, deployCron: "23 */2 * * *" },
     ],
     ["every optional value set", FULL],
-  ])("%s: each file is YAML and passes every workflow rule", (_, declared) => {
-    const { dir, paths } = renderAll(declared);
-    for (const p of paths) {
-      const doc = parseYaml(fs.readFileSync(path.join(dir, p), "utf8")) as {
-        jobs: Record<string, unknown>;
-      };
-      expect(Object.keys(doc.jobs).length).toBeGreaterThan(0);
-    }
-    expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
-  });
+  ] as const)
+    it(`${_}: each file is YAML and passes every workflow rule`, () => {
+      const { dir, paths } = renderAll(declared);
+      for (const p of paths) {
+        const doc = parseYaml(fs.readFileSync(path.join(dir, p), "utf8")) as {
+          jobs: Record<string, unknown>;
+        };
+        assert.ok(Object.keys(doc.jobs).length > 0);
+      }
+      assert.deepEqual(checkWorkflows(dir, repo.secretsAllowed), []);
+    });
 
   it("an optional step is there only when its value is set, and the engine is pinned in every file", () => {
     const bare = fs.readFileSync(
@@ -808,7 +853,7 @@ describe("the engine's pipeline templates", () => {
       "Smoke",
       "Mint the engine",
     ])
-      expect(bare).not.toContain(`name: ${step}`);
+      assert.ok(!bare.includes(`name: ${step}`), bare);
     const full = renderAll(FULL);
     const text = fs.readFileSync(
       path.join(full.dir, ".github/workflows/deploy.yml"),
@@ -821,14 +866,15 @@ describe("the engine's pipeline templates", () => {
       "Smoke",
       "Mint the engine",
     ])
-      expect(text).toContain(`name: ${step}`);
-    expect(text).toContain("host-app: acme-host");
+      assert.ok(text.includes(`name: ${step}`), text);
+    assert.ok(text.includes("host-app: acme-host"), text);
     for (const p of full.paths)
-      expect(
+      assert.ok(
         fs
           .readFileSync(path.join(full.dir, p), "utf8")
-          .match(/ref: [0-9a-f]{40}/g),
-      ).toContain(`ref: ${COMMIT}`);
+          .match(/ref: [0-9a-f]{40}/g)
+          ?.includes(`ref: ${COMMIT}`),
+      );
   });
 
   it("an environment puts every job that holds the state token in it, and only those", () => {
@@ -851,38 +897,45 @@ describe("the engine's pipeline templates", () => {
       ".github/workflows/previews.yml",
     ]) {
       const none = Object.values(read(all, file).jobs);
-      expect(none.map((j) => j.environment)).toEqual(none.map(() => undefined));
+      assert.deepEqual(
+        none.map((j) => j.environment),
+        none.map(() => undefined),
+      );
       const jobs = read({ ...all, environment: "release" }, file).jobs;
       const holders = Object.entries(jobs).filter(([, j]) => j.environment);
-      expect(holders.map(([n]) => n)).toEqual(
+      assert.deepEqual(
+        holders.map(([n]) => n),
         file.endsWith("deploy.yml") ? ["release"] : [Object.keys(jobs)[0]],
       );
-      expect(holders[0]![1].environment).toBe("release");
+      assert.equal(holders[0]![1].environment, "release");
     }
     // The CI of a pull request never enters an environment.
     const ci = read(
       { ...all, environment: "release" },
       ".github/workflows/ci.yml",
     );
-    expect(Object.values(ci.jobs).map((j) => j.environment)).toEqual([
-      undefined,
-    ]);
+    assert.deepEqual(
+      Object.values(ci.jobs).map((j) => j.environment),
+      [undefined],
+    );
   });
 
   it("an environment name is one GitHub accepts and YAML takes as a word", () => {
     for (const bad of ["a: b", "x\ny", "-lead", "'q'", "a".repeat(256)])
-      expect(
+      assert.deepEqual(
         resolveValues(repo, {
           dir: "/x/app",
           declared: { engineRef: COMMIT, environment: bad },
         }).problems.map((p) => p.name),
-      ).toEqual(["environment"]);
-    expect(
+        ["environment"],
+      );
+    assert.deepEqual(
       resolveValues(repo, {
         dir: "/x/app",
         declared: { engineRef: COMMIT, environment: "production release" },
       }).problems,
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("the CI mints the engine's read token only outside a pull request, and not at all with the token kept in an environment", () => {
@@ -894,22 +947,25 @@ describe("the engine's pipeline templates", () => {
       return Object.values(doc.jobs).flatMap((j) => j.steps);
     };
     const mint = steps(FULL).find((x) => x.id === "engine_app");
-    expect(mint?.if).toBe("github.event_name != 'pull_request'");
-    expect(
+    assert.equal(mint?.if, "github.event_name != 'pull_request'");
+    assert.equal(
       steps({ ...FULL, environment: "release" }).some(
         (x) => x.id === "engine_app",
       ),
-    ).toBe(false);
+      false,
+    );
     // The release still mints it: its job is in the environment that holds the token.
-    expect(
-      fs.readFileSync(
-        path.join(
-          renderAll({ ...FULL, environment: "release" }).dir,
-          ".github/workflows/deploy.yml",
-        ),
-        "utf8",
-      ),
-    ).toContain("id: engine_app");
+    assert.ok(
+      fs
+        .readFileSync(
+          path.join(
+            renderAll({ ...FULL, environment: "release" }).dir,
+            ".github/workflows/deploy.yml",
+          ),
+          "utf8",
+        )
+        .includes("id: engine_app"),
+    );
   });
 
   it("a repository that is the engine checks out the repository the workflow runs in, never the upstream", () => {
@@ -919,20 +975,24 @@ describe("the engine's pipeline templates", () => {
       drift: true,
       previews: true,
     });
-    expect(paths).toHaveLength(5);
+    assert.equal(paths.length, 5);
     for (const p of paths) {
       const text = fs.readFileSync(path.join(dir, p), "utf8");
-      expect(text).toContain("repository: ${{ github.repository }}");
-      expect(text).toContain("ref: ${{ github.sha }}");
-      expect(text).not.toContain(REPLICA.engineRepository);
+      assert.ok(text.includes("repository: ${{ github.repository }}"), text);
+      assert.ok(text.includes("ref: ${{ github.sha }}"), text);
+      assert.ok(!text.includes(REPLICA.engineRepository), text);
     }
   });
 
   it("a repository that pins the engine checks out the engine's repository at the pin", () => {
     const { dir, paths } = renderAll({ engineRef: COMMIT, deploy: true });
     for (const p of paths)
-      expect(fs.readFileSync(path.join(dir, p), "utf8")).toContain(
-        `repository: ${REPLICA.engineRepository}\n          ref: ${COMMIT}`,
+      assert.ok(
+        fs
+          .readFileSync(path.join(dir, p), "utf8")
+          .includes(
+            `repository: ${REPLICA.engineRepository}\n          ref: ${COMMIT}`,
+          ),
       );
   });
 
@@ -946,13 +1006,13 @@ describe("the engine's pipeline templates", () => {
     });
     for (const p of paths) {
       const text = fs.readFileSync(path.join(dir, p), "utf8");
-      expect(text).not.toContain("engine_app");
+      assert.ok(!text.includes("engine_app"), text);
       // Where the host app's step would have been: one blank line between the two checkouts.
       const between = text.slice(
         text.indexOf("Check out the caller"),
         text.indexOf("Check out the engine at the pinned commit"),
       );
-      expect(between).not.toMatch(/\n\n\n/);
+      assert.doesNotMatch(between, /\n\n\n/);
     }
   });
 
@@ -964,9 +1024,12 @@ describe("the engine's pipeline templates", () => {
     });
     for (const p of paths) {
       const text = fs.readFileSync(path.join(dir, p), "utf8");
-      expect(text).toContain("id: engine_app");
-      expect(text).toContain(
-        "token: ${{ secrets.FACTORY_GITHUB_TOKEN || steps.engine_app.outputs.token || github.token }}",
+      assert.ok(text.includes("id: engine_app"), text);
+      assert.ok(
+        text.includes(
+          "token: ${{ secrets.FACTORY_GITHUB_TOKEN || steps.engine_app.outputs.token || github.token }}",
+        ),
+        text,
       );
     }
   });
@@ -980,23 +1043,25 @@ describe("the engine's pipeline templates", () => {
       dir: "/x/app",
       declared: { engineRef: COMMIT },
     });
-    expect(renderEntry(set, set.rendered[0]!, values).text).toContain(
-      "branches: [trunk]",
+    assert.ok(
+      renderEntry(set, set.rendered[0]!, values).text.includes(
+        "branches: [trunk]",
+      ),
     );
   });
 
   it("the scheduled checks are opt-in: drift.yml and previews.yml render only when their switch is on", () => {
     const paths = (declared: Record<string, string | boolean>) =>
       renderAll({ engineRef: COMMIT, ...declared }).paths;
-    expect(paths({ drift: true })).toEqual([
+    assert.deepEqual(paths({ drift: true }), [
       ".github/workflows/ci.yml",
       ".github/workflows/drift.yml",
     ]);
-    expect(paths({ previews: true })).toEqual([
+    assert.deepEqual(paths({ previews: true }), [
       ".github/workflows/ci.yml",
       ".github/workflows/previews.yml",
     ]);
-    expect(paths({ deploy: true, drift: true, previews: true })).toEqual([
+    assert.deepEqual(paths({ deploy: true, drift: true, previews: true }), [
       ".github/workflows/ci.yml",
       ".github/workflows/deploy.yml",
       ".github/workflows/infra.yml",
@@ -1005,7 +1070,7 @@ describe("the engine's pipeline templates", () => {
     ]);
   });
 
-  it.each([
+  for (const [_, declared] of [
     ["the defaults", { engineRef: COMMIT, drift: true, previews: true }],
     [
       "every optional value set",
@@ -1019,9 +1084,8 @@ describe("the engine's pipeline templates", () => {
         previewsRemove: true,
       },
     ],
-  ])(
-    "%s: drift.yml and previews.yml are YAML, run only the engine's actions and pass every workflow rule",
-    (_, declared) => {
+  ] as const)
+    it(`${_}: drift.yml and previews.yml are YAML, run only the engine's actions and pass every workflow rule`, () => {
       const { dir } = renderAll(declared);
       const read = (f: string) =>
         parseYaml(
@@ -1048,18 +1112,22 @@ describe("the engine's pipeline templates", () => {
         const doc = read(file);
         const job = Object.values(doc.jobs)[0]!;
         // from the default branch only, and a file that runs no script of its own
-        expect(job.if).toBe(
+        assert.equal(
+          job.if,
           "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
         );
-        expect(job.steps.every((s) => s.run === undefined)).toBe(true);
-        expect(job.steps.at(-1)!.uses).toBe(
+        assert.equal(
+          job.steps.every((s) => s.run === undefined),
+          true,
+        );
+        assert.equal(
+          job.steps.at(-1)!.uses,
           `./.factory/.github/actions/${action}`,
         );
-        expect(Object.keys(doc.on)).not.toContain("pull_request");
+        assert.ok(!Object.keys(doc.on).includes("pull_request"));
       }
-      expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
-    },
-  );
+      assert.deepEqual(checkWorkflows(dir, repo.secretsAllowed), []);
+    });
 
   it("the schedule is there only when its cron is set, and the removal is off unless it is turned on", () => {
     const on = (declared: Record<string, string | boolean>, file: string) => {
@@ -1079,27 +1147,35 @@ describe("the engine's pipeline templates", () => {
       };
     };
     // drift: weekly by default, by hand only with an empty cron
-    expect(on({ drift: true }, "drift.yml").doc.on.schedule).toEqual([
+    assert.deepEqual(on({ drift: true }, "drift.yml").doc.on.schedule, [
       { cron: "27 5 * * 1" },
     ]);
-    expect(
+    assert.equal(
       on({ drift: true, driftStages: "staging,production" }, "drift.yml").doc.on
         .workflow_dispatch.inputs.stages!.default,
-    ).toBe("staging,production");
-    expect(
+      "staging,production",
+    );
+    assert.equal(
       on({ drift: true, driftCron: "" }, "drift.yml").doc.on.schedule,
-    ).toBeUndefined();
+      undefined,
+    );
     // previews: by hand by default, and only a listing
     const bare = on({ previews: true }, "previews.yml");
-    expect(bare.doc.on.schedule).toBeUndefined();
-    expect(bare.doc.on.workflow_dispatch.inputs.remove!.default).toBe("false");
-    expect(bare.text).toContain("remove: ${{ inputs.remove || 'false' }}");
+    assert.equal(bare.doc.on.schedule, undefined);
+    assert.equal(bare.doc.on.workflow_dispatch.inputs.remove!.default, "false");
+    assert.ok(
+      bare.text.includes("remove: ${{ inputs.remove || 'false' }}"),
+      bare.text,
+    );
     const timed = on(
       { previews: true, previewsCron: "17 4 * * *", previewsRemove: true },
       "previews.yml",
     );
-    expect(timed.doc.on.schedule).toEqual([{ cron: "17 4 * * *" }]);
-    expect(timed.text).toContain("remove: ${{ inputs.remove || 'true' }}");
+    assert.deepEqual(timed.doc.on.schedule, [{ cron: "17 4 * * *" }]);
+    assert.ok(
+      timed.text.includes("remove: ${{ inputs.remove || 'true' }}"),
+      timed.text,
+    );
   });
 
   describe("npm.yml, the command on the registry", () => {
@@ -1141,10 +1217,12 @@ describe("the engine's pipeline templates", () => {
     };
 
     it("renders only when `publish` is on", () => {
-      expect(renderAll({ engineRef: COMMIT }).paths).not.toContain(
-        ".github/workflows/npm.yml",
+      assert.ok(
+        !renderAll({ engineRef: COMMIT }).paths.includes(
+          ".github/workflows/npm.yml",
+        ),
       );
-      expect(renderAll(published).paths).toEqual([
+      assert.deepEqual(renderAll(published).paths, [
         ".github/workflows/ci.yml",
         ".github/workflows/npm.yml",
       ]);
@@ -1155,29 +1233,29 @@ describe("the engine's pipeline templates", () => {
         ...published,
         publishCommands: "cli:check",
       });
-      expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual([
+      assert.deepEqual(Object.keys(doc.on.workflow_dispatch.inputs), [
         "dry_run",
         "run_key",
       ]);
-      expect(doc.concurrency.group).toBe("npm-${{ github.repository }}");
+      assert.equal(doc.concurrency.group, "npm-${{ github.repository }}");
       const job = doc.jobs.publish!;
-      expect(job.steps.map((x) => x.uses ?? "")).toEqual([
-        expect.stringContaining("actions/checkout@"),
-        expect.stringContaining("actions/checkout@"),
-        "./.factory/.github/actions/setup-orchestrator",
-        "./.factory/.github/actions/ci",
-        "./.factory/.github/actions/npm-publish",
-      ]);
-      expect(job.steps[3]!.with).toMatchObject({
+      const got = job.steps.map((x) => x.uses ?? "");
+      assert.equal(got.length, 5);
+      assert.ok(got[0]!.includes("actions/checkout@"), got[0]!);
+      assert.ok(got[1]!.includes("actions/checkout@"), got[1]!);
+      assert.equal(got[2]!, "./.factory/.github/actions/setup-orchestrator");
+      assert.equal(got[3]!, "./.factory/.github/actions/ci");
+      assert.equal(got[4]!, "./.factory/.github/actions/npm-publish");
+      assertParts(job.steps[3]!.with, {
         standard: "false",
         commands: "cli:check",
       });
-      expect(job.steps.at(-1)!.with).toEqual({
+      assert.deepEqual(job.steps.at(-1)!.with, {
         dir: "packages/cli",
         "dry-run": "${{ inputs.dry_run }}",
       });
-      expect(text).not.toContain("path: copy");
-      expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
+      assert.ok(!text.includes("path: copy"), text);
+      assert.deepEqual(checkWorkflows(dir, repo.secretsAllowed), []);
     });
 
     it("a package released from the public copy takes a tag, checks the copy out and publishes from it", () => {
@@ -1187,65 +1265,72 @@ describe("the engine's pipeline templates", () => {
         publishCommands: "cli:check",
       });
       // the commit is the replicator's: the copy's tag must be exactly it
-      expect(Object.keys(doc.on.workflow_dispatch.inputs)).toEqual([
+      assert.deepEqual(Object.keys(doc.on.workflow_dispatch.inputs), [
         "tag",
         "commit",
         "dry_run",
         "run_key",
       ]);
-      expect(doc.concurrency.group).toBe(
+      assert.equal(
+        doc.concurrency.group,
         "npm-${{ github.repository }}-${{ inputs.tag }}",
       );
       const job = doc.jobs.publish!;
       // the first step checks the shapes before anything is checked out; the copy is a TAG's full name
-      expect(job.steps[0]!.run).toContain('[[ "$TAG" =~ $shape ]]');
-      expect(job.steps[0]!.run).toContain("[0-9a-f]{40}");
+      assert.ok(job.steps[0]!.run?.includes('[[ "$TAG" =~ $shape ]]'));
+      assert.ok(job.steps[0]!.run?.includes("[0-9a-f]{40}"));
       const copy = job.steps.find((x) => x.with?.path === "copy")!;
-      expect(copy.with).toMatchObject({
+      assertParts(copy.with, {
         repository: "${{ github.repository_owner }}/HQ",
         ref: "refs/tags/${{ inputs.tag }}",
         path: "copy",
       });
-      expect(
-        job.steps.find((x) => /replicator published/.test(x.name ?? ""))!.run,
-      ).toContain('[ "$head" = "$COMMIT" ]');
-      // the copy is not built here: no install step, whatever commands are named
-      expect(job.steps.map((x) => x.uses)).not.toContain(
-        "./.factory/.github/actions/ci",
+      assert.ok(
+        job.steps
+          .find((x) => /replicator published/.test(x.name ?? ""))!
+          .run?.includes('[ "$head" = "$COMMIT" ]'),
       );
-      expect(job.steps.at(-1)!.with).toMatchObject({
+      // the copy is not built here: no install step, whatever commands are named
+      assert.ok(
+        !job.steps.map((x) => x.uses).includes("./.factory/.github/actions/ci"),
+      );
+      assertParts(job.steps.at(-1)!.with, {
         dir: "copy/packages/cli",
         tag: "${{ inputs.tag }}",
         repository: "${{ github.repository_owner }}/HQ",
       });
-      expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
+      assert.deepEqual(checkWorkflows(dir, repo.secretsAllowed), []);
     });
 
     it("trusts the workflow: one job from the default branch, the `npm` environment and an OIDC token, and no state token unless a first publish reads one", () => {
       const bare = read(published);
       const job = bare.doc.jobs.publish!;
-      expect(Object.keys(bare.doc.jobs)).toEqual(["publish"]);
-      expect(job.if).toBe(
+      assert.deepEqual(Object.keys(bare.doc.jobs), ["publish"]);
+      assert.equal(
+        job.if,
         "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
       );
-      expect(job.environment).toBe("npm");
-      expect(job.permissions).toEqual({
+      assert.equal(job.environment, "npm");
+      assert.deepEqual(job.permissions, {
         contents: "read",
         "id-token": "write",
       });
-      expect(bare.text).not.toContain("secrets.REPLICATOR_STATE_TOKEN");
+      assert.ok(
+        !bare.text.includes("secrets.REPLICATOR_STATE_TOKEN"),
+        bare.text,
+      );
       const stored = read({
         ...published,
         publishTokenApp: "acme-host",
         publishTokenStage: "prod",
       });
-      expect(stored.doc.jobs.publish!.steps.at(-1)!.with).toMatchObject({
+      assertParts(stored.doc.jobs.publish!.steps.at(-1)!.with, {
         "token-app": "acme-host",
         "token-stage": "prod",
         "state-token": "${{ secrets.REPLICATOR_STATE_TOKEN }}",
       });
-      expect(checkWorkflows(stored.dir, repo.secretsAllowed)).toEqual([]);
-      expect(checkWorkflows(bare.dir, repo.secretsAllowed)).toEqual([]);
+      assert.deepEqual(checkWorkflows(stored.dir, repo.secretsAllowed), []);
+      assert.deepEqual(checkWorkflows(bare.dir, repo.secretsAllowed), []);
     });
   });
 
@@ -1264,8 +1349,9 @@ describe("the engine's pipeline templates", () => {
         ),
       );
     };
-    expect(asks({})).toEqual([]);
-    expect(asks({ idToken: true }).sort()).toEqual(
+    assert.deepEqual(asks({}), []);
+    assert.deepEqual(
+      asks({ idToken: true }).sort(),
       ["deploy", "drift", "infra", "previews"].map(
         (f) => `.github/workflows/${f}.yml`,
       ),
@@ -1275,12 +1361,12 @@ describe("the engine's pipeline templates", () => {
   it("images.yml renders only when `images` is on, and beside any other file the repository asks for", () => {
     const paths = (declared: Record<string, string | boolean>) =>
       renderAll({ engineRef: COMMIT, ...declared }).paths;
-    expect(paths({})).not.toContain(".github/workflows/images.yml");
-    expect(paths({ images: true })).toEqual([
+    assert.ok(!paths({}).includes(".github/workflows/images.yml"));
+    assert.deepEqual(paths({ images: true }), [
       ".github/workflows/ci.yml",
       ".github/workflows/images.yml",
     ]);
-    expect(paths({ deploy: true, drift: true, images: true })).toEqual([
+    assert.deepEqual(paths({ deploy: true, drift: true, images: true }), [
       ".github/workflows/ci.yml",
       ".github/workflows/deploy.yml",
       ".github/workflows/infra.yml",
@@ -1317,19 +1403,19 @@ describe("the engine's pipeline templates", () => {
         }
       >;
     };
-    expect(Object.keys(doc.on).sort()).toEqual(["push", "workflow_dispatch"]);
-    expect(doc.on.push).toEqual({
+    assert.deepEqual(Object.keys(doc.on).sort(), ["push", "workflow_dispatch"]);
+    assert.deepEqual(doc.on.push, {
       branches: ["main"],
       paths: ["orchestrator.config.ts"],
     });
-    expect(doc.on.workflow_dispatch.inputs.push!.default).toBe("true");
-    expect(doc.on.workflow_dispatch.inputs.rebuild!.default).toBe("false");
+    assert.equal(doc.on.workflow_dispatch.inputs.push!.default, "true");
+    assert.equal(doc.on.workflow_dispatch.inputs.rebuild!.default, "false");
     // the top level reads; the one job that pushes packages says so by name, and nothing else
-    expect(doc.permissions).toEqual({ contents: "read" });
+    assert.deepEqual(doc.permissions, { contents: "read" });
     // a registry push queues and is never cancelled halfway
-    expect(doc.concurrency["cancel-in-progress"]).toBe(false);
+    assert.equal(doc.concurrency["cancel-in-progress"], false);
     // one build per platform on its own native runner, then ONE job that joins, signs and floats
-    expect(Object.keys(doc.jobs)).toEqual(["amd64", "arm64", "publish"]);
+    assert.deepEqual(Object.keys(doc.jobs), ["amd64", "arm64", "publish"]);
     const onDefault =
       "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)";
     for (const [arch, runner] of [
@@ -1337,53 +1423,68 @@ describe("the engine's pipeline templates", () => {
       ["arm64", "ubuntu-24.04-arm"],
     ] as const) {
       const job = doc.jobs[arch]!;
-      expect(job["runs-on"]).toBe(runner);
-      expect(job.permissions).toEqual({ contents: "read", packages: "write" });
-      expect(job.if).toBe(onDefault);
-      expect(job.steps.every((x) => x.run === undefined)).toBe(true);
+      assert.equal(job["runs-on"], runner);
+      assert.deepEqual(job.permissions, {
+        contents: "read",
+        packages: "write",
+      });
+      assert.equal(job.if, onDefault);
+      assert.equal(
+        job.steps.every((x) => x.run === undefined),
+        true,
+      );
       const last = job.steps.at(-1)!;
-      expect(last.uses).toBe("./.factory/.github/actions/build-images");
+      assert.equal(last.uses, "./.factory/.github/actions/build-images");
       // the namespace is empty by default: the action names ghcr.io and the owner
-      expect(last.with).toMatchObject({
+      assertParts(last.with, {
         engine: ".factory",
         namespace: "",
         platform: `linux/${arch}`,
       });
     }
     const publish = doc.jobs.publish!;
-    expect(publish.needs).toEqual(["amd64", "arm64"]);
+    assert.deepEqual(publish.needs, ["amd64", "arm64"]);
     // a dry run (push false) builds both platforms and publishes nothing
-    expect(publish.if).toBe(
+    assert.equal(
+      publish.if,
       `${onDefault} && (inputs.push || 'true') == 'true'`,
     );
     // the signature's identity is the run's own OIDC token: the one job that signs asks for it, and no other
-    expect(publish.permissions).toEqual({
+    assert.deepEqual(publish.permissions, {
       contents: "read",
       packages: "write",
       "id-token": "write",
     });
-    expect(
+    assert.deepEqual(
       Object.entries(doc.jobs)
         .filter(([, job]) => job.permissions["id-token"] !== undefined)
         .map(([name]) => name),
-    ).toEqual(["publish"]);
-    expect(publish.steps.every((x) => x.run === undefined)).toBe(true);
+      ["publish"],
+    );
+    assert.equal(
+      publish.steps.every((x) => x.run === undefined),
+      true,
+    );
     const join = publish.steps.at(-1)!;
-    expect(join.uses).toBe("./.factory/.github/actions/publish-images");
-    expect(join.with).toMatchObject({
+    assert.equal(join.uses, "./.factory/.github/actions/publish-images");
+    assertParts(join.with, {
       "base-digests":
         "${{ needs.amd64.outputs.base-digest }} ${{ needs.arm64.outputs.base-digest }}",
       "gateway-digests":
         "${{ needs.amd64.outputs.gateway-digest }} ${{ needs.arm64.outputs.gateway-digest }}",
     });
-    expect(text).toContain(
-      `repository: ${REPLICA.engineRepository}\n          ref: ${COMMIT}`,
+    assert.ok(
+      text.includes(
+        `repository: ${REPLICA.engineRepository}\n          ref: ${COMMIT}`,
+      ),
+      text,
     );
     // the only secret it reads (in each job's engine checkout) is the one that reads a private engine: the actions push with the workflow's own token
-    expect(
+    assert.deepEqual(
       new Set([...text.matchAll(/secrets\.(\w+)/g)].map((m) => m[1])),
-    ).toEqual(new Set(["FACTORY_GITHUB_TOKEN"]));
-    expect(checkWorkflows(dir, repo.secretsAllowed)).toEqual([]);
+      new Set(["FACTORY_GITHUB_TOKEN"]),
+    );
+    assert.deepEqual(checkWorkflows(dir, repo.secretsAllowed), []);
   });
 
   it("images.yml takes the namespace from `imagesNamespace`, the engine from the run for an engine's own copy, and a host app's token", () => {
@@ -1395,16 +1496,19 @@ describe("the engine's pipeline templates", () => {
         ),
         "utf8",
       );
-    expect(
-      render({ engineRef: COMMIT, imagesNamespace: "ghcr.io/acme/team" }),
-    ).toContain('namespace: "ghcr.io/acme/team"');
+    assert.ok(
+      render({
+        engineRef: COMMIT,
+        imagesNamespace: "ghcr.io/acme/team",
+      }).includes('namespace: "ghcr.io/acme/team"'),
+    );
     const self = render({ engineSelf: true });
-    expect(self).toContain("repository: ${{ github.repository }}");
-    expect(self).toContain("ref: ${{ github.sha }}");
-    expect(self).not.toContain("engine_app");
+    assert.ok(self.includes("repository: ${{ github.repository }}"), self);
+    assert.ok(self.includes("ref: ${{ github.sha }}"), self);
+    assert.ok(!self.includes("engine_app"), self);
     const app = render({ ...FULL, images: true });
-    expect(app).toContain("id: engine_app");
-    expect(app).toContain("host-app: acme-host");
+    assert.ok(app.includes("id: engine_app"), app);
+    assert.ok(app.includes("host-app: acme-host"), app);
     // an environment holds every job that mints a token from the state token
     const jobs = (declared: Record<string, string | boolean>) =>
       Object.values(
@@ -1413,27 +1517,29 @@ describe("the engine's pipeline templates", () => {
           { environment?: string }
         >,
       ).map((job) => job.environment);
-    expect(jobs({ ...FULL, environment: "release" })).toEqual([
+    assert.deepEqual(jobs({ ...FULL, environment: "release" }), [
       "release",
       "release",
       "release",
     ]);
-    expect(jobs({ ...FULL })).toEqual([undefined, undefined, undefined]);
+    assert.deepEqual(jobs({ ...FULL }), [undefined, undefined, undefined]);
   });
 
   it("images.yml refuses what it cannot hold: a value that is not a string", () => {
-    expect(
+    assert.deepEqual(
       resolveValues(repo, {
         dir: "/x/app",
         declared: { engineRef: COMMIT, images: "yes" },
       }).problems.map((p) => p.name),
-    ).toEqual(["images"]);
-    expect(
+      ["images"],
+    );
+    assert.deepEqual(
       resolveValues(repo, {
         dir: "/x/app",
         declared: { engineRef: COMMIT, imagesNamespace: true },
       }).problems.map((p) => p.name),
-    ).toEqual(["imagesNamespace"]);
+      ["imagesNamespace"],
+    );
   });
 
   it("infra.yml offers diff, remove and unlock, and unlock names the stage", () => {
@@ -1451,30 +1557,35 @@ describe("the engine's pipeline templates", () => {
       };
       jobs: { infra: { steps: { name?: string; with?: { verb?: string } }[] } };
     };
-    expect(doc.on.workflow_dispatch.inputs.action.options).toEqual([
+    assert.deepEqual(doc.on.workflow_dispatch.inputs.action.options, [
       "diff",
       "remove",
       "unlock",
     ]);
-    expect(doc.on.workflow_dispatch.inputs.confirm.description).toContain(
-      "unlock <stage>",
+    assert.ok(
+      doc.on.workflow_dispatch.inputs.confirm.description.includes(
+        "unlock <stage>",
+      ),
+      doc.on.workflow_dispatch.inputs.confirm.description,
     );
     // the verb is the chosen action itself, after the validation that checks the typed text
     const names = doc.jobs.infra.steps.map((s) => s.name ?? "");
-    expect(names.findIndex((n) => n.startsWith("Validate"))).toBeLessThan(
-      names.findIndex((n) => n.startsWith("orchestrator infra")),
+    assert.ok(
+      names.findIndex((n) => n.startsWith("Validate")) <
+        names.findIndex((n) => n.startsWith("orchestrator infra")),
     );
-    expect(doc.jobs.infra.steps.at(-1)!.with!.verb).toBe(
+    assert.equal(
+      doc.jobs.infra.steps.at(-1)!.with!.verb,
       "${{ inputs.action }}",
     );
   });
 
   it("init --profile repo writes a tree that passes `standard check --strict` untouched", () => {
-    const dir = tmp("init-pipelines-");
+    const dir = tempDir("init-pipelines-");
     const r = initStandard({ dir, name: "demo", ref: COMMIT }, "repo");
-    expect(r.ok).toBe(true);
-    expect(r.written).toContain(".github/workflows/ci.yml");
-    expect(r.written).not.toContain(".github/workflows/deploy.yml");
+    assert.equal(r.ok, true);
+    assert.ok(r.written.includes(".github/workflows/ci.yml"));
+    assert.ok(!r.written.includes(".github/workflows/deploy.yml"));
     fs.writeFileSync(
       path.join(dir, "pnpm-lock.yaml"),
       "lockfileVersion: '9.0'\n",
@@ -1484,35 +1595,38 @@ describe("the engine's pipeline templates", () => {
       standard: repo,
       values: { engineRef: COMMIT },
     });
-    expect(report.findings).toEqual([]);
-    expect(report.rendered).toEqual({ total: 1, matching: 1 });
+    assert.deepEqual(report.findings, []);
+    assert.deepEqual(report.rendered, { total: 1, matching: 1 });
   });
 
   it("a repository that builds its own images: sync writes images.yml, check holds it to its render and a hand edit is a finding", () => {
     const repo = loadStandard("repo");
-    const dir = tmp("images-repo-");
+    const dir = tempDir("images-repo-");
     const values = { engineRef: COMMIT, images: true };
     const r = standardSync({ dir, standard: repo, values, write: true });
-    expect(r.created).toContain(".github/workflows/images.yml");
+    assert.ok(r.created.includes(".github/workflows/images.yml"));
     const clean = checkStandard({ dir, standard: repo, values });
-    expect(clean.rendered).toEqual({ total: 2, matching: 2 });
-    expect(
+    assert.deepEqual(clean.rendered, { total: 2, matching: 2 });
+    assert.deepEqual(
       clean.findings.filter(
         (f) => f.rule === "rendered-file" || f.rule.startsWith("workflow-"),
       ),
-    ).toEqual([]);
+      [],
+    );
     const file = path.join(dir, ".github/workflows/images.yml");
     fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}# by hand\n`);
-    expect(
+    assert.deepEqual(
       checkStandard({ dir, standard: repo, values })
         .findings.filter((f) => f.rule === "rendered-file")
         .map((f) => f.path),
-    ).toEqual([".github/workflows/images.yml"]);
+      [".github/workflows/images.yml"],
+    );
     // Without the value the file is not the repository's: nothing is expected of it.
-    expect(
+    assert.deepEqual(
       checkStandard({ dir, standard: repo, values: { engineRef: COMMIT } })
         .rendered,
-    ).toEqual({ total: 1, matching: 1 });
+      { total: 1, matching: 1 },
+    );
   });
 });
 
@@ -1530,27 +1644,29 @@ describe("the engine pin is a commit, checked when the files are rendered", () =
     `${COMMIT}\n- run: echo`,
   ];
 
-  it.each(BAD)(
-    "refuses engineRef %j with a message that says what it must be",
-    (v) => {
+  for (const v of BAD)
+    it(`refuses engineRef ${JSON.stringify(v)} with a message that says what it must be`, () => {
       const r = resolveValues(repo, {
         dir: "/x/app",
         declared: { engineRef: v },
       });
-      expect(r.problems.map((p) => p.message)).toEqual([
-        "`engineRef` must be a commit (40 hex characters)",
-      ]);
-    },
-  );
+      assert.deepEqual(
+        r.problems.map((p) => p.message),
+        ["`engineRef` must be a commit (40 hex characters)"],
+      );
+    });
 
   it("accepts a 40-character commit, and no declared value stands in for an unset one", () => {
-    expect(
+    assert.deepEqual(
       resolveValues(repo, { dir: "/x/app", declared: { engineRef: COMMIT } })
         .problems,
-    ).toEqual([]);
-    expect(
-      resolveValues(repo, { dir: "/x/app" }).problems.map((p) => p.message),
-    ).toEqual([expect.stringContaining("`engineRef` is not set")]);
+      [],
+    );
+    const got = resolveValues(repo, { dir: "/x/app" }).problems.map(
+      (p) => p.message,
+    );
+    assert.equal(got.length, 1);
+    assert.ok(got[0]!.includes("`engineRef` is not set"), got[0]!);
   });
 
   it("a repository that IS the engine needs no pin: its pipelines check the engine out at the commit they run on", () => {
@@ -1559,11 +1675,11 @@ describe("the engine pin is a commit, checked when the files are rendered", () =
       dir: "/x/app",
       declared: { engineSelf: true, ...all },
     });
-    expect(problems).toEqual([]);
+    assert.deepEqual(problems, []);
     const files = activeRendered(repo, values).map(
       (e) => renderEntry(repo, e, values).text,
     );
-    expect(files).toHaveLength(5);
+    assert.equal(files.length, 5);
     for (const text of files) {
       const doc = parseYaml(text) as {
         jobs: Record<
@@ -1574,19 +1690,21 @@ describe("the engine pin is a commit, checked when the files are rendered", () =
       const engine = Object.values(doc.jobs)
         .flatMap((j) => j.steps ?? [])
         .find((s) => s.with?.path === ".factory");
-      expect(engine?.with?.ref).toBe("${{ github.sha }}");
+      assert.equal(engine?.with?.ref, "${{ github.sha }}");
     }
     // a pin that is given is still checked, and a repository that is not the engine still needs one
-    expect(
+    assert.deepEqual(
       resolveValues(repo, {
         dir: "/x/app",
         declared: { engineSelf: true, engineRef: "main" },
       }).problems.map((p) => p.message),
-    ).toEqual(["`engineRef` must be a commit (40 hex characters)"]);
-    expect(
+      ["`engineRef` must be a commit (40 hex characters)"],
+    );
+    assert.equal(
       resolveValues(repo, { dir: "/x/app", declared: { engineSelf: false } })
         .problems.length,
-    ).toBe(1);
+      1,
+    );
   });
 
   it("a repository that IS the engine and mints its read token with an app hands the token step the same commit", () => {
@@ -1602,11 +1720,11 @@ describe("the engine pin is a commit, checked when the files are rendered", () =
         hostAccount: "6".repeat(32),
       },
     });
-    expect(problems).toEqual([]);
+    assert.deepEqual(problems, []);
     const files = activeRendered(repo, values).map(
       (e) => renderEntry(repo, e, values).text,
     );
-    expect(files).toHaveLength(5);
+    assert.equal(files.length, 5);
     for (const text of files) {
       const doc = parseYaml(text) as {
         jobs: Record<
@@ -1617,29 +1735,32 @@ describe("the engine pin is a commit, checked when the files are rendered", () =
       const mint = Object.values(doc.jobs)
         .flatMap((j) => j.steps ?? [])
         .find((s) => s.id === "engine_app");
-      expect(mint?.with?.ref).toBe("${{ github.sha }}");
+      assert.equal(mint?.with?.ref, "${{ github.sha }}");
     }
-    expect(files.join("\n")).not.toMatch(/^\s*ref:\s*$/m);
+    assert.doesNotMatch(files.join("\n"), /^\s*ref:\s*$/m);
   });
 
   it("standard sync refuses a branch before it writes a file, and --ref refuses one too", () => {
-    const dir = tmp("pin-");
-    expect(() =>
-      standardSync({
-        dir,
-        standard: repo,
-        values: { engineRef: "main" },
-        write: true,
-      }),
-    ).toThrow("`engineRef` must be a commit (40 hex characters)");
-    expect(fs.existsSync(path.join(dir, ".github"))).toBe(false);
-    expect(() =>
-      standardSync({ dir, standard: repo, ref: "v1", write: true }),
-    ).toThrow(/--ref `v1` is not a commit \(40 hex characters\)/);
+    const dir = tempDir("pin-");
+    assert.throws(
+      () =>
+        standardSync({
+          dir,
+          standard: repo,
+          values: { engineRef: "main" },
+          write: true,
+        }),
+      { message: /`engineRef` must be a commit \(40 hex characters\)/ },
+    );
+    assert.equal(fs.existsSync(path.join(dir, ".github")), false);
+    assert.throws(
+      () => standardSync({ dir, standard: repo, ref: "v1", write: true }),
+      { message: /--ref `v1` is not a commit \(40 hex characters\)/ },
+    );
   });
 
   it("standard check names the value at the config instead of comparing a file", () => {
-    const dir = tmp("pin-check-");
+    const dir = tempDir("pin-check-");
     initStandard({ dir, name: "demo", ref: COMMIT }, "repo");
     fs.writeFileSync(
       path.join(dir, "pnpm-lock.yaml"),
@@ -1650,10 +1771,11 @@ describe("the engine pin is a commit, checked when the files are rendered", () =
       standard: repo,
       values: { engineRef: "main" },
     });
-    expect(report.findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
-      expect.stringContaining(
-        "orchestrator.config.ts: `engineRef` must be a commit",
-      ),
-    ]);
+    const got = report.findings.map((f) => `${f.path}: ${f.message}`);
+    assert.equal(got.length, 1);
+    assert.ok(
+      got[0]!.includes("orchestrator.config.ts: `engineRef` must be a commit"),
+      got[0]!,
+    );
   });
 });

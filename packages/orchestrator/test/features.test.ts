@@ -1,20 +1,22 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run } from "../src/cli.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run } from "../src/cli.ts";
 import {
   egressHosts,
   readDockerfiles,
   readProviderPlugins,
-} from "../src/egress/hosts.js";
-import { readImageSources } from "../src/egress/sources.js";
+} from "../src/egress/hosts.ts";
+import { readImageSources } from "../src/egress/sources.ts";
 import {
   FEATURE_NAMES,
   featureFlags,
   parseFeatures,
   resolveFeatureId,
-} from "../src/features/catalog.js";
+} from "../src/features/catalog.ts";
 import {
   featuresBuildImages,
   installOrder,
@@ -22,12 +24,12 @@ import {
   readFeatureManifest,
   renderFeatureDockerfile,
   type FeatureManifest,
-} from "../src/features/build.js";
-import { renderMachineImageBuild } from "../src/host/images.js";
-import { readDevcontainer } from "../src/devcontainer/read.js";
-import { initHost } from "../src/init-host.js";
-import type { HostSpec } from "../src/schema/host.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+} from "../src/features/build.ts";
+import { renderMachineImageBuild } from "../src/host/images.ts";
+import { readDevcontainer } from "../src/devcontainer/read.ts";
+import { initHost } from "../src/init/init-host.ts";
+import type { HostSpec } from "../src/schema/host.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * The Features the engine ships (images/features/src): which ids a dev-container file may name, what a
@@ -43,17 +45,20 @@ const manifests = (names: readonly string[]): Record<string, FeatureManifest> =>
 
 describe("which `features` a dev-container file may name", () => {
   it("an engine Feature by its reference (any owner and tag), the standard docker-in-docker as inner-docker, and sshd as nothing", () => {
-    expect(resolveFeatureId(MOSH)).toBe("mosh");
-    expect(resolveFeatureId("ghcr.io/acme/features/claude-code")).toBe(
+    assert.equal(resolveFeatureId(MOSH), "mosh");
+    assert.equal(
+      resolveFeatureId("ghcr.io/acme/features/claude-code"),
       "claude-code",
     );
-    expect(
+    assert.equal(
       resolveFeatureId(
         "ghcr.io/acme/features/claude-code@sha256:" + "a".repeat(64),
       ),
-    ).toBe("claude-code");
-    expect(resolveFeatureId(DIND)).toBe("inner-docker");
-    expect(resolveFeatureId("ghcr.io/devcontainers/features/sshd:1")).toBe(
+      "claude-code",
+    );
+    assert.equal(resolveFeatureId(DIND), "inner-docker");
+    assert.equal(
+      resolveFeatureId("ghcr.io/devcontainers/features/sshd:1"),
       "sshd",
     );
     for (const bad of [
@@ -62,10 +67,13 @@ describe("which `features` a dev-container file may name", () => {
       "mosh",
       "./local-feature",
     ])
-      expect({ bad, id: resolveFeatureId(bad) }).toEqual({
-        bad,
-        id: undefined,
-      });
+      assert.deepEqual(
+        { bad, id: resolveFeatureId(bad) },
+        {
+          bad,
+          id: undefined,
+        },
+      );
   });
 
   it("parses the file's object into requests with their options, once each", () => {
@@ -75,15 +83,17 @@ describe("which `features` a dev-container file may name", () => {
       [DIND]: {},
       "ghcr.io/devcontainers/features/sshd:1": {},
     });
-    expect(r.errors).toEqual([]);
-    expect(r.features.map((f) => f.name)).toEqual([
-      "mosh",
-      "claude-code",
-      "inner-docker",
-    ]);
-    expect(r.features[1]!.options).toEqual({ version: "2.1.278" });
-    expect(featureFlags(r.features)).toEqual({ innerDocker: true, mosh: true });
-    expect(featureFlags([])).toEqual({ innerDocker: false, mosh: false });
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(
+      r.features.map((f) => f.name),
+      ["mosh", "claude-code", "inner-docker"],
+    );
+    assert.deepEqual(r.features[1]!.options, { version: "2.1.278" });
+    assert.deepEqual(featureFlags(r.features), {
+      innerDocker: true,
+      mosh: true,
+    });
+    assert.deepEqual(featureFlags([]), { innerDocker: false, mosh: false });
   });
 
   it("names the Features that are not the engine's, and refuses options that are not an object, and one Feature named twice", () => {
@@ -93,12 +103,12 @@ describe("which `features` a dev-container file may name", () => {
       "ghcr.io/a/features/codex:1": {},
       "ghcr.io/b/features/codex:2": {},
     });
-    expect(r.others).toEqual(["ghcr.io/devcontainers/features/node:1"]);
-    expect(r.errors).toHaveLength(2);
-    expect(r.errors[0]).toContain("takes an object of options");
-    expect(r.errors[1]).toContain("are the same Feature (codex)");
-    expect(parseFeatures([]).errors[0]).toContain("must be an object");
-    expect(parseFeatures(undefined)).toEqual({
+    assert.deepEqual(r.others, ["ghcr.io/devcontainers/features/node:1"]);
+    assert.equal(r.errors.length, 2);
+    assert.ok(r.errors[0]?.includes("takes an object of options"));
+    assert.ok(r.errors[1]?.includes("are the same Feature (codex)"));
+    assert.ok(parseFeatures([]).errors[0]?.includes("must be an object"));
+    assert.deepEqual(parseFeatures(undefined), {
       features: [],
       others: [],
       errors: [],
@@ -116,31 +126,36 @@ describe("the image `hq features build` renders", () => {
     ).features;
     const m = manifests(names);
     // No shipped Feature needs another at install time, so the file's order stands...
-    expect(installOrder(requests, m).map((r) => r.name)).toEqual(names);
+    assert.deepEqual(
+      installOrder(requests, m).map((r) => r.name),
+      names,
+    );
     // ...until one says it must come after another (the specification's `installsAfter`, by id).
     m["local-ci"] = { ...m["local-ci"]!, installsAfter: [DIND] };
-    expect(installOrder(requests, m).map((r) => r.name)).toEqual([
-      "inner-docker",
-      "local-ci",
-      "claude-code",
-    ]);
+    assert.deepEqual(
+      installOrder(requests, m).map((r) => r.name),
+      ["inner-docker", "local-ci", "claude-code"],
+    );
     const text = renderFeatureDockerfile({
       from: "localhost/hq/factory-slim:1",
       requests,
       manifests: m,
     });
-    expect(text.split("\n").filter((l) => l.startsWith("FROM "))).toEqual([
-      "FROM localhost/hq/factory-slim:1",
-    ]);
+    assert.deepEqual(
+      text.split("\n").filter((l) => l.startsWith("FROM ")),
+      ["FROM localhost/hq/factory-slim:1"],
+    );
     const runs = text.split("\n").filter((l) => l.startsWith("RUN "));
-    expect(runs).toEqual(
+    assert.deepEqual(
+      runs,
       ["inner-docker", "local-ci", "claude-code"].map(
         (n) =>
           `RUN --mount=type=bind,from=features,target=/tmp/factory-features /tmp/factory-features/install-feature.sh /tmp/factory-features/src/${n}`,
       ),
     );
     // Nothing of a Feature that was not asked for.
-    expect(text).not.toMatch(
+    assert.doesNotMatch(
+      text,
       /playwright|preview-browser|tailscale|postgres|overmind/,
     );
   });
@@ -150,25 +165,27 @@ describe("the image `hq features build` renders", () => {
     const [request] = parseFeatures({
       [CLAUDE]: { version: "2.1.278", acpVersion: "0.100.0" },
     }).features;
-    expect(optionWords(m["claude-code"]!, request!)).toEqual([
+    assert.deepEqual(optionWords(m["claude-code"]!, request!), [
       "version=2.1.278",
       "acpVersion=0.100.0",
     ]);
-    expect(
+    assert.ok(
       renderFeatureDockerfile({
         from: "x:1",
         requests: [request!],
         manifests: m,
-      }),
-    ).toContain("src/claude-code 'version=2.1.278' 'acpVersion=0.100.0'");
+      }).includes("src/claude-code 'version=2.1.278' 'acpVersion=0.100.0'"),
+    );
     const bad = (options: Record<string, string | boolean>, why: RegExp) =>
-      expect(() =>
-        optionWords(m["claude-code"]!, {
-          name: "claude-code",
-          id: CLAUDE,
-          options,
-        }),
-      ).toThrow(why);
+      assert.throws(
+        () =>
+          optionWords(m["claude-code"]!, {
+            name: "claude-code",
+            id: CLAUDE,
+            options,
+          }),
+        { message: why },
+      );
     bad({ nope: "1" }, /has no option `nope`/);
     bad({ version: true }, /is a string/);
     bad(
@@ -185,8 +202,8 @@ describe("the image `hq features build` renders", () => {
     });
     const lines = text.split("\n");
     const from = lines.findIndex((l) => l.startsWith("FROM "));
-    expect(lines[from + 1]).toBe("ARG NODE_EXTRA_CA_CERTS");
-    expect(from).toBeLessThan(lines.findIndex((l) => l.startsWith("RUN ")));
+    assert.equal(lines[from + 1], "ARG NODE_EXTRA_CA_CERTS");
+    assert.ok(from < lines.findIndex((l) => l.startsWith("RUN ")));
   });
 
   it("sets a Feature's containerEnv as ENV", () => {
@@ -200,9 +217,10 @@ describe("the image `hq features build` renders", () => {
       requests,
       manifests: m,
     });
-    expect(text).toContain('ENV LANG="C.UTF-8"');
-    expect(text).toContain(
-      'ENV PLAYWRIGHT_BROWSERS_PATH="/opt/factory/browsers"',
+    assert.ok(text.includes('ENV LANG="C.UTF-8"'), text);
+    assert.ok(
+      text.includes('ENV PLAYWRIGHT_BROWSERS_PATH="/opt/factory/browsers"'),
+      text,
     );
   });
 
@@ -214,22 +232,29 @@ describe("the image `hq features build` renders", () => {
       requests,
       manifests: manifests(["claude-code"]),
     });
-    expect(images.map((i) => i.ref)).toEqual([
-      "localhost/hq/factory-slim:1",
-      "ghcr.io/acme/app:factory",
-    ]);
-    expect(images[0]).toMatchObject({
+    assert.deepEqual(
+      images.map((i) => i.ref),
+      ["localhost/hq/factory-slim:1", "ghcr.io/acme/app:factory"],
+    );
+    assertParts(images[0], {
       dockerfile: "images/base/Dockerfile",
       target: "slim",
     });
     const script = renderMachineImageBuild(images, "/opt/hq");
-    expect(script).toContain("--target 'slim'");
-    expect(script).toContain("--build-context features='images/features'");
-    expect(script).toContain("--file - --tag 'ghcr.io/acme/app:factory'");
-    expect(script).toMatch(
+    assert.ok(script.includes("--target 'slim'"), script);
+    assert.ok(
+      script.includes("--build-context features='images/features'"),
+      script,
+    );
+    assert.ok(
+      script.includes("--file - --tag 'ghcr.io/acme/app:factory'"),
+      script,
+    );
+    assert.match(
+      script,
       /<<'HQ_DOCKERFILE'\n# syntax=docker\/dockerfile:1\n[\s\S]*FROM localhost\/hq\/factory-slim:1[\s\S]*\nHQ_DOCKERFILE\n/,
     );
-    expect(spawnSync("bash", ["-n"], { input: script }).status).toBe(0);
+    assert.equal(spawnSync("bash", ["-n"], { input: script }).status, 0);
     const from = featuresBuildImages({
       tag: "t:1",
       slimTag: "s:1",
@@ -237,13 +262,16 @@ describe("the image `hq features build` renders", () => {
       requests,
       manifests: manifests(["claude-code"]),
     });
-    expect(from.map((i) => i.ref)).toEqual(["t:1"]);
-    expect(from[0]!.inline).toContain("FROM ghcr.io/acme/base:1");
+    assert.deepEqual(
+      from.map((i) => i.ref),
+      ["t:1"],
+    );
+    assert.ok(from[0]!.inline?.includes("FROM ghcr.io/acme/base:1"));
   });
 });
 
 describe("what a pod that asks for Claude Code only has to download", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "features-egress-"));
+  const dir = tempDir("features-egress-");
   const r = initHost({ dir, profile: "docker", id: "here" });
   const spec: HostSpec = r.spec!;
   const hosts = (features?: string[]): string[] =>
@@ -256,19 +284,19 @@ describe("what a pod that asks for Claude Code only has to download", () => {
 
   it("lists Chromium's hosts for the default image and not for Claude Code alone", () => {
     const all = hosts();
-    expect(all).toContain("cdn.playwright.dev");
-    expect(all).toContain("playwright.download.prss.microsoft.com");
+    assert.ok(all.includes("cdn.playwright.dev"));
+    assert.ok(all.includes("playwright.download.prss.microsoft.com"));
     const only = hosts(["claude-code"]);
-    expect(only).not.toContain("cdn.playwright.dev");
-    expect(only).not.toContain("playwright.download.prss.microsoft.com");
-    expect(only).not.toContain("download.docker.com");
-    expect(only).not.toContain("pkgs.tailscale.com");
+    assert.ok(!only.includes("cdn.playwright.dev"));
+    assert.ok(!only.includes("playwright.download.prss.microsoft.com"));
+    assert.ok(!only.includes("download.docker.com"));
+    assert.ok(!only.includes("pkgs.tailscale.com"));
     // What Claude Code does need is still there: the registry its package comes from.
-    expect(only).toContain("registry.npmjs.org");
-    expect(only.length).toBeLessThan(all.length);
+    assert.ok(only.includes("registry.npmjs.org"));
+    assert.ok(only.length < all.length);
     // A Feature that downloads Chromium brings the hosts back.
-    expect(hosts(["claude-code", "preview-browser"])).toContain(
-      "cdn.playwright.dev",
+    assert.ok(
+      hosts(["claude-code", "preview-browser"]).includes("cdn.playwright.dev"),
     );
   });
 
@@ -286,23 +314,26 @@ describe("what a pod that asks for Claude Code only has to download", () => {
       const cwd = process.cwd();
       process.chdir(dir);
       try {
-        expect(
+        assert.equal(
           await run(
             ["egress", "hosts", "--host", hostFile, "--devcontainer", file],
             { out: (s) => out.push(s), err: () => {}, env: {} },
           ),
-        ).toBe(0);
+          0,
+        );
       } finally {
         process.chdir(cwd);
       }
       return out;
     };
     const claude = await list({ [CLAUDE]: {} });
-    expect(claude).not.toContain("cdn.playwright.dev");
-    expect(claude).toContain("registry.npmjs.org");
-    expect(
-      await list({ [CLAUDE]: {}, "ghcr.io/x/features/preview-browser:1": {} }),
-    ).toContain("cdn.playwright.dev");
+    assert.ok(!claude.includes("cdn.playwright.dev"));
+    assert.ok(claude.includes("registry.npmjs.org"));
+    assert.ok(
+      (
+        await list({ [CLAUDE]: {}, "ghcr.io/x/features/preview-browser:1": {} })
+      ).includes("cdn.playwright.dev"),
+    );
   });
 });
 
@@ -310,23 +341,28 @@ describe("features list", () => {
   it("prints every Feature with its version, and --json its options and flag", async () => {
     const out: string[] = [];
     const io = { out: (s: string) => out.push(s), err: () => {}, env: {} };
-    expect(await run(["features", "list"], io)).toBe(0);
-    expect(out).toHaveLength(FEATURE_NAMES.length);
-    expect(out.find((l) => l.startsWith("claude-code"))).toMatch(
+    assert.equal(await run(["features", "list"], io), 0);
+    assert.equal(out.length, FEATURE_NAMES.length);
+    assert.match(
+      out.find((l) => l.startsWith("claude-code"))!,
       /^claude-code\s+1\.0\.0\s+/,
     );
     out.length = 0;
-    expect(await run(["features", "list", "--json"], io)).toBe(0);
+    assert.equal(await run(["features", "list", "--json"], io), 0);
     const rows = JSON.parse(out.join("")) as {
       name: string;
       options: Record<string, unknown>;
       flag?: string;
     }[];
-    expect(rows.map((x) => x.name)).toEqual([...FEATURE_NAMES].sort());
-    expect(rows.find((x) => x.name === "inner-docker")!.flag).toBe(
+    assert.deepEqual(
+      rows.map((x) => x.name),
+      [...FEATURE_NAMES].sort(),
+    );
+    assert.equal(
+      rows.find((x) => x.name === "inner-docker")!.flag,
       "innerDocker",
     );
-    expect(rows.find((x) => x.name === "claude-code")!.options).toEqual({
+    assert.deepEqual(rows.find((x) => x.name === "claude-code")!.options, {
       version: "2.1.351",
       acpVersion: "0.100.0",
     });
@@ -334,7 +370,7 @@ describe("features list", () => {
 });
 
 describe("`features build --print`", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "features-print-"));
+  const dir = tempDir("features-print-");
   const file = path.join(dir, "devcontainer.json");
   const print = async (
     args: string[],
@@ -361,16 +397,17 @@ describe("`features build --print`", () => {
       }),
     );
     const { code, out } = await print(["--print"]);
-    expect(code).toBe(0);
+    assert.equal(code, 0);
     const text = out.join("\n");
-    expect(text).toContain("ARG NODE_EXTRA_CA_CERTS");
-    expect(text).toContain(
-      "install-feature.sh /tmp/factory-features/src/claude-code",
+    assert.ok(text.includes("ARG NODE_EXTRA_CA_CERTS"), text);
+    assert.ok(
+      text.includes("install-feature.sh /tmp/factory-features/src/claude-code"),
+      text,
     );
-    expect(text).not.toContain("preview-browser");
-    expect(text).toMatch(/^FROM \S+factory-slim:\S+$/m);
-    expect(text).toContain("--target slim");
-    expect(text).toContain("--build-context features=images/features");
+    assert.ok(!text.includes("preview-browser"), text);
+    assert.match(text, /^FROM \S+factory-slim:\S+$/m);
+    assert.ok(text.includes("--target slim"), text);
+    assert.ok(text.includes("--build-context features=images/features"), text);
   });
 
   it("builds onto the image --from names, without asking for the slim stage", async () => {
@@ -382,17 +419,17 @@ describe("`features build --print`", () => {
       "--tag",
       "t:1",
     ]);
-    expect(code).toBe(0);
+    assert.equal(code, 0);
     const text = out.join("\n");
-    expect(text).toMatch(/^FROM ghcr.io\/acme\/base:1$/m);
-    expect(text).not.toContain("--target slim");
+    assert.match(text, /^FROM ghcr.io\/acme\/base:1$/m);
+    assert.ok(!text.includes("--target slim"), text);
   });
 
   it("is refused without --print when there is no host", async () => {
     fs.writeFileSync(file, JSON.stringify({ features: { [CLAUDE]: {} } }));
     const { code, err } = await print(["--tag", "t:1"]);
-    expect(code).not.toBe(0);
-    expect(err.join("\n")).toMatch(/--host/);
+    assert.notEqual(code, 0);
+    assert.match(err.join("\n"), /--host/);
   });
 });
 
@@ -418,13 +455,15 @@ describe("a file whose image is built on the slim base", () => {
   it("is warned that services.postgres needs the postgres Feature, because `features` installs nothing by itself", () => {
     const r = read({ ...base, features: { [CLAUDE]: {} } });
     if (!r.ok) throw new Error(r.errors.join("; "));
-    expect(r.warnings.join("\n")).toMatch(
+    assert.match(
+      r.warnings.join("\n"),
       /services\.postgres.*`postgres` Feature.*installs nothing by itself.*hq features build/,
     );
   });
 
   it("is warned the same when it names no Features at all", () => {
-    expect(read(base).warnings.join("\n")).toMatch(
+    assert.match(
+      read(base).warnings.join("\n"),
       /needs the `postgres` Feature/,
     );
   });
@@ -434,7 +473,7 @@ describe("a file whose image is built on the slim base", () => {
       ...base,
       features: { "ghcr.io/x/features/postgres:1": {} },
     });
-    expect(named.warnings.join("\n")).not.toMatch(/postgres/);
+    assert.doesNotMatch(named.warnings.join("\n"), /postgres/);
     const dflt = read({
       ...base,
       customizations: {
@@ -442,6 +481,6 @@ describe("a file whose image is built on the slim base", () => {
       },
       features: { [MOSH]: {} },
     });
-    expect(dflt.warnings.join("\n")).not.toMatch(/installs nothing/);
+    assert.doesNotMatch(dflt.warnings.join("\n"), /installs nothing/);
   });
 });

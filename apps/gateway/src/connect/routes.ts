@@ -30,16 +30,16 @@
 // `location` is `<app>/you/connectors?connected=<name>`, or `?connect_error=<short code>`, never the server's own text. A
 // service that answers ACCESS_REQUIRED or ORG_MEMBERSHIP_REQUIRED did not fail: the team has no access there yet. That is
 // `connect_error=access&service=<what people call it>&host=<where to ask>`, and what the person held there is cleared.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { authStore } from "../auth/client.ts";
 import { requirePerson, type Principal } from "../auth/principal.ts";
 import { podSettings } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { base64url, randomBytes, sha256 } from "../shared/encoding.ts";
 import {
   errorAnswer,
   fail,
   json,
-  messageOf,
   noContent,
   Refused,
   text,

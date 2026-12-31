@@ -1,5 +1,5 @@
 // What the parts of a workspace share.
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { Refused } from "../shared/http.ts";
 import type { EventLog } from "./event-log.ts";
 

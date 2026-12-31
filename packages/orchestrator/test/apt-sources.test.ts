@@ -1,7 +1,9 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   APT_PINNED_KEY_FUNCTION,
   CHECK_TAILSCALE_VERSION,
@@ -11,17 +13,17 @@ import {
   INSTALL_TAILSCALE,
   TAILSCALE_APT_KEY_FINGERPRINT,
   TAILSCALE_VERSION_FUNCTIONS,
-} from "../src/host/apt-sources.js";
-import { renderCloudInit } from "../src/host/cloud-init.js";
-import { ignoredInputs } from "../src/providers/ignored-inputs.js";
-import { EXISTING_HOST_BOOTSTRAP } from "../src/providers/machine/existing.js";
-import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
-import { renderConverge } from "../src/host/converge.js";
-import { readHostFiles } from "../src/host/files.js";
+} from "../src/host/apt-sources.ts";
+import { renderCloudInit } from "../src/host/cloud-init.ts";
+import { ignoredInputs } from "../src/providers/ignored-inputs.ts";
+import { EXISTING_HOST_BOOTSTRAP } from "../src/providers/machine/existing.ts";
+import { freshSpec, REPO_ROOT } from "./helpers/specs.ts";
+import { renderConverge } from "../src/host/converge.ts";
+import { readHostFiles } from "../src/host/files.ts";
 import {
   TAILSCALE_MIN_VERSION,
   tailscaleVersionAtLeast,
-} from "../src/tailscale-pin.js";
+} from "../src/host/tailscale-pin.ts";
 
 /**
  * Docker and the tailnet daemon come from their apt repositories, and the
@@ -34,38 +36,49 @@ describe("the host's apt repositories", () => {
     "existing server bootstrap": EXISTING_HOST_BOOTSTRAP,
   };
 
-  it.each(Object.entries(hosts))(
-    "%s installs both from a checked key, not from a piped script",
-    (_name, text) => {
-      expect(text).not.toMatch(/get\.docker\.com/);
-      expect(text).not.toMatch(/\|\s*(ba)?sh\b/);
-      expect(text).not.toContain("noble.tailscale-keyring.list");
-      expect(text).toContain(INSTALL_DOCKER.split("\n")[0]!.trim());
-      expect(text).toContain(INSTALL_TAILSCALE.split("\n")[0]!.trim());
-      expect(text).toContain(DOCKER_APT_KEY_FINGERPRINT);
-      expect(text).toContain(TAILSCALE_APT_KEY_FINGERPRINT);
-      expect(text).toMatch(/signed-by=\/etc\/apt\/keyrings\/docker\.gpg/);
-      expect(text).toMatch(
+  for (const [name, text] of Object.entries(hosts))
+    it(`${name} installs both from a checked key, not from a piped script`, () => {
+      assert.doesNotMatch(text, /get\.docker\.com/);
+      assert.doesNotMatch(text, /\|\s*(ba)?sh\b/);
+      assert.ok(!text.includes("noble.tailscale-keyring.list"), text);
+      assert.ok(text.includes(INSTALL_DOCKER.split("\n")[0]!.trim()), text);
+      assert.ok(text.includes(INSTALL_TAILSCALE.split("\n")[0]!.trim()), text);
+      assert.ok(text.includes(DOCKER_APT_KEY_FINGERPRINT), text);
+      assert.ok(text.includes(TAILSCALE_APT_KEY_FINGERPRINT), text);
+      assert.match(text, /signed-by=\/etc\/apt\/keyrings\/docker\.gpg/);
+      assert.match(
+        text,
         /signed-by=\/usr\/share\/keyrings\/tailscale-archive-keyring\.gpg/,
       );
-    },
-  );
+    });
 
   it("the pinned fingerprints are 40 hex digits (a full primary-key fingerprint, not a short id)", () => {
-    expect(DOCKER_APT_KEY_FINGERPRINT).toMatch(/^[0-9A-F]{40}$/);
-    expect(TAILSCALE_APT_KEY_FINGERPRINT).toMatch(/^[0-9A-F]{40}$/);
+    assert.match(DOCKER_APT_KEY_FINGERPRINT, /^[0-9A-F]{40}$/);
+    assert.match(TAILSCALE_APT_KEY_FINGERPRINT, /^[0-9A-F]{40}$/);
   });
 
   it("the existing server bootstrap installs nothing when Docker is there and Tailscale is there at the minimum version; an older Tailscale is updated from the stable repository", () => {
-    expect(EXISTING_HOST_BOOTSTRAP).toContain(
-      "if ! command -v docker >/dev/null 2>&1; then",
+    assert.ok(
+      EXISTING_HOST_BOOTSTRAP.includes(
+        "if ! command -v docker >/dev/null 2>&1; then",
+      ),
+      EXISTING_HOST_BOOTSTRAP,
     );
-    expect(EXISTING_HOST_BOOTSTRAP).toContain(
-      'if ! command -v tailscale >/dev/null 2>&1 || ! version_at_least "$(tailscale_version)" 1.106; then',
+    assert.ok(
+      EXISTING_HOST_BOOTSTRAP.includes(
+        'if ! command -v tailscale >/dev/null 2>&1 || ! version_at_least "$(tailscale_version)" 1.106; then',
+      ),
+      EXISTING_HOST_BOOTSTRAP,
     );
-    expect(EXISTING_HOST_BOOTSTRAP).toContain(TAILSCALE_VERSION_FUNCTIONS);
-    expect(EXISTING_HOST_BOOTSTRAP).toContain(
-      "https://pkgs.tailscale.com/stable/ubuntu noble main",
+    assert.ok(
+      EXISTING_HOST_BOOTSTRAP.includes(TAILSCALE_VERSION_FUNCTIONS),
+      EXISTING_HOST_BOOTSTRAP,
+    );
+    assert.ok(
+      EXISTING_HOST_BOOTSTRAP.includes(
+        "https://pkgs.tailscale.com/stable/ubuntu noble main",
+      ),
+      EXISTING_HOST_BOOTSTRAP,
     );
   });
 });
@@ -73,7 +86,7 @@ describe("the host's apt repositories", () => {
 describe("a server whose owner already installed Docker", () => {
   /** Runs the bootstrap with only the given tools on the PATH; `apt-get` notes what it is asked for. */
   const bootstrap = (compose: boolean) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-docker-"));
+    const dir = tempDir("own-docker-");
     const tool = (name: string, body: string) =>
       fs.writeFileSync(path.join(dir, name), `#!${BASH}\n${body}\n`, {
         mode: 0o755,
@@ -100,17 +113,17 @@ describe("a server whose owner already installed Docker", () => {
 
   it("gets jq, which the converge reads the daemon's settings with, and no other Docker", () => {
     const r = bootstrap(true);
-    expect(r.stderr).toBe("");
-    expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/apt-get install .*\bjq\b/);
-    expect(r.stdout).not.toContain("docker-ce");
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /apt-get install .*\bjq\b/);
+    assert.ok(!r.stdout.includes("docker-ce"), r.stdout);
   });
 
   it("is told which package brings the compose plugin when it has none", () => {
     const r = bootstrap(false);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("docker-compose-plugin");
-    expect(r.stderr).toContain("docker-compose-v2");
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes("docker-compose-plugin"), r.stderr);
+    assert.ok(r.stderr.includes("docker-compose-v2"), r.stderr);
   });
 });
 
@@ -118,8 +131,8 @@ describe("a changed first-boot script never replaces a running server", () => {
   it("userData is an ignored input of every server type that takes it", () => {
     // host-entry.ts adds these to `ignoreChanges` of each resource of the host
     // program, so the diff reads the stored value: no update, no replacement.
-    expect(ignoredInputs("hcloud:index/server:Server")).toContain("userData");
-    expect(ignoredInputs("aws:ec2/instance:Instance")).toContain("userData");
+    assert.ok(ignoredInputs("hcloud:index/server:Server").includes("userData"));
+    assert.ok(ignoredInputs("aws:ec2/instance:Instance").includes("userData"));
   });
 });
 
@@ -163,7 +176,7 @@ const hasGpg = spawnSync("gpg", ["--version"]).status === 0;
       ],
       { env, encoding: "utf8" },
     );
-    expect(gen.status).toBe(0);
+    assert.equal(gen.status, 0);
     const listing = spawnSync(
       "gpg",
       ["--batch", "--with-colons", "--list-keys"],
@@ -185,27 +198,27 @@ const hasGpg = spawnSync("gpg", ["--version"]).status === 0;
     return { file, fingerprint };
   };
 
-  beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "apt-key-"));
+  before(() => {
+    dir = tempDir("apt-key-");
   });
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it("writes the key to the keyring when its fingerprint is the pinned one", () => {
     const k = keyFile("good.gpg", "pinned <a@example.test>");
     const keyring = path.join(dir, "ring", "good.gpg");
     const r = run(`file://${k.file}`, k.fingerprint, keyring);
-    expect(r.status).toBe(0);
-    expect(fs.statSync(keyring).size).toBeGreaterThan(0);
-    expect(fs.statSync(keyring).mode & 0o777).toBe(0o644);
+    assert.equal(r.status, 0);
+    assert.ok(fs.statSync(keyring).size > 0);
+    assert.equal(fs.statSync(keyring).mode & 0o777, 0o644);
   });
 
   it("stops, and writes nothing, when the key is another one", () => {
     const k = keyFile("other.gpg", "other <b@example.test>");
     const keyring = path.join(dir, "ring", "other.gpg");
     const r = run(`file://${k.file}`, "A".repeat(40), keyring);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("is not the pinned one");
-    expect(fs.existsSync(keyring)).toBe(false);
+    assert.notEqual(r.status, 0);
+    assert.ok(r.stderr.includes("is not the pinned one"), r.stderr);
+    assert.equal(fs.existsSync(keyring), false);
   });
 
   it("keeps only the pinned key when the download carries a second one", () => {
@@ -217,7 +230,7 @@ const hasGpg = spawnSync("gpg", ["--version"]).status === 0;
       Buffer.concat([fs.readFileSync(a.file), fs.readFileSync(b.file)]),
     );
     const keyring = path.join(dir, "ring", "both.gpg");
-    expect(run(`file://${both}`, a.fingerprint, keyring).status).toBe(0);
+    assert.equal(run(`file://${both}`, a.fingerprint, keyring).status, 0);
     const shown = spawnSync("gpg", ["--show-keys", "--with-colons", keyring], {
       encoding: "utf8",
     }).stdout;
@@ -225,25 +238,34 @@ const hasGpg = spawnSync("gpg", ["--version"]).status === 0;
       .split("\n")
       .filter((l) => l.startsWith("fpr:"))
       .map((l) => l.split(":")[9]);
-    expect(primaries).toEqual([a.fingerprint]);
+    assert.deepEqual(primaries, [a.fingerprint]);
   });
 });
 
 describe("the host's Tailscale is the stable repository's and at least the minimum version", () => {
   it("installs from the stable repository only, and checks the version right after the install", () => {
-    expect(INSTALL_TAILSCALE).toContain(
-      "https://pkgs.tailscale.com/stable/ubuntu noble main",
+    assert.ok(
+      INSTALL_TAILSCALE.includes(
+        "https://pkgs.tailscale.com/stable/ubuntu noble main",
+      ),
+      INSTALL_TAILSCALE,
     );
-    expect(INSTALL_TAILSCALE).not.toMatch(/unstable|\/track|nightly/);
-    expect(INSTALL_TAILSCALE.endsWith(CHECK_TAILSCALE_VERSION)).toBe(true);
-    expect(CHECK_TAILSCALE_VERSION).toContain(TAILSCALE_MIN_VERSION);
+    assert.doesNotMatch(INSTALL_TAILSCALE, /unstable|\/track|nightly/);
+    assert.equal(INSTALL_TAILSCALE.endsWith(CHECK_TAILSCALE_VERSION), true);
+    assert.ok(
+      CHECK_TAILSCALE_VERSION.includes(TAILSCALE_MIN_VERSION),
+      CHECK_TAILSCALE_VERSION,
+    );
   });
 
   it("the first-boot script and the converge of a tailnet host both carry the check; a host without a tailnet has none", () => {
-    expect(renderCloudInit(freshSpec())).toContain(CHECK_TAILSCALE_VERSION);
+    assert.ok(renderCloudInit(freshSpec()).includes(CHECK_TAILSCALE_VERSION));
     // (the bootstrap indents the install, check included)
-    expect(EXISTING_HOST_BOOTSTRAP).toContain(
-      CHECK_TAILSCALE_VERSION.replace(/^/gm, "  "),
+    assert.ok(
+      EXISTING_HOST_BOOTSTRAP.includes(
+        CHECK_TAILSCALE_VERSION.replace(/^/gm, "  "),
+      ),
+      EXISTING_HOST_BOOTSTRAP,
     );
     const files = readHostFiles(REPO_ROOT);
     const tailnet = renderConverge({
@@ -252,14 +274,16 @@ describe("the host's Tailscale is the stable repository's and at least the minim
       tunnelToken: "t",
       tailscaleAuthKey: "k",
     });
-    expect(tailnet).toContain(UPDATE_TAILSCALE_TO_MINIMUM);
-    expect(tailnet.indexOf(UPDATE_TAILSCALE_TO_MINIMUM)).toBeLessThan(
-      tailnet.indexOf(CHECK_TAILSCALE_VERSION),
+    assert.ok(tailnet.includes(UPDATE_TAILSCALE_TO_MINIMUM), tailnet);
+    assert.ok(
+      tailnet.indexOf(UPDATE_TAILSCALE_TO_MINIMUM) <
+        tailnet.indexOf(CHECK_TAILSCALE_VERSION),
     );
-    expect(tailnet).toContain(CHECK_TAILSCALE_VERSION);
+    assert.ok(tailnet.includes(CHECK_TAILSCALE_VERSION), tailnet);
     // The version is read before the node is looked at or joined.
-    expect(tailnet.indexOf(CHECK_TAILSCALE_VERSION)).toBeLessThan(
-      tailnet.indexOf("tailscale status --json"),
+    assert.ok(
+      tailnet.indexOf(CHECK_TAILSCALE_VERSION) <
+        tailnet.indexOf("tailscale status --json"),
     );
     const direct = renderConverge({
       spec: freshSpec({
@@ -271,15 +295,15 @@ describe("the host's Tailscale is the stable repository's and at least the minim
       ...files,
       tunnelToken: "t",
     });
-    expect(direct).not.toContain("tailscale_version");
+    assert.ok(!direct.includes("tailscale_version"), direct);
   });
 });
 
 describe("the version check, run in bash against a faked `tailscale`", () => {
   let dir: string;
   let bin: string;
-  beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-version-"));
+  before(() => {
+    dir = tempDir("ts-version-");
     bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
     // Only the tools the check uses, so a Tailscale installed on this machine is never found.
@@ -290,7 +314,7 @@ describe("the version check, run in bash against a faked `tailscale`", () => {
       fs.symlinkSync(found, path.join(bin, tool));
     }
   });
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   /** `tailscale version` as a client prints it: the version, then detail lines. */
   const fake = (version: string | undefined) => {
@@ -309,34 +333,44 @@ describe("the version check, run in bash against a faked `tailscale`", () => {
       env: { PATH: bin },
     });
 
-  it.each(["1.106.4", "1.106.0", "1.106", "1.107.2", "1.200.0", "2.0.0"])(
-    "passes with %s",
-    (v) => {
+  for (const v of [
+    "1.106.4",
+    "1.106.0",
+    "1.106",
+    "1.107.2",
+    "1.200.0",
+    "2.0.0",
+  ])
+    it(`passes with ${v}`, () => {
       fake(v);
       const r = check();
-      expect(r.status).toBe(0);
-      expect(r.stdout).toContain(`tailscale: ${v} (minimum 1.106)`);
-    },
-  );
+      assert.equal(r.status, 0);
+      assert.ok(r.stdout.includes(`tailscale: ${v} (minimum 1.106)`), r.stdout);
+    });
 
-  it.each(["1.105.9", "1.99.0", "1.6.0"])(
-    "stops with %s and says how to update",
-    (v) => {
+  for (const v of ["1.105.9", "1.99.0", "1.6.0"])
+    it(`stops with ${v} and says how to update`, () => {
       fake(v);
       const r = check();
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain(
-        `the host's Tailscale (${v}) is older than 1.106`,
+      assert.equal(r.status, 1);
+      assert.ok(
+        r.stderr.includes(`the host's Tailscale (${v}) is older than 1.106`),
+        r.stderr,
       );
-      expect(r.stderr).toContain("apt-get install --only-upgrade tailscale");
-    },
-  );
+      assert.ok(
+        r.stderr.includes("apt-get install --only-upgrade tailscale"),
+        r.stderr,
+      );
+    });
 
   it("stops when Tailscale is not installed", () => {
     fake(undefined);
     const r = check();
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("(not installed) is older than 1.106");
+    assert.equal(r.status, 1);
+    assert.ok(
+      r.stderr.includes("(not installed) is older than 1.106"),
+      r.stderr,
+    );
   });
 
   describe("the update before the check", () => {
@@ -383,13 +417,19 @@ describe("the version check, run in bash against a faked `tailscale`", () => {
       fake("1.104.7");
       fakeSystemdRun("1.106.4");
       const r = run();
-      expect(r.status).toBe(0);
-      expect(r.stdout).toContain("tailscale: 1.104.7 is older than 1.106");
-      expect(r.stdout).toContain("tailscale: 1.106.4 (minimum 1.106)");
-      expect(calls()).toContain("--wait");
-      expect(calls()).toContain("--unit=factory-tailscale-update");
-      expect(calls()).toContain(
-        "apt-get install -y -qq --only-upgrade tailscale",
+      assert.equal(r.status, 0);
+      assert.ok(
+        r.stdout.includes("tailscale: 1.104.7 is older than 1.106"),
+        r.stdout,
+      );
+      assert.ok(
+        r.stdout.includes("tailscale: 1.106.4 (minimum 1.106)"),
+        r.stdout,
+      );
+      assert.ok(calls().includes("--wait"));
+      assert.ok(calls().includes("--unit=factory-tailscale-update"));
+      assert.ok(
+        calls().includes("apt-get install -y -qq --only-upgrade tailscale"),
       );
     });
 
@@ -397,17 +437,17 @@ describe("the version check, run in bash against a faked `tailscale`", () => {
       fake("1.104.7");
       fakeSystemdRun(undefined);
       const r = run();
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain("is older than 1.106");
+      assert.equal(r.status, 1);
+      assert.ok(r.stderr.includes("is older than 1.106"), r.stderr);
     });
 
     it("touches nothing on a client that is current or missing", () => {
       fakeSystemdRun("9.9.9");
       fake("1.106.4");
-      expect(run().status).toBe(0);
+      assert.equal(run().status, 0);
       fake(undefined);
-      expect(run().status).toBe(1);
-      expect(calls()).toBe("");
+      assert.equal(run().status, 1);
+      assert.equal(calls(), "");
     });
   });
 
@@ -431,7 +471,8 @@ describe("the version check, run in bash against a faked `tailscale`", () => {
         ],
         { encoding: "utf8", env: { PATH: bin } },
       );
-      expect(r.stdout.trim()).toBe(
+      assert.equal(
+        r.stdout.trim(),
         tailscaleVersionAtLeast(have, min) ? "yes" : "no",
       );
     }

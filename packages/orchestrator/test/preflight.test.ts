@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { requiredSecrets } from "../src/schema/preflight.js";
-import { HostSpecSchema } from "../src/schema/host.js";
-import type { ResolvedManifest } from "../src/schema/resolved.js";
+import { requiredSecrets } from "../src/schema/preflight.ts";
+import { HostSpecSchema } from "../src/schema/host.ts";
+import type { ResolvedManifest } from "../src/schema/resolved.ts";
 
 /**
  * The required-secrets list is DERIVED from the specs, so a provider that is
@@ -12,13 +14,19 @@ import type { ResolvedManifest } from "../src/schema/resolved.js";
  */
 const HOST = yaml.parse(
   fs.readFileSync(
-    path.join(__dirname, "fixtures", "manifests", "hosts", "acme-hel1.yml"),
+    path.join(
+      import.meta.dirname,
+      "fixtures",
+      "manifests",
+      "hosts",
+      "acme-hel1.yml",
+    ),
     "utf8",
   ),
 );
 const MANIFEST = JSON.parse(
   fs.readFileSync(
-    path.join(__dirname, "fixtures", "resolved", "storefront.json"),
+    path.join(import.meta.dirname, "fixtures", "resolved", "storefront.json"),
     "utf8",
   ),
 ) as ResolvedManifest;
@@ -28,7 +36,7 @@ const names = (h: unknown, m?: ResolvedManifest) =>
 
 describe("requiredSecrets", () => {
   it("a hetzner + tunnel + tailscale host needs exactly the provisioning credentials", () => {
-    expect(names(HOST)).toEqual([
+    assert.deepEqual(names(HOST), [
       "hetznerToken",
       "hostSshPrivateKey",
       "hostSshPublicKey",
@@ -47,9 +55,9 @@ describe("requiredSecrets", () => {
       access: { provider: "none" },
     };
     const n = names(h);
-    expect(n).not.toContain("hetznerToken");
-    expect(n).not.toContain("tailscaleOAuthClientId");
-    expect(n).toContain("hostSshPrivateKey");
+    assert.ok(!n.includes("hetznerToken"));
+    assert.ok(!n.includes("tailscaleOAuthClientId"));
+    assert.ok(n.includes("hostSshPrivateKey"));
   });
 
   it("the manifest adds env.secrets by exact name, and the GitHub App pair when access.github.org is set", () => {
@@ -59,12 +67,11 @@ describe("requiredSecrets", () => {
       access: { ...MANIFEST.access, github: { org: "acme" } },
     };
     const n = names(HOST, m);
-    expect(n).toEqual(
-      expect.arrayContaining([
-        "APP_KEY",
-        "gatewayAppId",
-        "gatewayAppPrivateKey",
-      ]),
+    assert.deepEqual(
+      ["APP_KEY", "gatewayAppId", "gatewayAppPrivateKey"].filter(
+        (x) => !n.includes(x),
+      ),
+      [],
     );
   });
 
@@ -73,13 +80,13 @@ describe("requiredSecrets", () => {
       ...MANIFEST,
       access: { ...MANIFEST.access, github: { users: ["octocat"] } },
     };
-    expect(names(HOST, m)).not.toContain("gatewayAppPrivateKey");
+    assert.ok(!names(HOST, m).includes("gatewayAppPrivateKey"));
   });
 
   it("every entry says WHY (an unexplained key is a list nobody reads)", () => {
     for (const s of requiredSecrets(HostSpecSchema.parse(HOST), MANIFEST)) {
-      expect(s.why.length).toBeGreaterThan(10);
-      expect(["host", "manifest"]).toContain(s.from);
+      assert.ok(s.why.length > 10);
+      assert.ok(["host", "manifest"].includes(s.from));
     }
   });
 
@@ -87,10 +94,10 @@ describe("requiredSecrets", () => {
     // `assertDevHostBucketIsScoped` and `assertDevHostAppSubdomain` stay in
     // that app's repository; the factory has neither a delete hook nor an app site.
     const src = fs.readFileSync(
-      path.join(__dirname, "..", "src", "schema", "preflight.ts"),
+      path.join(import.meta.dirname, "..", "src", "schema", "preflight.ts"),
       "utf8",
     );
-    expect(src).not.toMatch(/export function assertDevHost/);
-    expect(src).not.toMatch(/-dev-host"/);
+    assert.doesNotMatch(src, /export function assertDevHost/);
+    assert.doesNotMatch(src, /-dev-host"/);
   });
 });

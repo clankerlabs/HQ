@@ -1,14 +1,16 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as crypto from "node:crypto";
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   appIntentName,
-  appSetup,
+  appSetupLifecycle,
   appSetupEffects,
   appSetupStateOf,
   keyFingerprint,
   readIntent,
   type AppIntent,
-} from "../src/host/app-setup-lifecycle.js";
+} from "../src/host/app-setup-lifecycle.ts";
 
 const pem = () =>
   crypto
@@ -30,7 +32,7 @@ describe("the app-setup lifecycle", () => {
   } as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(appSetup, {
+    const decided = expectTable(appSetupLifecycle, {
       idle: {
         link: [
           { ctx: { stored: true }, to: "idle", effects: ["check-stored"] },
@@ -84,7 +86,7 @@ describe("the app-setup lifecycle", () => {
         store_id: { to: "idle", effects: ["write-id"] },
       },
     });
-    expect(decided).toBe(28);
+    assert.equal(decided, 28);
   });
 
   it("liveness: every state comes back to idle", () => {
@@ -92,8 +94,8 @@ describe("the app-setup lifecycle", () => {
     let grew = true;
     while (grew) {
       grew = false;
-      for (const s of appSetup.stateNames) {
-        const on = appSetup.spec.states[s].on ?? {};
+      for (const s of appSetupLifecycle.stateNames) {
+        const on = appSetupLifecycle.spec.states[s].on ?? {};
         for (const t of Object.values(on)) {
           const tos = (Array.isArray(t) ? t : [t]).map(
             (x: { to: string }) => x.to,
@@ -105,13 +107,16 @@ describe("the app-setup lifecycle", () => {
         }
       }
     }
-    expect([...reach].sort()).toEqual([...appSetup.stateNames].sort());
+    assert.deepEqual(
+      [...reach].sort(),
+      [...appSetupLifecycle.stateNames].sort(),
+    );
   });
 
   it("a refused pair is an error that names it", () => {
-    expect(() => appSetupEffects("exchanged", "store_id")).toThrow(
-      /store_id is not a move from exchanged/,
-    );
+    assert.throws(() => appSetupEffects("exchanged", "store_id"), {
+      message: /store_id is not a move from exchanged/,
+    });
   });
 });
 
@@ -129,53 +134,61 @@ describe("the state, derived from the store", () => {
 
   it("names every prefix of the writes", () => {
     // Nothing recorded, a whole App or none.
-    expect(
+    assert.equal(
       appSetupStateOf({ intent: closed, key: undefined, id: undefined }),
-    ).toBe("idle");
-    expect(appSetupStateOf({ intent: closed, key: other, id: "1" })).toBe(
+      "idle",
+    );
+    assert.equal(
+      appSetupStateOf({ intent: closed, key: other, id: "1" }),
       "idle",
     );
     // The exchange began.
-    expect(
+    assert.equal(
       appSetupStateOf({
         intent: { phase: "exchanging", at: "2026-12-14T00:00:00Z" },
         key: other,
         id: "1",
       }),
-    ).toBe("exchanging");
+      "exchanging",
+    );
     // The App recorded; no key, or an older App's key.
-    expect(
+    assert.equal(
       appSetupStateOf({ intent: app, key: undefined, id: undefined }),
-    ).toBe("exchanged");
-    expect(appSetupStateOf({ intent: app, key: other, id: "1" })).toBe(
+      "exchanged",
+    );
+    assert.equal(
+      appSetupStateOf({ intent: app, key: other, id: "1" }),
       "exchanged",
     );
     // Its key stored; no id, or an older App's id.
-    expect(appSetupStateOf({ intent: app, key, id: undefined })).toBe(
+    assert.equal(
+      appSetupStateOf({ intent: app, key, id: undefined }),
       "key_stored",
     );
-    expect(appSetupStateOf({ intent: app, key, id: "1" })).toBe("key_stored");
+    assert.equal(appSetupStateOf({ intent: app, key, id: "1" }), "key_stored");
     // Its id stored: the run finished. A key replaced later (a rotated key) does not reopen it.
-    expect(appSetupStateOf({ intent: app, key, id: "4242" })).toBe("idle");
-    expect(appSetupStateOf({ intent: app, key: other, id: "4242" })).toBe(
+    assert.equal(appSetupStateOf({ intent: app, key, id: "4242" }), "idle");
+    assert.equal(
+      appSetupStateOf({ intent: app, key: other, id: "4242" }),
       "idle",
     );
   });
 
   it("reads anything that is not a record as nothing in flight, and fingerprints only a key", () => {
-    expect(readIntent(undefined)).toEqual({ phase: "closed" });
-    expect(readIntent("{ not json")).toEqual({ phase: "closed" });
-    expect(readIntent(JSON.stringify({ phase: "exchanged", id: "x" }))).toEqual(
+    assert.deepEqual(readIntent(undefined), { phase: "closed" });
+    assert.deepEqual(readIntent("{ not json"), { phase: "closed" });
+    assert.deepEqual(
+      readIntent(JSON.stringify({ phase: "exchanged", id: "x" })),
       { phase: "closed" },
     );
-    expect(readIntent(JSON.stringify(app))).toEqual(app);
-    expect(keyFingerprint("not a key")).toBeUndefined();
-    expect(keyFingerprint(key)).toMatch(/^[0-9a-f]{64}$/);
-    expect(keyFingerprint(key)).not.toBe(keyFingerprint(other));
+    assert.deepEqual(readIntent(JSON.stringify(app)), app);
+    assert.equal(keyFingerprint("not a key"), undefined);
+    assert.match(keyFingerprint(key)!, /^[0-9a-f]{64}$/);
+    assert.notEqual(keyFingerprint(key), keyFingerprint(other));
   });
 
   it("names the record after its App", () => {
-    expect(appIntentName("replicator")).toBe("replicatorAppIntent");
-    expect(appIntentName("signin")).toBe("signinAppIntent");
+    assert.equal(appIntentName("replicator"), "replicatorAppIntent");
+    assert.equal(appIntentName("signin"), "signinAppIntent");
   });
 });

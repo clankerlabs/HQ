@@ -132,11 +132,11 @@ export const Slug = z
 export const Port = z.int().min(1).max(65535);
 
 /** A URL path beginning with `/`, URL characters only (see `safe.ts`). */
-export { UrlPath } from "./safe.js";
+export { UrlPath } from "./safe.ts";
 
 /**
  * `host.ref` — where a host spec lives. Two forms, parsed and resolved by
- * `hostref.ts`; this is the SHAPE check used by the fleet schema and host
+ * `host-ref.ts`; this is the SHAPE check used by the fleet schema and host
  * resolution, so both refuse the same strings with the same message.
  */
 const HOST_REF_PATTERN =

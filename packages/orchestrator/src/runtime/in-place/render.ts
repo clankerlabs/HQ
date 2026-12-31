@@ -1,11 +1,11 @@
-import * as crypto from "node:crypto";
-import { shellQuote as q } from "../../host/shell.js";
-import type { EmbeddedFile, InPlaceModel, InPlaceRepo } from "./model.js";
+import { sha256 } from "../../shared/values.ts";
+import { shellQuote as q } from "../../host/shell.ts";
+import type { EmbeddedFile, InPlaceModel, InPlaceRepo } from "./model.ts";
 import {
   postgresFunctions,
   recordFunctions,
   serviceFunctions,
-} from "./parts.js";
+} from "./parts.ts";
 
 /**
  * THE IN-PLACE SCRIPT: the model of a sandbox (`model.ts`) as ONE idempotent bash script, the setup
@@ -42,11 +42,7 @@ export type SandboxPlatform = (typeof SANDBOX_PLATFORMS)[number];
 const slug = (name: string): string => name.replace(/[^A-Za-z0-9._-]/g, "_");
 
 const hashOf = (value: unknown): string =>
-  crypto
-    .createHash("sha256")
-    .update(JSON.stringify(value))
-    .digest("hex")
-    .slice(0, 12);
+  sha256(JSON.stringify(value)).slice(0, 12);
 
 /** A heredoc delimiter that no embedded file contains. */
 function delimiterFor(files: readonly EmbeddedFile[]): string {

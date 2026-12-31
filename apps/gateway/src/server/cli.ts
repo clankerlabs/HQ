@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { messageOf } from "../shared/http.ts";
+import { messageOf } from "@clankerlabs/common/core/values";
 import { setupTools } from "../tools/admin.ts";
 import {
   backup,

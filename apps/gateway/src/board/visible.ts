@@ -1,6 +1,6 @@
 // The boards a caller may use, as `GET /b` lists them: a team's board is not listed to someone outside the team, and a
 // guest sees the ones they are a guest of.
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { inBatches } from "../shared/batches.ts";
 import { registryOf } from "./call.ts";
 import type { MadeBoard } from "./registry.ts";

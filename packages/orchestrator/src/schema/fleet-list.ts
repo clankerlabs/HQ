@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SkillFilterSchema } from "./fleet.js";
+import { SkillFilterSchema } from "./fleet.ts";
 
 /**
  * What `orchestrator fleet list --json` prints: the one contract a tool outside the engine

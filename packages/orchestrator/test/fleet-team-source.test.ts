@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { generateKeyPairSync } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { parseFleetText } from "../src/fleet/read.js";
-import { placementTeamsFor } from "../src/fleet/team-membership.js";
-import { fakeFetch, type Route } from "./helpers/fake-fetch.js";
-import { fakeSecretStore } from "./helpers/fake-infra.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { parseFleetText } from "../src/fleet/read.ts";
+import { placementTeamsFor } from "../src/fleet/team-membership.ts";
+import { fakeFetch, type Route } from "./helpers/fake-fetch.ts";
+import { fakeSecretStore } from "./helpers/fake-infra.ts";
 
 /**
  * `placementTeamsFor` WITHOUT an injected token source: the App's id and key
@@ -18,7 +20,7 @@ const PEM = generateKeyPairSync("rsa", {
 }).privateKey.export({ type: "pkcs1", format: "pem" }) as string;
 
 const HOST = path.join(
-  __dirname,
+  import.meta.dirname,
   "fixtures",
   "manifests",
   "hosts",
@@ -34,7 +36,7 @@ const GATEWAY = (appId: string, key: string) => `gateway:
 `;
 
 function fleetDir(firstHostExtra = ""): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "team-source-"));
+  const dir = tempDir("team-source-");
   fs.mkdirSync(path.join(dir, "hosts"));
   const base = fs.readFileSync(HOST, "utf8");
   fs.writeFileSync(path.join(dir, "hosts", "a.yml"), base + firstHostExtra);
@@ -120,32 +122,34 @@ describe("`place` by team, reading the App from the first host's stored values",
       otherAppKey: "x",
     });
     const teams = await placementTeamsFor(fleetOf(), s.src);
-    expect([...teams!.keys()]).toEqual(["acme/platform", "partner/guests"]);
-    expect(teams!.get("acme/platform")).toEqual(new Set(["alice"]));
-    expect(teams!.get("partner/guests")).toEqual(new Set(["bob"]));
-    expect(
+    assert.deepEqual([...teams!.keys()], ["acme/platform", "partner/guests"]);
+    assert.deepEqual(teams!.get("acme/platform"), new Set(["alice"]));
+    assert.deepEqual(teams!.get("partner/guests"), new Set(["bob"]));
+    assert.deepEqual(
       s.f.calls
         .map((c) => `${c.method} ${c.url}`)
         .filter((u) => /github/.test(u)),
-    ).toEqual([
-      "GET https://api.github.com/orgs/acme/installation",
-      "POST https://api.github.com/app/installations/1/access_tokens",
-      "GET https://api.github.com/orgs/acme/teams/platform/members?per_page=100&page=1",
-      "GET https://api.github.com/orgs/partner/installation",
-      "POST https://api.github.com/app/installations/2/access_tokens",
-      "GET https://api.github.com/orgs/partner/teams/guests/members?per_page=100&page=1",
-    ]);
+      [
+        "GET https://api.github.com/orgs/acme/installation",
+        "POST https://api.github.com/app/installations/1/access_tokens",
+        "GET https://api.github.com/orgs/acme/teams/platform/members?per_page=100&page=1",
+        "GET https://api.github.com/orgs/partner/installation",
+        "POST https://api.github.com/app/installations/2/access_tokens",
+        "GET https://api.github.com/orgs/partner/teams/guests/members?per_page=100&page=1",
+      ],
+    );
     const members = s.f.calls.filter((c) => c.url.includes("/members"));
-    expect(members.map((c) => c.headers.Authorization)).toEqual([
-      "Bearer ghs_1",
-      "Bearer ghs_2",
-    ]);
+    assert.deepEqual(
+      members.map((c) => c.headers.Authorization),
+      ["Bearer ghs_1", "Bearer ghs_2"],
+    );
     const mint = s.f.calls.find((c) => c.url.endsWith("/access_tokens"))!;
-    expect(JSON.parse(mint.body!)).toEqual({
+    assert.deepEqual(JSON.parse(mint.body!), {
       permissions: { members: "read" },
     });
     // The App's JWT was signed with the stored id and key.
-    expect(s.f.calls[0]!.headers.Authorization).toMatch(
+    assert.match(
+      s.f.calls[0]!.headers.Authorization!,
       /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/,
     );
     const iss = JSON.parse(
@@ -154,7 +158,7 @@ describe("`place` by team, reading the App from the first host's stored values",
         "base64url",
       ).toString("utf8"),
     ).iss;
-    expect(iss).toBe("1234567");
+    assert.equal(iss, "1234567");
   });
 
   it("a host's own `gateway.appFrom` names the secrets asked for", async () => {
@@ -166,30 +170,30 @@ describe("`place` by team, reading the App from the first host's stored values",
       gatewayAppPrivateKey: "not-a-key",
     });
     const teams = await placementTeamsFor(fleetOf(), s.src);
-    expect(teams!.get("acme/platform")).toEqual(new Set(["alice"]));
+    assert.deepEqual(teams!.get("acme/platform"), new Set(["alice"]));
     const iss = JSON.parse(
       Buffer.from(
         s.f.calls[0]!.headers.Authorization!.split(".")[1]!,
         "base64url",
       ).toString("utf8"),
     ).iss;
-    expect(iss).toBe("7654321");
+    assert.equal(iss, "7654321");
   });
 
   it("a missing secret refuses naming the secret and the host, before any GitHub call", async () => {
     const noKey = source(fleetDir(), { gatewayAppId: "1234567" });
-    await expect(placementTeamsFor(fleetOf(), noKey.src)).rejects.toThrow(
-      /stored with host `a`.*gatewayAppPrivateKey/s,
-    );
-    expect(noKey.f.calls).toEqual([]);
+    await assert.rejects(placementTeamsFor(fleetOf(), noKey.src), {
+      message: /stored with host `a`.*gatewayAppPrivateKey/s,
+    });
+    assert.deepEqual(noKey.f.calls, []);
 
     const custom = source(fleetDir(GATEWAY("acmeAppId", "acmeAppKey")), {
       gatewayAppId: "1",
       gatewayAppPrivateKey: PEM,
     });
-    await expect(placementTeamsFor(fleetOf(), custom.src)).rejects.toThrow(
-      /stored with host `a`.*acmeAppId.*acmeAppKey/s,
-    );
-    expect(custom.f.calls).toEqual([]);
+    await assert.rejects(placementTeamsFor(fleetOf(), custom.src), {
+      message: /stored with host `a`.*acmeAppId.*acmeAppKey/s,
+    });
+    assert.deepEqual(custom.f.calls, []);
   });
 });

@@ -1,21 +1,6 @@
-// Better Auth is ESM-only and never loaded by this suite: the factory's composition is
-// read off the options it hands `betterAuth`, and the gate's refusals off the error class
-// `better-auth/api` is asked for on use (a product's suite stubs it the same way).
-jest.mock("better-auth", () => ({
-  betterAuth: (options: unknown) => ({ options }),
-}));
-jest.mock("better-auth/api", () => ({
-  APIError: class APIError extends Error {
-    readonly statusCode: number;
-    constructor(
-      readonly status: string,
-      readonly body: Record<string, unknown>,
-    ) {
-      super(typeof body.message === "string" ? body.message : status);
-      this.statusCode = status === "FORBIDDEN" ? 403 : 500;
-    }
-  },
-}));
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
 import {
   ORG_REFUSAL_CODE,
   SignUpRefusedError,
@@ -26,51 +11,66 @@ import {
   refuseSignUpFromSignInOnlyProviders,
   type AccessGateDeps,
   type GateContext,
-} from "../src/auth/index.js";
-import { createAuth } from "../src/auth/better-auth.js";
+} from "../src/auth/index.ts";
+import { createAuth } from "../src/auth/better-auth.ts";
 
 /**
- * `@clankerlabs/common/auth`: the one auth stack. Better Auth is faked where it would
- * need a database; what is asserted is what every product relies on: the sign-in-only
+ * `@clankerlabs/common/auth`: the one auth stack. Better Auth is the real one, with no
+ * database behind it; what is asserted is what every product relies on: the sign-in-only
  * rule and the admission gate at Better Auth's boundary.
  */
 class Refusal extends Error {
-  constructor(
-    readonly reason: string,
-    readonly githubLogin: string | null,
-  ) {
+  readonly reason: string;
+  readonly githubLogin: string | null;
+
+  constructor(reason: string, githubLogin: string | null) {
     super("refused");
+    this.reason = reason;
+    this.githubLogin = githubLogin;
   }
 }
 
+/** The refusal carries at least `expected`: Better Auth's own error has more in it. */
+const refusedAs = (expected: object) => (e: unknown) => {
+  const { name, message } = e as Error;
+  assertParts({ ...(e as Error), name, message }, expected);
+  return true;
+};
+
 describe("new accounts come from GitHub only", () => {
   it("names the provider a user creation belongs to, from the callback's params or path", () => {
-    expect(
+    assert.equal(
       providerOfUserCreation({
         path: "/callback/:id",
         params: { id: "google" },
       }),
-    ).toBe("google");
-    expect(providerOfUserCreation({ path: "/callback/github" })).toBe("github");
-    expect(providerOfUserCreation({ path: "/sso/callback/x" })).toBeNull();
-    expect(providerOfUserCreation(null)).toBeNull();
+      "google",
+    );
+    assert.equal(
+      providerOfUserCreation({ path: "/callback/github" }),
+      "github",
+    );
+    assert.equal(providerOfUserCreation({ path: "/sso/callback/x" }), null);
+    assert.equal(providerOfUserCreation(null), null);
   });
 
   it("the create-before hook refuses a sign-in-only provider with Better Auth's error shape, and lets the rest through", async () => {
     const hook = refuseSignUpFromSignInOnlyProviders(new Set(["google"]));
-    await expect(
+    await assert.rejects(
       hook({}, { path: "/callback/:id", params: { id: "google" } }),
-    ).rejects.toMatchObject({
-      name: "APIError",
-      statusCode: 403,
-      message: "signup_requires_github",
-      body: { code: "SIGNUP_REQUIRES_GITHUB" },
-    });
-    await expect(
-      hook({}, { path: "/callback/:id", params: { id: "github" } }),
-    ).resolves.toBeUndefined();
-    await expect(hook({}, null)).resolves.toBeUndefined();
-    expect(new SignUpRefusedError("google").provider).toBe("google");
+      refusedAs({
+        name: "APIError",
+        statusCode: 403,
+        message: "signup_requires_github",
+        body: { code: "SIGNUP_REQUIRES_GITHUB" },
+      }),
+    );
+    assert.equal(
+      await hook({}, { path: "/callback/:id", params: { id: "github" } }),
+      undefined,
+    );
+    assert.equal(await hook({}, null), undefined);
+    assert.equal(new SignUpRefusedError("google").provider, "google");
   });
 });
 
@@ -125,7 +125,7 @@ describe("the admission gate at Better Auth's boundary", () => {
     );
     await accessGateSessionCreateBefore(d)({ userId: "u" }, ctx());
     await enforceAccessGate("u", ctx(), "x", d);
-    expect(admitted).toEqual([]);
+    assert.deepEqual(admitted, []);
   });
 
   it("refuses when the account cannot be read, whatever the product's admit would have said", async () => {
@@ -143,21 +143,21 @@ describe("the admission gate at Better Auth's boundary", () => {
         },
       },
     });
-    await expect(
+    await assert.rejects(
       accessGateSessionCreateBefore(d)({ userId: "u" }, broken),
-    ).rejects.toBeDefined();
-    expect(admitted).toEqual([]);
-    expect(refused).toEqual([
-      expect.objectContaining({ reason: "unverifiable" }),
-    ]);
+    );
+    assert.deepEqual(admitted, []);
+    assert.equal(refused.length, 1);
+    assertParts(refused[0]!, { reason: "unverifiable" });
   });
 
   it("the session hook admits from the account this login used (the one touched last, the callback's provider), with the org list", async () => {
     const { d, admitted } = deps();
-    await expect(
-      accessGateSessionCreateBefore(d)({ userId: "u" }, ctx()),
-    ).resolves.toBeUndefined();
-    expect(admitted).toEqual([
+    assert.equal(
+      await accessGateSessionCreateBefore(d)({ userId: "u" }, ctx()),
+      undefined,
+    );
+    assert.deepEqual(admitted, [
       {
         provider: "github",
         githubUserId: 42,
@@ -184,13 +184,13 @@ describe("the admission gate at Better Auth's boundary", () => {
           message: string;
         },
     );
-    expect(err?.statusCode).toBe(403);
-    expect(err?.body).toMatchObject({
+    assert.equal(err?.statusCode, 403);
+    assertParts(err?.body, {
       code: ORG_REFUSAL_CODE,
       reason: "not_member",
     });
-    expect(err?.message).toBe("Your team does not have access yet.");
-    expect(refused).toEqual([
+    assert.equal(err?.message, "Your team does not have access yet.");
+    assert.deepEqual(refused, [
       {
         stage: "session",
         reason: "not_member",
@@ -199,22 +199,26 @@ describe("the admission gate at Better Auth's boundary", () => {
       },
     ]);
     // no user id: nothing to admit, so refused as unverifiable
-    await expect(
+    await assert.rejects(
       accessGateSessionCreateBefore(d)({}, ctx()),
-    ).rejects.toMatchObject({ body: { reason: "unverifiable" } });
+      refusedAs({
+        body: { reason: "unverifiable" },
+      }),
+    );
   });
 
   it("the account hook refuses a stranger at the write with the code as the message (the callback reads the message), never a known account", async () => {
     const { d, admitted, refused } = deps();
     const hook = accessGateAccountCreateBefore(d);
-    await expect(
+    await assert.rejects(
       hook({ providerId: "github", accountId: "9", accessToken: "t" }, ctx()),
-    ).rejects.toMatchObject({
-      statusCode: 403,
-      message: ORG_REFUSAL_CODE,
-      body: { code: ORG_REFUSAL_CODE },
-    });
-    expect(admitted).toEqual([
+      refusedAs({
+        statusCode: 403,
+        message: ORG_REFUSAL_CODE,
+        body: { code: ORG_REFUSAL_CODE },
+      }),
+    );
+    assert.deepEqual(admitted, [
       {
         provider: "github",
         githubUserId: 9,
@@ -222,7 +226,7 @@ describe("the admission gate at Better Auth's boundary", () => {
         allowedOrgIds: [7],
       },
     ]);
-    expect(refused).toEqual([
+    assert.deepEqual(refused, [
       {
         stage: "account",
         reason: "no_grant",
@@ -231,22 +235,24 @@ describe("the admission gate at Better Auth's boundary", () => {
       },
     ]);
     const known = deps({ isKnownAccount: async () => true });
-    await expect(
-      accessGateAccountCreateBefore(known.d)(
+    assert.equal(
+      await accessGateAccountCreateBefore(known.d)(
         { providerId: "github", accountId: "9" },
         ctx(),
       ),
-    ).resolves.toBeUndefined();
-    expect(known.admitted).toEqual([]);
+      undefined,
+    );
+    assert.deepEqual(known.admitted, []);
   });
 
   it("an error that is not a refusal passes through unchanged, and an SSO login is asked as such", async () => {
     const boom = deps({
       admit: async () => void (await Promise.reject(new Error("db down"))),
     });
-    await expect(
+    await assert.rejects(
       accessGateSessionCreateBefore(boom.d)({ userId: "u" }, ctx()),
-    ).rejects.toThrow("db down");
+      { message: /db down/ },
+    );
     const { d, admitted } = deps();
     await enforceAccessGate(
       "u",
@@ -254,7 +260,7 @@ describe("the admission gate at Better Auth's boundary", () => {
       "session",
       d,
     ).catch(() => {});
-    expect(admitted[0]).toMatchObject({
+    assertParts(admitted[0], {
       provider: "sso",
       githubUserId: null,
       accessToken: null,
@@ -292,15 +298,15 @@ describe("createAuth, the one way a product builds Better Auth", () => {
       },
     });
     const o = auth.options;
-    expect(o.basePath).toBe("/auth");
-    expect(o.appName).toBe("Acme");
+    assert.equal(o.basePath, "/auth");
+    assert.equal(o.appName, "Acme");
     const social = o.socialProviders as Record<
       string,
       { disableSignUp?: boolean; scope?: string[] }
     >;
-    expect(social.google?.disableSignUp).toBe(true);
-    expect(social.github?.disableSignUp).toBeUndefined();
-    expect(social.github?.scope).toEqual(["read:org"]);
+    assert.equal(social.google?.disableSignUp, true);
+    assert.equal(social.github?.disableSignUp, undefined);
+    assert.deepEqual(social.github?.scope, ["read:org"]);
     const hooks = o.databaseHooks as Record<
       string,
       { create: { before: (...a: unknown[]) => Promise<void> } }
@@ -310,24 +316,26 @@ describe("createAuth, the one way a product builds Better Auth", () => {
       {},
       { path: "/callback/:id", params: { id: "github" } },
     );
-    expect(seen).toEqual(["product"]);
-    await expect(
+    assert.deepEqual(seen, ["product"]);
+    await assert.rejects(
       hooks.user!.create.before(
         {},
         { path: "/callback/:id", params: { id: "google" } },
       ),
-    ).rejects.toMatchObject({
-      message: "signup_requires_github",
-    });
-    await expect(
+      {
+        message: "signup_requires_github",
+      },
+    );
+    await assert.rejects(
       hooks.session!.create.before(
         { userId: "u" },
         { context: { adapter: { findMany: async () => [] } } },
       ),
-    ).rejects.toMatchObject({
-      body: { code: ORG_REFUSAL_CODE },
-    });
-    expect(typeof hooks.account!.create.before).toBe("function");
+      refusedAs({
+        body: { code: ORG_REFUSAL_CODE },
+      }),
+    );
+    assert.equal(typeof hooks.account!.create.before, "function");
   });
 
   it("without a gate wires no account or session hook", () => {
@@ -338,9 +346,9 @@ describe("createAuth, the one way a product builds Better Auth", () => {
       database: undefined,
     });
     const hooks = auth.options.databaseHooks as Record<string, unknown>;
-    expect(hooks.account).toBeUndefined();
-    expect(hooks.session).toBeUndefined();
-    expect(auth.options.socialProviders).toEqual({});
+    assert.equal(hooks.account, undefined);
+    assert.equal(hooks.session, undefined);
+    assert.deepEqual(auth.options.socialProviders, {});
   });
 
   it("names every cookie `__Host-`: set on the app's own host, with no Domain, so no page of a sibling host can plant one", () => {
@@ -355,20 +363,20 @@ describe("createAuth, the one way a product builds Better Auth", () => {
         ...o,
       }).options.advanced as Record<string, unknown>;
     const host = adv({});
-    expect(host.cookiePrefix).toBe("__Host-better-auth");
-    expect(host.useSecureCookies).toBe(false);
-    expect(host.defaultCookieAttributes).toMatchObject({
+    assert.equal(host.cookiePrefix, "__Host-better-auth");
+    assert.equal(host.useSecureCookies, false);
+    assertParts(host.defaultCookieAttributes, {
       secure: true,
       path: "/",
       httpOnly: true,
       sameSite: "lax",
     });
-    expect(host.defaultCookieAttributes).not.toHaveProperty("domain");
-    expect(host.crossSubDomainCookies).toBeUndefined();
+    assert.ok(!("domain" in (host.defaultCookieAttributes as object)));
+    assert.equal(host.crossSubDomainCookies, undefined);
     // A product may keep the library's own names (sessions in flight on an older deployment).
     const old = adv({ hostCookies: false }) ?? {};
-    expect(old.cookiePrefix).toBeUndefined();
-    expect(old.useSecureCookies).toBeUndefined();
+    assert.equal(old.cookiePrefix, undefined);
+    assert.equal(old.useSecureCookies, undefined);
   });
 
   it("a product cannot widen the cookies through `extra`: no Domain, always Secure", () => {
@@ -388,8 +396,8 @@ describe("createAuth, the one way a product builds Better Auth", () => {
       crossSubDomainCookies?: { enabled?: boolean };
       defaultCookieAttributes?: { secure?: boolean; domain?: string };
     };
-    expect(attrs.crossSubDomainCookies?.enabled).not.toBe(true);
-    expect(attrs.defaultCookieAttributes?.secure).toBe(true);
-    expect(attrs.defaultCookieAttributes?.domain).toBeUndefined();
+    assert.notEqual(attrs.crossSubDomainCookies?.enabled, true);
+    assert.equal(attrs.defaultCookieAttributes?.secure, true);
+    assert.equal(attrs.defaultCookieAttributes?.domain, undefined);
   });
 });

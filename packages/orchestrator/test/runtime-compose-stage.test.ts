@@ -1,46 +1,30 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
 import type {
   ExportedResource,
   HostEngineDeps,
   OpenStackArgs,
   StackHandle,
-} from "../src/host/engine.js";
-import { hostConverge, hostDown } from "../src/host/engine.js";
-import { engineProbe } from "../src/runtime/compose/engine.js";
-import type { Step } from "../src/host/dns-gate.js";
-import type { PodModel } from "../src/pod/model.js";
+} from "../src/host/deps.ts";
+import { hostConverge } from "../src/host/converge-run.ts";
+import { hostDown } from "../src/host/down.ts";
+import { engineProbe } from "../src/runtime/compose/engine.ts";
+import type { Step } from "../src/host/dns-gate.ts";
+import type { PodModel } from "../src/pod/model.ts";
 import {
   applyPod,
   describeStep,
   removalSteps,
   removeImages,
   removePod,
-} from "../src/runtime/compose/stage.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { fakeSecretStore } from "./helpers/fake-infra.js";
-import { REPO_ROOT } from "./helpers/specs.js";
-import { hermeticStateEnv } from "./helpers/state-env.js";
+} from "../src/runtime/compose/stage.ts";
+import { fakeSecretStore } from "./helpers/fake-infra.ts";
+import { REPO_ROOT, localHost } from "./helpers/specs.ts";
+import { hermeticStateEnv } from "./helpers/state-env.ts";
 
 /** The folders every stage of this file keeps its state in: its own, gone when the file ends. */
 const STATE_ENV = hermeticStateEnv();
-
-/**
- * THE COMPOSE RUNTIME's STAGES as the verbs drive them: what each opens, applies and removes, and
- * what a preview of a removal says, by name. The automation is a fake that holds each stage's
- * resources (`urn` + `type`, as a state export gives them).
- */
-const thisMachine = (over: Record<string, unknown> = {}) =>
-  HostSpecSchema.parse({
-    id: "local",
-    namePrefix: "local",
-    machine: { provider: "existing" },
-    runtime: "compose",
-    transport: { provider: "local" },
-    ingress: { provider: "none" },
-    access: { provider: "none" },
-    secrets: { provider: "orchestrator" },
-    state: { backend: "file" },
-    ...over,
-  } as HostSpecInput);
 
 const urn = (stage: string, type: string, name: string) =>
   `urn:pulumi:${stage}::hq-host::${type}::${name}`;
@@ -139,7 +123,7 @@ describe("a removal, as a person reads it", () => {
       podResources,
       (r) => r.type === "docker:index/volume:Volume",
     );
-    expect(steps.map(describeStep)).toEqual([
+    assert.deepEqual(steps.map(describeStep), [
       `keep volume ${POD}_home`,
       `delete network ${POD}-front`,
       `delete command ${POD}-front-traefik`,
@@ -152,37 +136,47 @@ describe("a removal, as a person reads it", () => {
 describe("container teardown and purge", () => {
   it("a dry run lists the pod's stage by name and changes nothing", async () => {
     const t = stageDeps({ [STAGE]: podResources });
-    const steps = await removePod(thisMachine(), t.deps, POD, {
+    const steps = await removePod(localHost(), t.deps, POD, {
       removeVolumes: false,
       dryRun: true,
     });
-    expect(steps.map(describeStep)).toContain(`keep volume ${POD}_home`);
-    expect(steps.map(describeStep)).toContain(`delete container ${POD}-app-1`);
-    expect(t.calls.map((c) => c.op)).toEqual(["open", "export"]);
+    assert.ok(steps.map(describeStep).includes(`keep volume ${POD}_home`));
+    assert.ok(
+      steps.map(describeStep).includes(`delete container ${POD}-app-1`),
+    );
+    assert.deepEqual(
+      t.calls.map((c) => c.op),
+      ["open", "export"],
+    );
   });
 
   it("teardown applies the volumes alone, kept, then removes the stage", async () => {
     const t = stageDeps({ [STAGE]: podResources });
-    await removePod(thisMachine(), t.deps, POD, { removeVolumes: false });
+    await removePod(localHost(), t.deps, POD, { removeVolumes: false });
     const up = t.calls.find((c) => c.op === "up")!;
-    expect(up.stage).toBe(STAGE);
-    expect(up.input).toMatchObject({
+    assert.equal(up.stage, STAGE);
+    assertParts(up.input, {
       host: "local",
       keepVolumes: true,
       only: "volumes",
       model: { name: POD, volumes: ["home"], containers: [] },
     });
-    expect(t.calls.map((c) => c.op).slice(-2)).toEqual(["up", "destroy"]);
-    expect(t.lines.join("\n")).toMatch(/removed in .* s \(volumes kept\)/);
+    const { model } = up.input as {
+      model: { volumes: unknown[]; containers: unknown[] };
+    };
+    assert.equal(model.volumes.length, 1);
+    assert.equal(model.containers.length, 0);
+    assert.deepEqual(t.calls.map((c) => c.op).slice(-2), ["up", "destroy"]);
+    assert.match(t.lines.join("\n"), /removed in .* s \(volumes kept\)/);
   });
 
   it("purge lets the volumes go with the stage", async () => {
     const t = stageDeps({ [STAGE]: podResources });
-    const steps = await removePod(thisMachine(), t.deps, POD, {
+    const steps = await removePod(localHost(), t.deps, POD, {
       removeVolumes: true,
     });
-    expect(steps.map(describeStep)).toContain(`delete volume ${POD}_home`);
-    expect(t.calls.find((c) => c.op === "up")!.input).toMatchObject({
+    assert.ok(steps.map(describeStep).includes(`delete volume ${POD}_home`));
+    assertParts(t.calls.find((c) => c.op === "up")!.input, {
       keepVolumes: false,
     });
   });
@@ -194,23 +188,28 @@ describe("container teardown and purge", () => {
       res(STAGE, "docker:index/volume:Volume", cache),
     ];
     const t = stageDeps({ [STAGE]: held });
-    const steps = await removePod(thisMachine(), t.deps, POD, {
+    const steps = await removePod(localHost(), t.deps, POD, {
       removeVolumes: true,
     });
-    expect(steps.map(describeStep)).toContain(`keep volume ${cache}`);
-    expect(steps.map(describeStep)).toContain(`delete volume ${POD}_home`);
+    assert.ok(steps.map(describeStep).includes(`keep volume ${cache}`));
+    assert.ok(steps.map(describeStep).includes(`delete volume ${POD}_home`));
     const up = t.calls.find((c) => c.op === "up")!;
-    expect(
+    assert.deepEqual(
       (up.input as { model: { volumes: string[] } }).model.volumes,
-    ).toEqual(["home"]);
+      ["home"],
+    );
   });
 
   it("a pod with no stage has nothing to remove", async () => {
     const t = stageDeps({});
-    expect(
-      await removePod(thisMachine(), t.deps, POD, { removeVolumes: false }),
-    ).toEqual([]);
-    expect(t.calls.some((c) => c.op === "destroy")).toBe(false);
+    assert.deepEqual(
+      await removePod(localHost(), t.deps, POD, { removeVolumes: false }),
+      [],
+    );
+    assert.equal(
+      t.calls.some((c) => c.op === "destroy"),
+      false,
+    );
   });
 });
 
@@ -227,60 +226,58 @@ describe("container provision", () => {
 
   it("applies the pod's stage with its secrets beside the input, never in it", async () => {
     const t = stageDeps({});
-    const r = await applyPod(thisMachine(), t.deps, {
+    const r = await applyPod(localHost(), t.deps, {
       model,
       keepVolumes: true,
       secrets: { FACTORY_BROKER_SECRET: "s" },
       traefik: "traefik",
       inputs: "abc",
     });
-    expect(r.steps).toHaveLength(1);
+    assert.equal(r.steps.length, 1);
     const open = t.calls.find((c) => c.op === "open")!;
-    expect(open.stage).toBe(STAGE);
-    expect(open.input).toEqual({
+    assert.equal(open.stage, STAGE);
+    assert.deepEqual(open.input, {
       host: "local",
       model,
       keepVolumes: true,
       traefik: "traefik",
       inputs: "abc",
     });
-    expect(JSON.stringify(open.input)).not.toContain('"s"');
-    expect(open.secrets).toEqual({ FACTORY_BROKER_SECRET: "s" });
+    assert.ok(!JSON.stringify(open.input).includes('"s"'));
+    assert.deepEqual(open.secrets, { FACTORY_BROKER_SECRET: "s" });
     // A new stage has nothing to read back.
-    expect(t.calls.map((c) => c.op)).toEqual([
-      "open",
-      "export",
-      "preview",
-      "up",
-    ]);
-    expect(t.lines.join("\n")).toMatch(/applied in \d+\.\d s/);
-    expect(t.lines.join("\n")).toContain(
-      `pod stage ${STAGE}: 1 change(s): create container c`,
+    assert.deepEqual(
+      t.calls.map((c) => c.op),
+      ["open", "export", "preview", "up"],
+    );
+    assert.match(t.lines.join("\n"), /applied in \d+\.\d s/);
+    assert.ok(
+      t.lines
+        .join("\n")
+        .includes(`pod stage ${STAGE}: 1 change(s): create container c`),
     );
   });
 
   it("reads the machine back first, and applies an unchanged pod no further", async () => {
     const t = stageDeps({ [STAGE]: podResources });
-    await applyPod(thisMachine(), t.deps, {
+    await applyPod(localHost(), t.deps, {
       model,
       keepVolumes: true,
       secrets: {},
     });
     // A container removed by hand would be in the preview after the refresh, and made again.
-    expect(t.calls.map((c) => c.op)).toEqual([
-      "open",
-      "export",
-      "refresh",
-      "preview",
-    ]);
-    expect(t.lines.join("\n")).toMatch(/unchanged, checked in/);
+    assert.deepEqual(
+      t.calls.map((c) => c.op),
+      ["open", "export", "refresh", "preview"],
+    );
+    assert.match(t.lines.join("\n"), /unchanged, checked in/);
   });
 });
 
 describe("host down on a machine whose runtime is declared as stage resources", () => {
   const imagesStage = "local-images";
   const images = [
-    res(imagesStage, "docker:index/image:Image", "localhost/hq/factory-base:4"),
+    res(imagesStage, "docker:index/image:Image", "localhost/hq/factory-base:5"),
   ];
   const engineDeps = (
     containers: string,
@@ -303,12 +300,12 @@ describe("host down on a machine whose runtime is declared as stage resources", 
 
   it("refuses while a container is still provisioned, naming it", async () => {
     const { deps, calls } = engineDeps(`${POD}-app-1\n`, {});
-    await expect(
-      hostDown(thisMachine(), deps, { dryRun: true }),
-    ).rejects.toThrow(
-      new RegExp(`run container teardown for each first: ${POD}-app-1`),
-    );
-    expect(calls).toEqual([]);
+    await assert.rejects(hostDown(localHost(), deps, { dryRun: true }), {
+      message: new RegExp(
+        `run container teardown for each first: ${POD}-app-1`,
+      ),
+    });
+    assert.deepEqual(calls, []);
   });
 
   it("a dry run lists the images it keeps and the host's resources by name", async () => {
@@ -335,9 +332,9 @@ describe("host down on a machine whose runtime is declared as stage resources", 
           : h;
       },
     };
-    const steps = await hostDown(thisMachine(), deps, { dryRun: true });
-    expect(steps.map(describeStep)).toEqual([
-      "keep image localhost/hq/factory-base:4",
+    const steps = await hostDown(localHost(), deps, { dryRun: true });
+    assert.deepEqual(steps.map(describeStep), [
+      "keep image localhost/hq/factory-base:5",
       "delete container traefik",
       "delete network traefik-public",
     ]);
@@ -373,27 +370,30 @@ describe("host down on a machine whose runtime is declared as stage resources", 
       },
     };
     // The converge reads the engine's own host files.
-    await hostConverge(thisMachine(), {
+    await hostConverge(localHost(), {
       ...deps,
       root: REPO_ROOT,
       probeTcp: async () => false,
     });
     const host = calls.filter((c) => c.stage === hostStage).map((c) => c.op);
-    expect(host).toEqual(["open", "export", "refresh", "preview", "up"]);
+    assert.deepEqual(host, ["open", "export", "refresh", "preview", "up"]);
     // The stack is applied before the machine is converged.
     const upAt = calls.findIndex((c) => c.stage === hostStage && c.op === "up");
     const convergeAt = calls.findIndex((c) => c.stage === "machine");
-    expect(upAt).toBeGreaterThanOrEqual(0);
-    expect(convergeAt).toBeGreaterThan(upAt);
-    expect(scripts.length).toBeGreaterThan(0);
+    assert.ok(upAt >= 0);
+    assert.ok(convergeAt > upAt);
+    assert.ok(scripts.length > 0);
   });
 
   it("removes the images' stage and leaves the images on the machine", async () => {
     const t = stageDeps({ [imagesStage]: images });
-    const steps = await removeImages(thisMachine(), t.deps);
-    expect(steps.map(describeStep)).toEqual([
-      "keep image localhost/hq/factory-base:4",
+    const steps = await removeImages(localHost(), t.deps);
+    assert.deepEqual(steps.map(describeStep), [
+      "keep image localhost/hq/factory-base:5",
     ]);
-    expect(t.calls.map((c) => c.op)).toEqual(["open", "export", "destroy"]);
+    assert.deepEqual(
+      t.calls.map((c) => c.op),
+      ["open", "export", "destroy"],
+    );
   });
 });

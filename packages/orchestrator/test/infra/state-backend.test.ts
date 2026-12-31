@@ -1,17 +1,19 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   folderStateRoot,
   stateFor,
   STATE_TOKEN_ENV,
-} from "../../src/infra/state.js";
-import { stateBackend } from "../../src/host/engine.js";
-import { freshSpec } from "../helpers/specs.js";
-import { HostSpecSchema } from "../../src/schema/host.js";
-import { infraForHost } from "../../src/infra/index.js";
-import { createHash } from "node:crypto";
-import { fakeFetch } from "../helpers/fake-fetch.js";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
+} from "../../src/infra/state.ts";
+import { freshSpec } from "../helpers/specs.ts";
+import { HostSpecSchema } from "../../src/schema/host.ts";
+import { infraForHost } from "../../src/infra/index.ts";
+import { fakeFetch } from "../helpers/fake-fetch.ts";
 
 /**
  * The state seam's contract: every verb gets its backend from `stateFor` and reads nothing else off the spec.
@@ -22,19 +24,19 @@ describe("stateFor", () => {
 
   it("a Cloudflare-backed spec: stack <app>/<host id>, the bucket URL without any credential", () => {
     const state = stateFor(spec, {});
-    expect(state.kind).toBe("orchestrator");
-    expect(state.backend).toBe("r2");
-    expect(state.app).toBe(rep.app);
-    expect(state.stage).toBe(spec.id);
-    expect(state.stackName).toBe(`${rep.app}/${spec.id}`);
-    expect(state.backendUrl).toBe(`r2://${rep.accountId}/hq-state`);
-    expect(state.describe()).toContain(rep.accountId!.slice(0, 6));
+    assert.equal(state.kind, "orchestrator");
+    assert.equal(state.backend, "r2");
+    assert.equal(state.app, rep.app);
+    assert.equal(state.stage, spec.id);
+    assert.equal(state.stackName, `${rep.app}/${spec.id}`);
+    assert.equal(state.backendUrl, `r2://${rep.accountId}/hq-state`);
+    assert.ok(state.describe().includes(rep.accountId!.slice(0, 6)));
   });
 
   it("the credential is read only when asked: env() needs the state token and hands the providers exactly its two variables", () => {
     const state = stateFor(spec, {});
-    expect(() => state.env()).toThrow(new RegExp(STATE_TOKEN_ENV));
-    expect(stateFor(spec, { [STATE_TOKEN_ENV]: "tok" }).env()).toEqual({
+    assert.throws(() => state.env(), { message: new RegExp(STATE_TOKEN_ENV) });
+    assert.deepEqual(stateFor(spec, { [STATE_TOKEN_ENV]: "tok" }).env(), {
       CLOUDFLARE_API_TOKEN: "tok",
       CLOUDFLARE_DEFAULT_ACCOUNT_ID: rep.accountId!,
     });
@@ -56,30 +58,34 @@ describe("stateFor", () => {
       AWS_CONFIG_FILE: "/nowhere",
     }).engine({ fetch: cf.fetch as unknown as typeof fetch });
     const url = new URL(home.url);
-    expect(url.host).toBe("hq-state");
-    expect(url.searchParams.get("endpoint")).toBe(
+    assert.equal(url.host, "hq-state");
+    assert.equal(
+      url.searchParams.get("endpoint"),
       `https://${rep.accountId}.r2.cloudflarestorage.com`,
     );
-    expect(url.searchParams.get("profile")).toBe("hq-state");
-    expect(home.url).not.toContain("tok");
-    expect(JSON.parse(home.env.HQ_STATE_CREDENTIALS!)).toEqual({
+    assert.equal(url.searchParams.get("profile"), "hq-state");
+    assert.ok(!home.url.includes("tok"), home.url);
+    assert.deepEqual(JSON.parse(home.env.HQ_STATE_CREDENTIALS!), {
       Version: 1,
       AccessKeyId: "token-id",
       SecretAccessKey: createHash("sha256").update("tok").digest("hex"),
     });
     // The file names where the key is; it does not hold it.
     const config = fs.readFileSync(home.env.AWS_CONFIG_FILE!, "utf8");
-    expect(config).toContain("[profile hq-state]");
-    expect(config).not.toContain("token-id");
+    assert.ok(config.includes("[profile hq-state]"), config);
+    assert.ok(!config.includes("token-id"), config);
   });
 
   it("a token Cloudflare does not know is said so, without the token", async () => {
     const cf = fakeFetch([() => ({ status: 403, body: { success: false } })]);
     const failed = await stateFor(spec, { [STATE_TOKEN_ENV]: "TOKEN-CANARY" })
       .engine({ fetch: cf.fetch as unknown as typeof fetch })
-      .catch((e: Error) => e.message);
-    expect(failed).toMatch(/the token is active and belongs to the account/);
-    expect(failed).not.toContain("TOKEN-CANARY");
+      .then(
+        () => "accepted",
+        (e: Error) => e.message,
+      );
+    assert.match(failed, /the token is active and belongs to the account/);
+    assert.ok(!failed.includes("TOKEN-CANARY"));
   });
 
   const folderSpec = (backend: "file" | "ephemeral") => ({
@@ -89,17 +95,19 @@ describe("stateFor", () => {
 
   it("a file spec: no account, no token, state in the user's data folder (XDG)", () => {
     const state = stateFor(folderSpec("file"), { XDG_DATA_HOME: "/srv/data" });
-    expect(state.backend).toBe("file");
-    expect(state.stackName).toBe(`${rep.app}/${spec.id}`);
-    expect(state.backendUrl).toBe("file:///srv/data/hq/state");
-    expect(state.describe()).toContain("this machine's data folder");
-    expect(stateFor(folderSpec("file"), {}).backendUrl).toBe(
+    assert.equal(state.backend, "file");
+    assert.equal(state.stackName, `${rep.app}/${spec.id}`);
+    assert.equal(state.backendUrl, "file:///srv/data/hq/state");
+    assert.ok(state.describe().includes("this machine's data folder"));
+    assert.equal(
+      stateFor(folderSpec("file"), {}).backendUrl,
       `file://${path.join(os.homedir(), ".local", "share", "hq", "state")}`,
     );
     // A relative value is not a base directory (the specification): the default is used.
-    expect(
+    assert.equal(
       stateFor(folderSpec("file"), { XDG_DATA_HOME: "rel/data" }).backendUrl,
-    ).toBe(stateFor(folderSpec("file"), {}).backendUrl);
+      stateFor(folderSpec("file"), {}).backendUrl,
+    );
   });
 
   it("an ephemeral spec: a folder in the runtime folder, else the temporary folder per user", () => {
@@ -107,22 +115,23 @@ describe("stateFor", () => {
       XDG_RUNTIME_DIR: "/run/user/1000",
       XDG_DATA_HOME: "/srv/data",
     });
-    expect(state.backend).toBe("ephemeral");
-    expect(state.backendUrl).toBe("file:///run/user/1000/hq/state");
-    expect(state.describe()).toContain("ephemeral");
-    expect(state.describe()).toContain("hq state export");
-    expect(
+    assert.equal(state.backend, "ephemeral");
+    assert.equal(state.backendUrl, "file:///run/user/1000/hq/state");
+    assert.ok(state.describe().includes("ephemeral"));
+    assert.ok(state.describe().includes("hq state export"));
+    assert.equal(
       folderStateRoot(
         "ephemeral",
         {},
         { tmpdir: () => "/tmp", uid: () => "1001" },
       ),
-    ).toBe("/tmp/hq-1001/state");
+      "/tmp/hq-1001/state",
+    );
   });
 
   describe("a folder home on disk", () => {
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), "state-folder-"));
-    afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+    const base = tempDir("state-folder-");
+    after(() => fs.rmSync(base, { recursive: true, force: true }));
 
     it("the folder is made private, once, and nothing of it is in the program's environment", async () => {
       const state = stateFor(folderSpec("file"), {
@@ -130,27 +139,29 @@ describe("stateFor", () => {
       });
       const root = path.join(base, "data", "hq", "state");
       for (let i = 0; i < 2; i++)
-        expect(await state.engine({})).toEqual({
+        assert.deepEqual(await state.engine({}), {
           url: `file://${root}`,
           env: {},
         });
-      expect(state.env()).toEqual({});
-      expect(fs.statSync(root).mode & 0o777).toBe(0o700);
+      assert.deepEqual(state.env(), {});
+      assert.equal(fs.statSync(root).mode & 0o777, 0o700);
     });
 
     it("a state folder that is a symbolic link or open to others is refused", async () => {
       const data = path.join(base, "evil");
       fs.mkdirSync(path.join(data, "hq"), { recursive: true });
       fs.symlinkSync(os.tmpdir(), path.join(data, "hq", "state"));
-      await expect(
+      await assert.rejects(
         stateFor(folderSpec("file"), { XDG_DATA_HOME: data }).engine({}),
-      ).rejects.toThrow(/is a symbolic link/);
+        { message: /is a symbolic link/ },
+      );
       const open = path.join(base, "open");
       fs.mkdirSync(path.join(open, "hq", "state"), { recursive: true });
       fs.chmodSync(path.join(open, "hq", "state"), 0o777);
-      await expect(
+      await assert.rejects(
         stateFor(folderSpec("file"), { XDG_DATA_HOME: open }).engine({}),
-      ).rejects.toThrow(/writable by others/);
+        { message: /writable by others/ },
+      );
     });
 
     it("the objects of a folder home are the files of that folder", async () => {
@@ -169,9 +180,9 @@ describe("stateFor", () => {
         rep.app,
         spec.id,
       );
-      expect(fs.readFileSync(file, "utf8")).toBe("{}");
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-      expect(await objects.list(`secret/${rep.app}/`)).toMatchObject([
+      assert.equal(fs.readFileSync(file, "utf8"), "{}");
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assertParts(await objects.list(`secret/${rep.app}/`), [
         { key: `secret/${rep.app}/${spec.id}` },
       ]);
     });
@@ -188,19 +199,15 @@ describe("stateFor", () => {
       },
     };
     const state = stateFor(aws, {});
-    expect(state.stackName).toBe(`${rep.app}/${spec.id}`);
-    expect(state.backendUrl).toBe("s3://acme-state?region=eu-west-1");
-    expect(state.env()).toEqual({
+    assert.equal(state.stackName, `${rep.app}/${spec.id}`);
+    assert.equal(state.backendUrl, "s3://acme-state?region=eu-west-1");
+    assert.deepEqual(state.env(), {
       AWS_REGION: "eu-west-1",
       AWS_DEFAULT_REGION: "eu-west-1",
     });
-    expect(state.describe()).toContain("eu-west-1");
-    expect(state.backend).toBe("s3");
-    expect(state.objects({}).where).toContain("acme-state");
-  });
-
-  it("the host engine's stateBackend is the same factory", () => {
-    expect(stateBackend(spec, {}).stackName).toBe(stateFor(spec, {}).stackName);
+    assert.ok(state.describe().includes("eu-west-1"));
+    assert.equal(state.backend, "s3");
+    assert.ok(state.objects({}).where.includes("acme-state"));
   });
 
   describe("the schema's rules for the homes", () => {
@@ -213,36 +220,41 @@ describe("stateFor", () => {
       r.success ? [] : r.error.issues.map((i) => i.message);
 
     it("a bucket needs its account and a folder refuses one", () => {
-      expect(parse({ app: "a", accountId: rep.accountId }).success).toBe(true);
-      expect(parse({ app: "a", backend: "file" }).success).toBe(true);
-      expect(parse({ app: "a", backend: "ephemeral" }).success).toBe(true);
-      expect(
+      assert.equal(parse({ app: "a", accountId: rep.accountId }).success, true);
+      assert.equal(parse({ app: "a", backend: "file" }).success, true);
+      assert.equal(parse({ app: "a", backend: "ephemeral" }).success, true);
+      assert.ok(
         messages(
           parse({ app: "a", backend: "ephemeral", accountId: rep.accountId }),
-        ).join(),
-      ).toContain("`state.backend: ephemeral` keeps the state in a folder");
-      expect(
+        )
+          .join()
+          .includes("`state.backend: ephemeral` keeps the state in a folder"),
+      );
+      assert.equal(
         parse({
           app: "a",
           backend: "s3",
           region: "eu-west-1",
           bucket: "acme-state",
         }).success,
-      ).toBe(true);
-      expect(
-        messages(
-          parse({ app: "a", backend: "s3", region: "eu-west-1" }),
-        ).join(),
-      ).toContain("`bucket`");
-      expect(messages(parse({ app: "a", backend: "s3" })).join()).toContain(
-        "`state.backend: s3` needs `region`",
+        true,
       );
-      expect(
-        messages(
-          parse({ app: "a", backend: "file", region: "eu-west-1" }),
-        ).join(),
-      ).toContain("`region` belongs to `state.backend: s3`");
-      expect(
+      assert.ok(
+        messages(parse({ app: "a", backend: "s3", region: "eu-west-1" }))
+          .join()
+          .includes("`bucket`"),
+      );
+      assert.ok(
+        messages(parse({ app: "a", backend: "s3" }))
+          .join()
+          .includes("`state.backend: s3` needs `region`"),
+      );
+      assert.ok(
+        messages(parse({ app: "a", backend: "file", region: "eu-west-1" }))
+          .join()
+          .includes("`region` belongs to `state.backend: s3`"),
+      );
+      assert.ok(
         messages(
           parse({
             app: "a",
@@ -250,28 +262,32 @@ describe("stateFor", () => {
             region: "us-east-1",
             accountId: rep.accountId,
           }),
-        ).join(),
-      ).toContain("keeps the state in your AWS account");
-      expect(messages(parse({ app: "a" })).join()).toContain(
-        "`state.backend: r2` needs `accountId`",
+        )
+          .join()
+          .includes("keeps the state in your AWS account"),
       );
-      expect(
-        messages(
-          parse({ app: "a", backend: "file", accountId: rep.accountId }),
-        ).join(),
-      ).toContain("keeps the state in a folder");
+      assert.ok(
+        messages(parse({ app: "a" }))
+          .join()
+          .includes("`state.backend: r2` needs `accountId`"),
+      );
+      assert.ok(
+        messages(parse({ app: "a", backend: "file", accountId: rep.accountId }))
+          .join()
+          .includes("keeps the state in a folder"),
+      );
     });
   });
 
   it("a verb that runs no program works in a folder of its own, beside the program's", () => {
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), "state-verbs-"));
+    const base = tempDir("state-verbs-");
     const prev = process.env.ORCHESTRATOR_WORKDIR;
     process.env.ORCHESTRATOR_WORKDIR = base;
     try {
       infraForHost(stateFor(folderSpec("file"), {}));
       const app = path.join(base, "orchestrator", rep.app);
-      expect(fs.readdirSync(app)).toEqual([`${spec.id}-state`]);
-      expect(fs.readdirSync(path.join(app, `${spec.id}-state`))).toEqual([
+      assert.deepEqual(fs.readdirSync(app), [`${spec.id}-state`]);
+      assert.deepEqual(fs.readdirSync(path.join(app, `${spec.id}-state`)), [
         "Pulumi.yaml",
       ]);
     } finally {

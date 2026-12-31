@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { hqRelative, hqRepoDir } from "./hq.js";
-import type { HqFleet } from "./list.js";
+import { hqRelative, hqRepoDir } from "./hq.ts";
+import type { HqFleet } from "./list.ts";
 
 /**
  * A multi-root editor workspace file (`<name>.code-workspace`) for the fleet: the HQ and every

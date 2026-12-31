@@ -10,8 +10,8 @@
 //     GATEWAY_GITHUB_APP_KEY): without it the organisation is a gate at sign-in ONLY, and a person who leaves it keeps
 //     a token that is still valid until it expires (GATEWAY_TOKEN_TTL_DAYS), or until a repository gate or the user list refuses them;
 //   - when GitHub cannot be asked the last answer stands, until GATEWAY_ACCESS_UNKNOWN_MS, then the person is refused.
-import type { Settings } from "../env.ts";
-import { messageOf } from "../shared/http.ts";
+import { messageOf } from "@clankerlabs/common/core/values";
+import type { Settings } from "../shared/env.ts";
 import { gated as hasGate, githubSettings } from "./settings.ts";
 import { githubApp } from "./github-app.ts";
 

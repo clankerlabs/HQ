@@ -2,17 +2,11 @@
 //
 // Who may sign in: a member of any of the organisations (GATEWAY_GITHUB_ORG), who is in the user list when there is one
 // (GATEWAY_GITHUB_USERS), with push access to a gate repository (GATEWAY_GITHUB_REPOS, asked with the GitHub App).
-import type { Env } from "../env.ts";
+import { isObject, messageOf } from "@clankerlabs/common/core/values";
+import type { Env } from "../shared/env.ts";
 import { guestBoardsOf } from "../board/guests.ts";
 import { peersAdmit } from "../peers/membership.ts";
-import { messageOf } from "../shared/http.ts";
-import {
-  at,
-  isObject,
-  type JsonObject,
-  readJson,
-  string,
-} from "../shared/json.ts";
+import { at, type JsonObject, readJson, string } from "../shared/json.ts";
 import { AGENT_LABEL_RE, LOGIN_RE } from "../shared/names.ts";
 import { repoAccess } from "./access.ts";
 import { AuthError, type Person } from "./errors.ts";

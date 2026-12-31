@@ -1,4 +1,4 @@
-import { LOOPBACK_ZONE } from "./refs.js";
+import { LOOPBACK_ZONE } from "./refs.ts";
 
 /**
  * Where a name on a host answers, as a browser or the engine writes it. The

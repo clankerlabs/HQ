@@ -1,6 +1,6 @@
 import * as upstash from "@upstash/pulumi";
-import type { ProviderContext } from "../context.js";
-import { isExistingUpstash } from "../../schema/host.js";
+import type { ProviderContext } from "../context.ts";
+import { isExistingUpstash } from "../../schema/host.ts";
 
 /**
  * `resources.upstash[]` — global Redis databases on the host stack,
@@ -11,7 +11,7 @@ import { isExistingUpstash } from "../../schema/host.js";
  * rather than relying on the `{namePrefix}-{name}` default.
  *
  * The provider credential (`UPSTASH_EMAIL` / `UPSTASH_API_KEY`) reaches the
- * DEFAULT provider through the workspace environment (host/engine.ts), so no
+ * DEFAULT provider through the workspace environment (host/stack.ts), so no
  * explicit `upstash.Provider` resource is declared — it would be a second
  * place the credential lives.
  *

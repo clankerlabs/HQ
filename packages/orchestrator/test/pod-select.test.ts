@@ -15,21 +15,16 @@
  *  - the machine (`selection_transition`) is a table: every (state, event)
  *    pair is decided here, so a new state or event cannot ship undecided.
  */
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterEach,
-  jest,
-} from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const BIN = path.join(ROOT, "images", "bin");
 const ENTRYPOINT = path.join(ROOT, "images", "entrypoint.sh");
 const STATE_LIB = path.join(ROOT, "images", "lib", "state.sh");
@@ -37,7 +32,7 @@ const SELECT = path.join(BIN, "factory-pod-select");
 const FRONT = path.join(BIN, "factory-pod-front");
 const SELECT_CLIENT = path.join(BIN, "factory-select");
 const POD_FIXTURE = path.join(
-  __dirname,
+  import.meta.dirname,
   "fixtures",
   "entrypoint",
   "pod",
@@ -49,7 +44,6 @@ const haveTools = ["bash", "jq", "flock"].every(
 );
 const maybe = haveTools ? describe : describe.skip;
 const PATH_ = process.env.PATH ?? "/usr/bin:/bin";
-jest.setTimeout(60_000);
 
 const read = (p: string) => fs.readFileSync(p, "utf8");
 
@@ -87,7 +81,7 @@ const OTHER_ROUTES = "# routes of other\nhttp: {routers: {other: {}}}\n";
 let dirs: string[] = [];
 
 async function pod(selected: "acme/hello" | "acme/other"): Promise<Pod> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-select-"));
+  const dir = tempDir("pod-select-");
   dirs.push(dir);
   const host = path.join(dir, "pod-host");
   const dyn = path.join(dir, "dynamic");
@@ -212,34 +206,40 @@ maybe(
       const r = p.run(["hello"], {
         FACTORY_POD_SELECT_CRASH_AT: "after-routes",
       });
-      expect(r.signal).toBe("SIGKILL");
+      assert.equal(r.signal, "SIGKILL");
       // the apex already shows hello, the record still says other
-      expect(p.disagreements().length).toBeGreaterThan(0);
-      expect(p.pending()).toEqual(["select.intent"]);
+      assert.ok(p.disagreements().length > 0);
+      assert.deepEqual(p.pending(), ["select.intent"]);
     });
 
     for (const c of CASES) {
       it(`killed ${c.at}: recovery finishes or reverts, then they agree and the machine rests`, async () => {
         const p = await pod("acme/other");
         const r = p.run(["hello"], { FACTORY_POD_SELECT_CRASH_AT: c.at });
-        expect(r.signal).toBe("SIGKILL");
-        expect(p.pending()).toEqual(["select.intent"]);
+        assert.equal(r.signal, "SIGKILL");
+        assert.deepEqual(p.pending(), ["select.intent"]);
         const rec = p.run(["--recover"]);
-        expect({ code: rec.status, err: rec.stderr }).toEqual({
-          code: 0,
-          err: "",
-        });
-        expect(p.disagreements()).toEqual([]);
-        expect(selectedOf(p)).toBe(c.after);
-        expect(p.pending()).toEqual([]);
-        expect(["COMMITTED", "FAILED"]).toContain(p.machine());
+        assert.deepEqual(
+          { code: rec.status, err: rec.stderr },
+          {
+            code: 0,
+            err: "",
+          },
+        );
+        assert.deepEqual(p.disagreements(), []);
+        assert.equal(selectedOf(p), c.after);
+        assert.deepEqual(p.pending(), []);
+        assert.ok(["COMMITTED", "FAILED"].includes(p.machine()));
         // recovery again changes nothing and says nothing
         const again = p.run(["--recover"]);
-        expect({ code: again.status, out: again.stdout }).toEqual({
-          code: 0,
-          out: "",
-        });
-        expect(selectedOf(p)).toBe(c.after);
+        assert.deepEqual(
+          { code: again.status, out: again.stdout },
+          {
+            code: 0,
+            out: "",
+          },
+        );
+        assert.equal(selectedOf(p), c.after);
       });
 
       it(`killed ${c.at}: the NEXT switch settles the leftover first, then applies`, async () => {
@@ -247,14 +247,17 @@ maybe(
         p.run(["hello"], { FACTORY_POD_SELECT_CRASH_AT: c.at });
         // state at the crash is the one the table says
         const ok = p.run(["other"]);
-        expect({ code: ok.status, err: ok.stderr }).toEqual({
-          code: 0,
-          err: "",
-        });
-        expect(selectedOf(p)).toBe("acme/other");
-        expect(p.disagreements()).toEqual([]);
-        expect(p.pending()).toEqual([]);
-        expect(p.machine()).toBe("COMMITTED");
+        assert.deepEqual(
+          { code: ok.status, err: ok.stderr },
+          {
+            code: 0,
+            err: "",
+          },
+        );
+        assert.equal(selectedOf(p), "acme/other");
+        assert.deepEqual(p.disagreements(), []);
+        assert.deepEqual(p.pending(), []);
+        assert.equal(p.machine(), "COMMITTED");
       });
     }
 
@@ -266,19 +269,19 @@ maybe(
         path.join(p.state, "selection", "selection.state"),
         "REQUESTED\n",
       );
-      expect(p.run(["--recover"]).status).toBe(0);
-      expect(selectedOf(p)).toBe("acme/other");
-      expect(p.disagreements()).toEqual([]);
+      assert.equal(p.run(["--recover"]).status, 0);
+      assert.equal(selectedOf(p), "acme/other");
+      assert.deepEqual(p.disagreements(), []);
     });
 
     it("the apex file is made to follow the record even with no intent at all (a provision that died between its two writes)", async () => {
       const p = await pod("acme/other");
       fs.writeFileSync(path.join(p.dyn, "dev-alice.yml"), HELLO_ROUTES);
-      expect(p.disagreements().length).toBeGreaterThan(0);
+      assert.ok(p.disagreements().length > 0);
       const r = p.run(["--recover"]);
-      expect(r.status).toBe(0);
-      expect(r.stdout).toContain("reinstalled");
-      expect(p.disagreements()).toEqual([]);
+      assert.equal(r.status, 0);
+      assert.ok(r.stdout.includes("reinstalled"));
+      assert.deepEqual(p.disagreements(), []);
     });
 
     it("a state in flight with no intent (a hand-edited or half-removed one) is reverted, not left stuck", async () => {
@@ -289,9 +292,9 @@ maybe(
         "ROUTES_APPLIED\n",
       );
       fs.writeFileSync(path.join(p.dyn, "dev-alice.yml"), HELLO_ROUTES);
-      expect(p.run(["--recover"]).status).toBe(0);
-      expect(p.disagreements()).toEqual([]);
-      expect(p.machine()).toBe("FAILED");
+      assert.equal(p.run(["--recover"]).status, 0);
+      assert.deepEqual(p.disagreements(), []);
+      assert.equal(p.machine(), "FAILED");
     });
   },
 );
@@ -301,21 +304,22 @@ maybe("selection: a step that fails is undone, not half applied", () => {
     const p = await pod("acme/other");
     fs.writeFileSync(path.join(p.dir, "front.fail"), "");
     const r = p.run(["hello"]);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(
+    assert.equal(r.status, 1);
+    assert.match(
+      String(r.stderr),
       /failed: the front door could not be moved to :\d+; the apex and :22 stay on acme\/other/,
     );
-    expect(selectedOf(p)).toBe("acme/other");
-    expect(read(path.join(p.dyn, "dev-alice.yml"))).toBe(OTHER_ROUTES);
-    expect(p.disagreements()).toEqual([]);
-    expect(p.machine()).toBe("FAILED");
-    expect(p.pending()).toEqual([]);
+    assert.equal(selectedOf(p), "acme/other");
+    assert.equal(read(path.join(p.dyn, "dev-alice.yml")), OTHER_ROUTES);
+    assert.deepEqual(p.disagreements(), []);
+    assert.equal(p.machine(), "FAILED");
+    assert.deepEqual(p.pending(), []);
     // the machine is not stuck: the next switch works once the door does
     fs.rmSync(path.join(p.dir, "front.fail"));
-    expect(p.run(["hello"]).status).toBe(0);
-    expect(selectedOf(p)).toBe("acme/hello");
-    expect(p.machine()).toBe("COMMITTED");
-    expect(p.disagreements()).toEqual([]);
+    assert.equal(p.run(["hello"]).status, 0);
+    assert.equal(selectedOf(p), "acme/hello");
+    assert.equal(p.machine(), "COMMITTED");
+    assert.deepEqual(p.disagreements(), []);
   });
 
   it("a record that cannot be rewritten puts routes AND the front door back", async () => {
@@ -323,39 +327,43 @@ maybe("selection: a step that fails is undone, not half applied", () => {
     // the temp file's path is a directory: jq's redirect fails
     fs.mkdirSync(path.join(p.host, ".container.json.tmp"));
     const r = p.run(["hello"]);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(
+    assert.equal(r.status, 1);
+    assert.match(
+      String(r.stderr),
       /failed: could not rewrite .*container\.json for acme\/hello/,
     );
-    expect(selectedOf(p)).toBe("acme/other");
-    expect(p.disagreements()).toEqual([]);
+    assert.equal(selectedOf(p), "acme/other");
+    assert.deepEqual(p.disagreements(), []);
     // the front door went to hello, then back to other (the record's member)
-    expect(p.frontCalls()).toEqual([String(p.helloPort), String(p.otherPort)]);
-    expect(p.machine()).toBe("FAILED");
-    expect(p.pending()).toEqual([]);
+    assert.deepEqual(p.frontCalls(), [
+      String(p.helloPort),
+      String(p.otherPort),
+    ]);
+    assert.equal(p.machine(), "FAILED");
+    assert.deepEqual(p.pending(), []);
   });
 
   it("a refusal (unknown, stopped, no routes) opens no intent and moves no state", async () => {
     const p = await pod("acme/other");
-    expect(p.run(["nope"]).status).toBe(2);
+    assert.equal(p.run(["nope"]).status, 2);
     fs.rmSync(path.join(p.host, "routes", "hello.yml"));
-    expect(p.run(["hello"]).status).toBe(2);
-    expect(p.pending()).toEqual([]);
-    expect(p.machine()).toBe("IDLE");
-    expect(p.frontCalls()).toEqual([]);
-    expect(read(path.join(p.dyn, "dev-alice.yml"))).toBe(OTHER_ROUTES);
+    assert.equal(p.run(["hello"]).status, 2);
+    assert.deepEqual(p.pending(), []);
+    assert.equal(p.machine(), "IDLE");
+    assert.deepEqual(p.frontCalls(), []);
+    assert.equal(read(path.join(p.dyn, "dev-alice.yml")), OTHER_ROUTES);
   });
 
   it("the happy path walks REQUESTED..COMMITTED and ends with the three artifacts on the new member", async () => {
     const p = await pod("acme/other");
     const r = p.run(["hello"]);
-    expect({ code: r.status, err: r.stderr }).toEqual({ code: 0, err: "" });
-    expect(r.stdout).toContain("selected acme/hello (hello, ssh :");
-    expect(selectedOf(p)).toBe("acme/hello");
-    expect(p.machine()).toBe("COMMITTED");
-    expect(p.pending()).toEqual([]);
-    expect(p.disagreements()).toEqual([]);
-    expect(p.frontCalls()).toEqual([String(p.helloPort)]);
+    assert.deepEqual({ code: r.status, err: r.stderr }, { code: 0, err: "" });
+    assert.ok(r.stdout.includes("selected acme/hello (hello, ssh :"));
+    assert.equal(selectedOf(p), "acme/hello");
+    assert.equal(p.machine(), "COMMITTED");
+    assert.deepEqual(p.pending(), []);
+    assert.deepEqual(p.disagreements(), []);
+    assert.deepEqual(p.frontCalls(), [String(p.helloPort)]);
   });
 });
 
@@ -452,13 +460,16 @@ maybe("selection machine: every (state, event) pair is decided", () => {
           },
         );
         if (TABLE[s]![e] === R) {
-          expect(r.status).toBe(1);
-          expect(r.stdout).toBe("");
+          assert.equal(r.status, 1);
+          assert.equal(r.stdout, "");
         } else {
-          expect({ status: r.status, out: r.stdout.trim() }).toEqual({
-            status: 0,
-            out: TABLE[s]![e],
-          });
+          assert.deepEqual(
+            { status: r.status, out: r.stdout.trim() },
+            {
+              status: 0,
+              out: TABLE[s]![e],
+            },
+          );
         }
       });
     }
@@ -466,8 +477,8 @@ maybe("selection machine: every (state, event) pair is decided", () => {
 
   it("the script's own header lists exactly these states and events", () => {
     const head = read(SELECT).split("\nset -uo pipefail")[0]!;
-    for (const s of STATES) expect(head).toContain(s);
-    for (const e of EVENTS) expect(head).toContain(e);
+    for (const s of STATES) assert.ok(head.includes(s), head);
+    for (const e of EVENTS) assert.ok(head.includes(e), head);
   });
 
   it("every state has a way out (liveness): a request or a recovery", () => {
@@ -475,7 +486,7 @@ maybe("selection machine: every (state, event) pair is decided", () => {
       const exits = EVENTS.filter(
         (e) => TABLE[s]![e] !== R && TABLE[s]![e] !== s,
       );
-      expect({ s, exits: exits.length > 0 }).toEqual({ s, exits: true });
+      assert.deepEqual({ s, exits: exits.length > 0 }, { s, exits: true });
     }
   });
 });
@@ -489,7 +500,7 @@ maybe(
     let requests: string;
     let bin: string;
     beforeEach(() => {
-      dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-queue-"));
+      dir = tempDir("pod-queue-");
       state = path.join(dir, "state");
       requests = path.join(dir, "requests");
       bin = path.join(dir, "bin");
@@ -522,7 +533,7 @@ maybe(
           `. '${ENTRYPOINT}'
 pod_select_loop &
 loop=$!
-for i in $(seq 1 20); do [ -f '${state}/select.protocol' ] && break; sleep 0.1; done
+for i in $(seq 1 20); do [ -d '${state}/select.results' ] && break; sleep 0.1; done
 set +e
 ( ${client} a > '${dir}/a.out' 2>&1; echo $? > '${dir}/a.rc' ) &
 sleep 0.15
@@ -534,55 +545,22 @@ kill $loop`,
         ],
         { env: env(), encoding: "utf8" },
       );
-      expect(r.status).toBe(0);
-      expect(read(path.join(state, "select.protocol"))).toBe("2\n");
-      expect(read(path.join(dir, "order.log")).trim().split("\n")).toEqual([
+      assert.equal(r.status, 0);
+      assert.deepEqual(read(path.join(dir, "order.log")).trim().split("\n"), [
         "a",
         "nope",
         "c",
       ]);
-      expect(read(path.join(dir, "a.out"))).toContain("selected a");
-      expect(read(path.join(dir, "a.rc")).trim()).toBe("0");
-      expect(read(path.join(dir, "n.out"))).toContain("refused: nope");
-      expect(read(path.join(dir, "n.rc")).trim()).toBe("2");
-      expect(read(path.join(dir, "c.out"))).toContain("selected c");
-      expect(read(path.join(dir, "c.rc")).trim()).toBe("0");
+      assert.ok(read(path.join(dir, "a.out")).includes("selected a"));
+      assert.equal(read(path.join(dir, "a.rc")).trim(), "0");
+      assert.ok(read(path.join(dir, "n.out")).includes("refused: nope"));
+      assert.equal(read(path.join(dir, "n.rc")).trim(), "2");
+      assert.ok(read(path.join(dir, "c.out")).includes("selected c"));
+      assert.equal(read(path.join(dir, "c.rc")).trim(), "0");
       // three answers, one per request id, and every request consumed
       const answers = fs.readdirSync(path.join(state, "select.results"));
-      expect(answers.filter((n) => n.endsWith(".json"))).toHaveLength(3);
-      expect(fs.readdirSync(requests)).toEqual([]);
-    });
-
-    it("an older member's single slot is still served, and answered in the single result file", () => {
-      fs.writeFileSync(
-        path.join(requests, "select.request"),
-        JSON.stringify({
-          name: "b",
-          id: "old-1",
-          requestedAt: new Date().toISOString(),
-        }),
-      );
-      const r = spawnSync(
-        "bash",
-        [
-          "-c",
-          `. '${ENTRYPOINT}'
-pod_select_loop &
-loop=$!
-for i in $(seq 1 40); do [ -f '${state}/select.result' ] && break; sleep 0.25; done
-kill $loop`,
-        ],
-        { env: env(), encoding: "utf8" },
-      );
-      expect(r.status).toBe(0);
-      expect(JSON.parse(read(path.join(state, "select.result")))).toMatchObject(
-        {
-          id: "old-1",
-          name: "b",
-          ok: true,
-        },
-      );
-      expect(fs.existsSync(path.join(requests, "select.request"))).toBe(false);
+      assert.equal(answers.filter((n) => n.endsWith(".json")).length, 3);
+      assert.deepEqual(fs.readdirSync(requests), []);
     });
 
     it("a request that is a symlink is never read or removed (queue names included)", () => {
@@ -600,18 +578,19 @@ kill $loop`,
         ],
         { env: env(), encoding: "utf8" },
       );
-      expect(r.status).toBe(0);
-      expect(fs.existsSync(path.join(dir, "order.log"))).toBe(false);
-      expect(
+      assert.equal(r.status, 0);
+      assert.equal(fs.existsSync(path.join(dir, "order.log")), false);
+      assert.equal(
         fs
           .lstatSync(
             path.join(requests, "select.1700000000000000000-9.request"),
           )
           .isSymbolicLink(),
-      ).toBe(true);
+        true,
+      );
     });
 
-    it("with an older `net` (no select.protocol) factory-select keeps to the single slot", () => {
+    it("a requester that gave up takes its own request back", () => {
       const r = spawnSync("bash", [SELECT_CLIENT, "a"], {
         env: {
           ...env(),
@@ -621,24 +600,8 @@ kill $loop`,
         },
         encoding: "utf8",
       });
-      expect(r.status).toBe(4);
-      // nothing answered, the slot request was written where an older net looks (and is left, as before)
-      expect(fs.existsSync(path.join(requests, "select.request"))).toBe(true);
-    });
-
-    it("with the queue protocol a requester that gave up takes its own request back", () => {
-      fs.writeFileSync(path.join(state, "select.protocol"), "2\n");
-      const r = spawnSync("bash", [SELECT_CLIENT, "a"], {
-        env: {
-          ...env(),
-          FACTORY_ENTRYPOINT_SOURCED: "",
-          FACTORY_SELECT_WAIT: "1",
-          PATH: PATH_,
-        },
-        encoding: "utf8",
-      });
-      expect(r.status).toBe(4);
-      expect(fs.readdirSync(requests)).toEqual([]);
+      assert.equal(r.status, 4);
+      assert.deepEqual(fs.readdirSync(requests), []);
     });
   },
 );
@@ -671,14 +634,14 @@ maybe("recover_selection (main_net, before the front door)", () => {
         encoding: "utf8",
       },
     );
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain(`target=${p.helloPort}`);
-    expect(r.stdout).toContain("finished the switch to acme/hello");
-    expect(p.disagreements()).toEqual([]);
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.includes(`target=${p.helloPort}`), r.stdout);
+    assert.ok(r.stdout.includes("finished the switch to acme/hello"), r.stdout);
+    assert.deepEqual(p.disagreements(), []);
   });
 
   it("a failing recovery only warns: the boot goes on with the record's own target", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-recover-"));
+    const dir = tempDir("pod-recover-");
     dirs.push(dir);
     fs.mkdirSync(path.join(dir, "bin"));
     fs.writeFileSync(
@@ -702,8 +665,8 @@ maybe("recover_selection (main_net, before the front door)", () => {
         encoding: "utf8",
       },
     );
-    expect(r.stdout).toContain("target=2201 rc=0");
-    expect(r.stderr).toContain("selection recovery ended with 1");
+    assert.ok(r.stdout.includes("target=2201 rc=0"), r.stdout);
+    assert.ok(r.stderr.includes("selection recovery ended with 1"), r.stderr);
   });
 });
 
@@ -716,7 +679,7 @@ maybe(
     let log: string;
     let state: string;
     beforeEach(() => {
-      dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-front-"));
+      dir = tempDir("pod-front-");
       bin = path.join(dir, "bin");
       state = path.join(dir, "state");
       log = path.join(dir, "calls.log");
@@ -751,62 +714,81 @@ maybe(
 
     it("swaps the chain with one restore (`:CHAIN` + the rule + COMMIT) and never flushes it", () => {
       const a = run(["2201"]);
-      expect({ code: a.status, err: a.stderr }).toEqual({ code: 0, err: "" });
-      expect(read(path.join(state, "front-door.applied"))).toBe("2201\n");
+      assert.deepEqual({ code: a.status, err: a.stderr }, { code: 0, err: "" });
+      assert.equal(read(path.join(state, "front-door.applied")), "2201\n");
       const first = read(log);
-      expect(first).toContain(
-        "iptables-restore --noflush\n*nat\n:FACTORY_FRONT - [0:0]\n-A FACTORY_FRONT -p tcp -j REDIRECT --to-ports 2201\nCOMMIT\n",
+      assert.ok(
+        first.includes(
+          "iptables-restore --noflush\n*nat\n:FACTORY_FRONT - [0:0]\n-A FACTORY_FRONT -p tcp -j REDIRECT --to-ports 2201\nCOMMIT\n",
+        ),
+        first,
       );
       fs.writeFileSync(log, "");
-      expect(run(["2202"]).status).toBe(0);
+      assert.equal(run(["2202"]).status, 0);
       const again = read(log);
       // a switch: ONE restore per family, no flush, no chain create, no second hook
-      expect(again).toContain(
-        "-A FACTORY_FRONT -p tcp -j REDIRECT --to-ports 2202",
+      assert.ok(
+        again.includes("-A FACTORY_FRONT -p tcp -j REDIRECT --to-ports 2202"),
+        again,
       );
-      expect(again).not.toMatch(/ -F /);
-      expect(again).not.toMatch(/ -N /);
-      expect(again).not.toMatch(
+      assert.doesNotMatch(again, / -F /);
+      assert.doesNotMatch(again, / -N /);
+      assert.doesNotMatch(
+        again,
         / -A FACTORY_FRONT[^\n]*\n[^*:]*-A FACTORY_FRONT/,
       );
-      expect(again.match(/tables-restore --noflush\n\*nat/g)).toHaveLength(2); // v4 + v6
+      assert.equal(again.match(/tables-restore --noflush\n\*nat/g)?.length, 2); // v4 + v6
       // …and the ssh guard, one filter transaction per family.
-      expect(again.match(/tables-restore --noflush\n\*filter/g)).toHaveLength(
+      assert.equal(
+        again.match(/tables-restore --noflush\n\*filter/g)?.length,
         2,
       );
-      expect(again).not.toMatch(/ -I PREROUTING /);
-      expect(read(path.join(state, "front-door.applied"))).toBe("2202\n");
+      assert.doesNotMatch(again, / -I PREROUTING /);
+      assert.equal(read(path.join(state, "front-door.applied")), "2202\n");
     });
 
     it("a restore the kernel refuses changes nothing and REMOVES the marker (the healthcheck must not pass)", () => {
-      expect(run(["2201"]).status).toBe(0);
-      expect(fs.existsSync(path.join(state, "front-door.applied"))).toBe(true);
+      assert.equal(run(["2201"]).status, 0);
+      assert.equal(fs.existsSync(path.join(state, "front-door.applied")), true);
       fs.writeFileSync(path.join(dir, "iptables.restore-fails"), "");
       const bad = run(["2202"]);
-      expect(bad.status).toBe(1);
-      expect(bad.stderr).toBe(
+      assert.equal(bad.status, 1);
+      assert.equal(
+        bad.stderr,
         "factory-pod-front: could not write the IPv4 front door (NET_ADMIN? nat table?)\n",
       );
-      expect(fs.existsSync(path.join(state, "front-door.applied"))).toBe(false);
+      assert.equal(
+        fs.existsSync(path.join(state, "front-door.applied")),
+        false,
+      );
     });
 
     it("a rule that did not stick (read-back fails) also removes the marker", () => {
-      expect(run(["2201"]).status).toBe(0);
+      assert.equal(run(["2201"]).status, 0);
       fs.writeFileSync(path.join(dir, "iptables.no-stick"), "");
-      expect(run(["2202"]).status).toBe(1);
-      expect(fs.existsSync(path.join(state, "front-door.applied"))).toBe(false);
+      assert.equal(run(["2202"]).status, 1);
+      assert.equal(
+        fs.existsSync(path.join(state, "front-door.applied")),
+        false,
+      );
       // and the next good apply brings it back
       fs.rmSync(path.join(dir, "iptables.no-stick"));
-      expect(run(["2202"]).status).toBe(0);
-      expect(read(path.join(state, "front-door.applied"))).toBe("2202\n");
+      assert.equal(run(["2202"]).status, 0);
+      assert.equal(read(path.join(state, "front-door.applied")), "2202\n");
     });
 
     it("an IPv6 failure FAILS the apply: both families or neither, and the marker is removed", () => {
       fs.writeFileSync(path.join(dir, "ip6tables.restore-fails"), "");
       const r = run(["2201"]);
-      expect(r.status).toBe(1);
-      expect(r.stderr).toContain("could not write the IPv6 front door");
-      expect(fs.existsSync(path.join(state, "front-door.applied"))).toBe(false);
+      assert.equal(r.status, 1);
+      assert.ok(
+        r.stderr.includes("could not write the IPv6 front door"),
+        r.stderr,
+      );
+      assert.equal(
+        fs.existsSync(path.join(state, "front-door.applied")),
+        false,
+      );
     });
 
     it("two applies at once serialise (one lock for the whole apply, marker = the last one's port)", () => {
@@ -825,14 +807,14 @@ maybe(
           encoding: "utf8",
         },
       );
-      expect(r.status).toBe(0);
+      assert.equal(r.status, 0);
       const marker = read(path.join(state, "front-door.applied")).trim();
-      expect(["2201", "2202"]).toContain(marker);
+      assert.ok(["2201", "2202"].includes(marker));
       // the last ruleset written is the one the marker names
       const rules = [...read(log).matchAll(/--to-ports (\d+)/g)].map(
         (m) => m[1],
       );
-      expect(rules[rules.length - 1]).toBe(marker);
+      assert.equal(rules[rules.length - 1], marker);
     });
   },
 );

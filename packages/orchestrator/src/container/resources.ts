@@ -1,9 +1,9 @@
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { isExistingUpstash, type HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import { cloudNames } from "../host/layout.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import type { EnvEntry } from "./env.js";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { isExistingUpstash, type HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import { cloudNames } from "../host/layout.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import type { EnvEntry } from "./env.ts";
 
 /**
  * `resources.*.exports` → env entries. A manifest names a host-provided

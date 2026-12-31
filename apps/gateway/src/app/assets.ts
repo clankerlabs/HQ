@@ -1,6 +1,6 @@
 // The web app's static files, when the HOST serves the app (`gateway-server serve`
 // with GATEWAY_APP_DIR). The app's worker
-// (apps/client/pages/_worker.js, run unmodified) asks an `ASSETS` binding for every
+// (apps/client/pages/_worker.ts, run unmodified) asks an `ASSETS` binding for every
 // file it serves. On a hosted static platform that binding is the platform's;
 // here it is this module, over a workerd `disk` service pointed at the built
 // app directory.

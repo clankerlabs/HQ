@@ -1,27 +1,24 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { HostSpec } from "../schema/host.js";
+import type { HostSpec } from "../schema/host.ts";
 import {
   assignSshPorts,
   isWorkspaceEntry,
   normaliseRepoUrl,
-} from "../schema/fleet.js";
-import { hostDir } from "../host/layout.js";
-import {
-  openHostStack,
-  resolveSshTarget,
-  targetFromOutputs,
-} from "../host/engine.js";
-import { shellQuote } from "../host/converge.js";
-import { parseFleetText, readFleetFile } from "../fleet/read.js";
+} from "../schema/fleet.ts";
+import { hostDir } from "../host/layout.ts";
+import { openHostStack, targetFromOutputs } from "../host/stack.ts";
+import { resolveSshTarget } from "../host/ssh-target.ts";
+import { shellQuote } from "../host/converge.ts";
+import { parseFleetText, readFleetFile } from "../fleet/read.ts";
 import {
   renderDiscoveryLine,
   type DiscoveryRuleReport,
-} from "../fleet/discover.js";
-import type { ContainerDeps } from "./deps.js";
-import { fetchTextVia, parseDiscovery, type Discovered } from "./fleet-sync.js";
-import { isPodRecord, type PodRecord } from "./lifecycle.js";
-import { renderDrift, type FleetStatusDrift } from "./fleet-drift.js";
+} from "../fleet/discover.ts";
+import type { ContainerDeps } from "./deps.ts";
+import { fetchTextVia, parseDiscovery, type Discovered } from "./fleet-sync.ts";
+import { isPodRecord, type PodRecord } from "./pod-record.ts";
+import { renderDrift, type FleetStatusDrift } from "./fleet-drift.ts";
 
 /**
  * `orchestrator fleet status`: every entry of the fleet on one screen — owner,

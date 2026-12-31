@@ -26,9 +26,9 @@ import {
   SERVICE_PRIMARY_DESCRIPTION,
   Sync,
   Teardown,
-} from "./container-config.js";
-import { Cache, CACHE_DESCRIPTION } from "./cache.js";
-import { EnvName, Slug, UrlPath } from "./refs.js";
+} from "./container-config.ts";
+import { Cache, CACHE_DESCRIPTION } from "./cache.ts";
+import { EnvName, Slug, UrlPath } from "./refs.ts";
 import {
   EnvValue,
   GitRef,
@@ -36,11 +36,11 @@ import {
   ImageRef,
   PathRegexp,
   RelativePath,
-} from "./safe.js";
-import { BASE_IMAGE_REF, schemaId } from "../replica.js";
-import { isEngineRange } from "../engine-range.js";
-import { parseFeatures } from "../features/catalog.js";
-import { FLEET_FILE } from "../fleet/fleet-file.js";
+} from "./safe.ts";
+import { BASE_IMAGE_REF, schemaId } from "../replica/replica.ts";
+import { isEngineRange } from "../replica/engine-range.ts";
+import { parseFeatures } from "../features/catalog.ts";
+import { FLEET_FILE } from "../fleet/fleet-file.ts";
 
 /**
  * `customizations.orchestrator` — the factory's block inside a repo's

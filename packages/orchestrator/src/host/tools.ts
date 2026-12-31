@@ -5,10 +5,10 @@ import {
   TOOLS_CONTAINER,
   TOOLS_PORT,
   gatewaySecretFile,
-} from "../schema/gateway-config.js";
-import type { HostSpec } from "../schema/host.js";
-import { webOrigin } from "../schema/origin.js";
-import { shellQuote } from "./shell.js";
+} from "../schema/gateway-config.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { webOrigin } from "../schema/origin.ts";
+import { shellQuote } from "./shell.ts";
 
 /**
  * The tools server of a host (`gateway.tools`): one container beside the gateway, which is its sign-in

@@ -1,5 +1,5 @@
-import { ENGINE_SOURCES } from "../egress/sources.js";
-import { TAILSCALE_MIN_VERSION } from "../tailscale-pin.js";
+import { ENGINE_SOURCES } from "../egress/sources.ts";
+import { TAILSCALE_MIN_VERSION } from "./tailscale-pin.ts";
 
 /**
  * The two apt repositories a host installs from, and the checked key of each.

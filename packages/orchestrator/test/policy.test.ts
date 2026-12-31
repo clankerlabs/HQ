@@ -1,13 +1,17 @@
-import { orchestrator } from "../src/index.js";
+import assert from "node:assert/strict";
+import { afterEach, before, describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
+import { runProgram } from "./helpers/pulumi-monitor.ts";
+import { orchestrator } from "../src/index.ts";
 import {
   PolicyError,
   activePolicy,
   checkLabels,
   checkRegion,
-} from "../src/policy.js";
-import { installMocks, runProgram } from "./helpers/pulumi-mock.js";
+} from "../src/app/policy.ts";
+import { installMocks } from "./helpers/pulumi-mock.ts";
 
-beforeAll(async () => {
+before(async () => {
   await installMocks();
 });
 
@@ -18,51 +22,58 @@ const POLICY = {
 
 describe("activePolicy", () => {
   it("reads ORCHESTRATOR_POLICY, and is empty without it", () => {
-    expect(activePolicy({})).toEqual({});
-    expect(
+    assert.deepEqual(activePolicy({}), {});
+    assert.deepEqual(
       activePolicy({ ORCHESTRATOR_POLICY: JSON.stringify(POLICY) }),
-    ).toEqual(POLICY);
-    expect(() => activePolicy({ ORCHESTRATOR_POLICY: "nope" })).toThrow(/JSON/);
-    expect(() => activePolicy({ ORCHESTRATOR_POLICY: "[]" })).toThrow(/object/);
+      POLICY,
+    );
+    assert.throws(() => activePolicy({ ORCHESTRATOR_POLICY: "nope" }), {
+      message: /JSON/,
+    });
+    assert.throws(() => activePolicy({ ORCHESTRATOR_POLICY: "[]" }), {
+      message: /object/,
+    });
   });
 });
 
 describe("checkRegion", () => {
   it("refuses a plain location outside the list, naming the rule", () => {
-    expect(() => checkRegion("Server", "origin", "ash", POLICY)).toThrow(
-      /^policy region: Server `origin` is in `ash`; allowed: hel1, WEUR, aws-eu-central-1/,
-    );
+    assert.throws(() => checkRegion("Server", "origin", "ash", POLICY), {
+      message:
+        /^policy region: Server `origin` is in `ash`; allowed: hel1, WEUR, aws-eu-central-1/,
+    });
     try {
       checkRegion("Server", "origin", "ash", POLICY);
     } catch (e) {
-      expect((e as PolicyError).rule).toBe("region");
+      assert.equal((e as PolicyError).rule, "region");
     }
   });
   it("accepts an allowed one (any case), no list, and a value not yet known", () => {
-    expect(() => checkRegion("Server", "o", "HEL1", POLICY)).not.toThrow();
-    expect(() => checkRegion("Server", "o", "ash", {})).not.toThrow();
-    expect(() => checkRegion("Server", "o", undefined, POLICY)).not.toThrow();
-    expect(() => checkRegion("Server", "o", {}, POLICY)).not.toThrow();
+    assert.doesNotThrow(() => checkRegion("Server", "o", "HEL1", POLICY));
+    assert.doesNotThrow(() => checkRegion("Server", "o", "ash", {}));
+    assert.doesNotThrow(() => checkRegion("Server", "o", undefined, POLICY));
+    assert.doesNotThrow(() => checkRegion("Server", "o", {}, POLICY));
   });
 });
 
 describe("checkLabels", () => {
   it("refuses a missing key and a wrong value, naming the rule", () => {
-    expect(() => checkLabels("Server", "o", { env: "prod" }, POLICY)).toThrow(
-      /^policy label: Server `o` has no `team` label/,
+    assert.throws(() => checkLabels("Server", "o", { env: "prod" }, POLICY), {
+      message: /^policy label: Server `o` has no `team` label/,
+    });
+    assert.throws(
+      () => checkLabels("Server", "o", { team: "a", env: "dev" }, POLICY),
+      { message: /label `env` is `dev`; required: `prod`/ },
     );
-    expect(() =>
-      checkLabels("Server", "o", { team: "a", env: "dev" }, POLICY),
-    ).toThrow(/label `env` is `dev`; required: `prod`/);
-    expect(() => checkLabels("Server", "o", undefined, POLICY)).toThrow(
-      /policy label/,
-    );
+    assert.throws(() => checkLabels("Server", "o", undefined, POLICY), {
+      message: /policy label/,
+    });
   });
   it("accepts matching labels and no requirement", () => {
-    expect(() =>
+    assert.doesNotThrow(() =>
       checkLabels("Server", "o", { team: "a", env: "prod" }, POLICY),
-    ).not.toThrow();
-    expect(() => checkLabels("Server", "o", undefined, {})).not.toThrow();
+    );
+    assert.doesNotThrow(() => checkLabels("Server", "o", undefined, {}));
   });
 });
 
@@ -83,7 +94,7 @@ describe("the components", () => {
 
   it("Server outside an allowed region fails the run, naming the rule", async () => {
     withPolicy();
-    await expect(
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Server("origin", {
           ...server,
@@ -92,17 +103,19 @@ describe("the components", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/policy region: Server `origin` is in `ash`/);
+      { message: /policy region: Server `origin` is in `ash`/ },
+    );
   });
 
   it("Server without the required labels fails the run, naming the rule", async () => {
     withPolicy();
-    await expect(
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Server("origin", { ...server, location: "hel1" });
         return {};
       }),
-    ).rejects.toThrow(/policy label: Server `origin` has no `team` label/);
+      { message: /policy label: Server `origin` has no `team` label/ },
+    );
   });
 
   it("Server in an allowed region with its labels is created", async () => {
@@ -115,12 +128,15 @@ describe("the components", () => {
       });
       return {};
     });
-    expect(run.byName("origin-server").type).toBe("hcloud:index/server:Server");
+    assert.equal(
+      run.byName("origin-server").type,
+      "hcloud:index/server:Server",
+    );
   });
 
   it("Bucket and Postgres outside an allowed region fail the run", async () => {
     withPolicy();
-    await expect(
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Bucket("data", {
           accountId: "a".repeat(32),
@@ -129,8 +145,9 @@ describe("the components", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/policy region: Bucket `data` is in `APAC`/);
-    await expect(
+      { message: /policy region: Bucket `data` is in `APAC`/ },
+    );
+    await assert.rejects(
       runProgram(async () => {
         new orchestrator.Postgres("db", {
           apiKey: "k",
@@ -139,7 +156,8 @@ describe("the components", () => {
         });
         return {};
       }),
-    ).rejects.toThrow(/policy region: Postgres `db` is in `aws-us-east-1`/);
+      { message: /policy region: Postgres `db` is in `aws-us-east-1`/ },
+    );
   });
 
   it("without a policy nothing is refused", async () => {
@@ -148,7 +166,7 @@ describe("the components", () => {
       new orchestrator.Server("origin", { ...server, location: "ash" });
       return {};
     });
-    expect(run.byName("origin-server").inputs).toMatchObject({
+    assertParts(run.byName("origin-server").inputs, {
       location: "ash",
     });
   });

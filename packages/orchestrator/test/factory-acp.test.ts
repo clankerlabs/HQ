@@ -1,27 +1,30 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * `factory-acp <claude|codex|antigravity>` (images/bin/factory-acp): the pinned ACP adapter on stdio,
  * in the repository's directory, in the environment the chat runner gives an adapter. Each case runs
  * the real script against stub adapters on PATH.
  */
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const SCRIPT = path.join(ROOT, "images", "bin", "factory-acp");
-const AGENT_MJS = path.join(
+const HARNESSES = path.join(
   ROOT,
   "packages",
   "coordinator",
   "src",
-  "agent.mjs",
+  "agent",
+  "harnesses.ts",
 );
 const haveJq = spawnSync("jq", ["--version"]).status === 0;
 
 /** A directory with stub adapters; each one records its argv, cwd and environment, then echoes stdin. */
 function rig() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-acp-"));
+  const dir = tempDir("factory-acp-");
   const bin = path.join(dir, "bin");
   const out = path.join(dir, "out");
   fs.mkdirSync(bin);
@@ -74,10 +77,11 @@ describe("images/bin/factory-acp", () => {
       path.join(ROOT, "images", "base", "Dockerfile"),
       "utf8",
     );
-    expect(dockerfile).toMatch(
+    assert.match(
+      dockerfile,
       /^COPY --chmod=0755 images\/bin\/factory-acp\s+\/out\/usr\/local\/bin\/factory-acp\s*$/m,
     );
-    expect(fs.statSync(SCRIPT).mode & 0o111).not.toBe(0);
+    assert.notEqual(fs.statSync(SCRIPT).mode & 0o111, 0);
   });
 
   it("passes stdio through unchanged: the adapter's bytes, and only those, reach stdout", () => {
@@ -94,10 +98,11 @@ describe("images/bin/factory-acp", () => {
       ["antigravity", "agy"],
     ] as const) {
       const res = r.run([name], {}, payload);
-      expect(res.status).toBe(0);
-      expect(Buffer.compare(res.stdout, payload)).toBe(0);
-      expect(res.stderr.toString()).toBe("");
-      expect(r.seen(adapter, "argv").trim()).toBe(
+      assert.equal(res.status, 0);
+      assert.equal(Buffer.compare(res.stdout, payload), 0);
+      assert.equal(res.stderr.toString(), "");
+      assert.equal(
+        r.seen(adapter, "argv").trim(),
         name === "antigravity" ? "acp" : "",
       );
     }
@@ -105,8 +110,9 @@ describe("images/bin/factory-acp", () => {
 
   it("runs in the repository's directory: the manifest's path, or the pod record's path for this repository", () => {
     const r = rig();
-    expect(r.run(["claude"]).status).toBe(0);
-    expect(r.seen("claude-agent-acp", "cwd").trim()).toBe(
+    assert.equal(r.run(["claude"]).status, 0);
+    assert.equal(
+      r.seen("claude-agent-acp", "cwd").trim(),
       fs.realpathSync(r.repo),
     );
     const own = path.join(r.dir, "ws", "hello");
@@ -121,17 +127,18 @@ describe("images/bin/factory-acp", () => {
         ],
       }),
     );
-    expect(r.run(["codex"], { FACTORY_POD_FILE: pod }).status).toBe(0);
-    expect(r.seen("codex-acp", "cwd").trim()).toBe(fs.realpathSync(own));
+    assert.equal(r.run(["codex"], { FACTORY_POD_FILE: pod }).status, 0);
+    assert.equal(r.seen("codex-acp", "cwd").trim(), fs.realpathSync(own));
     // A directory that is not there is refused on stderr, with nothing on stdout.
     fs.writeFileSync(
       r.manifest,
       JSON.stringify({ repo: { path: path.join(r.dir, "gone") } }),
     );
     const gone = r.run(["claude"], {}, "x");
-    expect(gone.status).toBe(1);
-    expect(gone.stdout.toString()).toBe("");
-    expect(gone.stderr.toString()).toMatch(
+    assert.equal(gone.status, 1);
+    assert.equal(gone.stdout.toString(), "");
+    assert.match(
+      gone.stderr.toString(),
       /^factory-acp: the repository's directory .* is not there\n$/,
     );
   });
@@ -144,15 +151,15 @@ describe("images/bin/factory-acp", () => {
     // `cd` prints the directory it found through CDPATH, and CDPATH has no business here: the
     // directory is looked for as written, so it is refused and stdout stays empty.
     const via = r.run(["claude"], { CDPATH: path.join(r.dir, "base") }, "x");
-    expect(via.status).toBe(1);
-    expect(via.stdout.toString()).toBe("");
-    expect(via.stderr.toString()).toMatch(/is not there\n$/);
+    assert.equal(via.status, 1);
+    assert.equal(via.stdout.toString(), "");
+    assert.match(via.stderr.toString(), /is not there\n$/);
     // A path that begins with `-` is a directory name, not an option of `cd`.
     fs.writeFileSync(r.manifest, JSON.stringify({ repo: { path: "-L" } }));
     const dash = r.run(["claude"], {}, "x");
-    expect(dash.status).toBe(1);
-    expect(dash.stdout.toString()).toBe("");
-    expect(dash.stderr.toString()).toMatch(/is not there\n$/);
+    assert.equal(dash.status, 1);
+    assert.equal(dash.stdout.toString(), "");
+    assert.match(dash.stderr.toString(), /is not there\n$/);
   });
 
   it("starts the adapter in the reduced environment: the pod's keys gone, the role marked, the updater off", () => {
@@ -170,19 +177,20 @@ describe("images/bin/factory-acp", () => {
       ["codex", "codex-acp"],
       ["antigravity", "agy"],
     ] as const) {
-      expect(r.run([name], dirty).status).toBe(0);
+      assert.equal(r.run([name], dirty).status, 0);
       const env = r.envOf(adapter);
-      expect(
+      assert.deepEqual(
         Object.keys(env).filter((k) =>
           /^(GATEWAY_TOKEN|FACTORY_BROKER_)/.test(k),
         ),
-      ).toEqual([]);
-      expect(env.GATEWAY_ROLE).toBe("agent");
-      expect(env.KEEP_ME).toBe("yes");
-      expect(env.HOME).toBe(r.dir);
+        [],
+      );
+      assert.equal(env.GATEWAY_ROLE, "agent");
+      assert.equal(env.KEEP_ME, "yes");
+      assert.equal(env.HOME, r.dir);
       if (name === "antigravity")
-        expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
-      else expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
+        assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+      else assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, undefined);
     }
   });
 
@@ -198,13 +206,14 @@ describe("images/bin/factory-acp", () => {
         ["--help"],
       ]) {
         const res = r.run(args, {}, "ping");
-        expect(res.status).toBe(2);
-        expect(res.stdout.toString()).toBe("");
-        expect(res.stderr.toString()).toBe(
+        assert.equal(res.status, 2);
+        assert.equal(res.stdout.toString(), "");
+        assert.equal(
+          res.stderr.toString(),
           "usage: factory-acp <claude|codex|antigravity>\n",
         );
       }
-      expect(fs.readdirSync(path.join(r.dir, "out"))).toEqual([]);
+      assert.deepEqual(fs.readdirSync(path.join(r.dir, "out")), []);
     },
   );
 
@@ -212,9 +221,10 @@ describe("images/bin/factory-acp", () => {
     const r = rig();
     fs.rmSync(path.join(r.bin, "codex-acp"));
     const res = r.run(["codex"], { PATH: "/usr/bin:/bin" });
-    expect(res.status).toBe(127);
-    expect(res.stdout.toString()).toBe("");
-    expect(res.stderr.toString()).toBe(
+    assert.equal(res.status, 127);
+    assert.equal(res.stdout.toString(), "");
+    assert.equal(
+      res.stderr.toString(),
       "factory-acp: codex-acp is not on this pod's PATH\n",
     );
   });
@@ -225,7 +235,8 @@ describe("images/bin/factory-acp", () => {
       .split("\n")
       .filter((l) => !/^\s*#/.test(l))
       .join("\n");
-    expect(body).not.toMatch(
+    assert.doesNotMatch(
+      body,
       /\b(curl|wget|nc|factory-gateway|coordinator|broker\.env)\b/,
     );
   });
@@ -246,26 +257,28 @@ describe("images/bin/factory-acp", () => {
       [
         "--input-type=module",
         "-e",
-        `import { agentEnv } from ${JSON.stringify(AGENT_MJS)}; process.stdout.write(JSON.stringify(agentEnv(${JSON.stringify(sample)}, {})))`,
+        `import { agentEnv } from ${JSON.stringify(HARNESSES)}; process.stdout.write(JSON.stringify(agentEnv(${JSON.stringify(sample)}, {})))`,
       ],
       { encoding: "utf8" },
     );
-    expect(r.status).toBe(0);
+    assert.equal(r.status, 0);
     const runner = JSON.parse(r.stdout) as Record<string, string>;
     const rg = rig();
-    expect(rg.run(["claude"], sample).status).toBe(0);
+    assert.equal(rg.run(["claude"], sample).status, 0);
     const script = rg.envOf("claude-agent-acp");
-    for (const k of Object.keys(sample)) expect(script[k]).toBe(runner[k]);
+    for (const k of Object.keys(sample)) assert.equal(script[k], runner[k]);
     // And the harness table of the runner names the same commands.
-    const src = fs.readFileSync(AGENT_MJS, "utf8");
-    expect(src).toMatch(
-      /claude: \{ name: "Claude Code", command: "claude-agent-acp", args: \[\]/,
-    );
-    expect(src).toMatch(
-      /codex: \{ name: "Codex", command: "codex-acp", args: \[\]/,
-    );
-    expect(src).toMatch(
-      /antigravity: \{ name: "Antigravity", command: "agy", args: \["acp"\]/,
-    );
+    const src = fs.readFileSync(HARNESSES, "utf8");
+    for (const [id, command, args] of [
+      ["claude", "claude-agent-acp", ""],
+      ["codex", "codex-acp", ""],
+      ["antigravity", "agy", '"acp"'],
+    ])
+      assert.match(
+        src,
+        new RegExp(
+          `\\b${id}: \\{\\s+name: "[^"]+",\\s+command: "${command}",\\s+args: \\[${args}\\]`,
+        ),
+      );
   });
 });

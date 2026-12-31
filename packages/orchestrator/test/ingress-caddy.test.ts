@@ -1,28 +1,31 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { ingressProvider } from "../src/providers/ingress/index.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { ingressProvider } from "../src/providers/ingress/index.ts";
 import {
   renderCaddyfile,
   traefikUnpublished,
-} from "../src/providers/ingress/caddy.js";
-import { firewallRules } from "../src/providers/machine/hetzner.js";
-import { buildContext } from "../src/providers/context.js";
-import { renderCloudInit } from "../src/host/cloud-init.js";
-import { renderConverge } from "../src/host/converge.js";
-import { readHostFiles } from "../src/host/files.js";
-import { renderGatewayRoute } from "../src/host/gateway.js";
-import { CADDY_IMAGE, CADDY_IMAGE_PINNED } from "../src/host/layout.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { run } from "../src/cli.js";
+} from "../src/providers/ingress/caddy.ts";
+import { firewallRules } from "../src/providers/machine/hetzner.ts";
+import { buildContext } from "../src/providers/context.ts";
+import { renderCloudInit } from "../src/host/cloud-init.ts";
+import { renderConverge } from "../src/host/converge.ts";
+import { readHostFiles } from "../src/host/files.ts";
+import { renderGatewayRoute } from "../src/host/gateway.ts";
+import { CADDY_IMAGE, CADDY_IMAGE_PINNED } from "../src/host/layout.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { run } from "../src/cli.ts";
 import {
   freshSpec,
   loadSpec,
   REPO_ROOT,
   TEST_SECRETS,
-} from "./helpers/specs.js";
+  withIngress,
+} from "./helpers/specs.ts";
 
 /**
  * `ingress.provider: caddy-direct` — the host terminates TLS itself with Caddy
@@ -34,9 +37,6 @@ import {
 /** A host with a gateway: the example every copy carries. */
 const gatewaySpec = (): HostSpec =>
   loadSpec(path.join(REPO_ROOT, "examples", ".hq", "hosts", "acme.yml"));
-
-const withIngress = (base: HostSpec, patch: object): HostSpec =>
-  HostSpecSchema.parse({ ...JSON.parse(JSON.stringify(base)), ...patch });
 
 const CADDY = {
   provider: "caddy-direct",
@@ -63,23 +63,23 @@ describe("the caddy-direct ingress: schema", () => {
     r.success ? "" : r.error.issues.map((i) => i.message).join("\n");
 
   it("needs the ACME contact; refuses an account; the tls block is not for other providers", () => {
-    expect(
+    assert.ok(
       messages(
         raw({
           ingress: { provider: "caddy-direct" },
           machine: web(freshSpec()),
         }),
-      ),
-    ).toContain("`ingress.provider: caddy-direct` needs `ingress.tls.email`");
-    expect(
+      ).includes("`ingress.provider: caddy-direct` needs `ingress.tls.email`"),
+    );
+    assert.ok(
       messages(
         raw({
           ingress: { ...CADDY, accountId: "x" },
           machine: web(freshSpec()),
         }),
-      ),
-    ).toContain("`caddy-direct` has no cloud account");
-    expect(
+      ).includes("`caddy-direct` has no cloud account"),
+    );
+    assert.ok(
       messages(
         raw({
           ingress: {
@@ -87,15 +87,17 @@ describe("the caddy-direct ingress: schema", () => {
             tls: { email: "a@b.test" },
           },
         }),
-      ),
-    ).toContain("belongs to `ingress.provider: direct` and `caddy-direct`");
+      ).includes("belongs to `ingress.provider: direct` and `caddy-direct`"),
+    );
   });
 
   it("the owner writes the line that opens 80 and 443 on a host the engine firewalls; an existing VM keeps its own firewall", () => {
-    expect(messages(raw({ ingress: CADDY }))).toContain(
-      "`ingress.provider: caddy-direct` serves the web on TCP/80 and TCP/443",
+    assert.ok(
+      messages(raw({ ingress: CADDY })).includes(
+        "`ingress.provider: caddy-direct` serves the web on TCP/80 and TCP/443",
+      ),
     );
-    expect(
+    assert.equal(
       HostSpecSchema.safeParse({
         ...JSON.parse(JSON.stringify(freshSpec())),
         ingress: CADDY,
@@ -106,7 +108,8 @@ describe("the caddy-direct ingress: schema", () => {
           ssh: { address: "198.51.100.7", user: "ubuntu" },
         },
       }).success,
-    ).toBe(true);
+      true,
+    );
     const rules = firewallRules(
       buildContext({
         spec: caddy,
@@ -115,7 +118,7 @@ describe("the caddy-direct ingress: schema", () => {
         zoneIds: {},
       }),
     ).map((r) => r.port ?? r.protocol);
-    expect(rules).toEqual(["80", "443", "icmp"]);
+    assert.deepEqual(rules, ["80", "443", "icmp"]);
   });
 
   it("a wildcard record is refused with this ingress, and says why", () => {
@@ -124,50 +127,54 @@ describe("the caddy-direct ingress: schema", () => {
       zones: ["dev.example.test"],
       route53: { hostedZoneId: "Z0123456789ABCDEFGHIJ" },
     };
-    expect(
+    assert.ok(
       messages(
         raw({
           ingress: CADDY,
           machine: web(freshSpec()),
           dns: route53,
         }),
-      ),
-    ).toContain("anyone could make it request certificates");
+      ).includes("anyone could make it request certificates"),
+    );
     // `direct` keeps the combination it always allowed.
-    expect(
+    assert.equal(
       raw({
         ingress: { provider: "direct", tls: { email: "ops@example.test" } },
         machine: web(freshSpec()),
         dns: route53,
       }).success,
-    ).toBe(true);
+      true,
+    );
   });
 });
 
 describe("the caddy-direct ingress: provider", () => {
   it("declares nothing, needs no credential or tunnel, and initialises no infrastructure provider", () => {
-    expect(p.id).toBe("caddy-direct");
-    expect(p.requiresTunnelId).toBe(false);
-    expect(p.preflightSecrets(caddy)).toEqual([]);
-    expect(p.programEnv(caddy, () => undefined)).toEqual({});
-    expect(p.publishesNames).toBe(true);
-    expect(() => p.checkConverge(caddy, undefined)).not.toThrow();
-    expect(() => p.checkConverge(caddy, "tok")).toThrow(
-      "ingress is caddy-direct",
+    assert.equal(p.id, "caddy-direct");
+    assert.equal(p.requiresTunnelId, false);
+    assert.deepEqual(p.preflightSecrets(caddy), []);
+    assert.deepEqual(
+      p.programEnv(caddy, () => undefined),
+      {},
     );
+    assert.equal(p.publishesNames, true);
+    assert.doesNotThrow(() => p.checkConverge(caddy, undefined));
+    assert.throws(() => p.checkConverge(caddy, "tok"), {
+      message: /ingress is caddy-direct/,
+    });
   });
 
   it("points names at the host's address with an unproxied A record", () => {
-    expect(p.dnsTarget(undefined, "203.0.113.9")).toEqual({
+    assert.deepEqual(p.dnsTarget(undefined, "203.0.113.9"), {
       type: "A",
       content: "203.0.113.9",
       proxied: false,
     });
-    expect(p.dnsTarget(undefined, undefined)).toBeUndefined();
+    assert.equal(p.dnsTarget(undefined, undefined), undefined);
   });
 
   it("routers are the tunnel's: the plain entry point, forwarded headers trusted", () => {
-    expect(p.routers(caddy)).toEqual({
+    assert.deepEqual(p.routers(caddy), {
       entryPoints: ["web"],
       trustForwardedHeaders: true,
       platformAddress: false,
@@ -176,29 +183,31 @@ describe("the caddy-direct ingress: provider", () => {
 
   it("Traefik is not published and trusts what Caddy sets; nothing else in its files changes", () => {
     const t = p.traefik(caddy, files);
-    expect(t.compose).not.toContain("ports:");
-    expect(t.compose).not.toContain('"80:80"');
-    expect(t.compose).toBe(
+    assert.ok(!t.compose.includes("ports:"), t.compose);
+    assert.ok(!t.compose.includes('"80:80"'), t.compose);
+    assert.equal(
+      t.compose,
       files.traefikCompose.replace('    ports:\n      - "80:80"\n', ""),
     );
-    expect(t.prepare).toBeUndefined();
+    assert.equal(t.prepare, undefined);
     const y = yaml.parse(t.yml);
-    expect(y.entryPoints.web).toMatchObject({
+    assertParts(y.entryPoints.web, {
       address: ":80",
       forwardedHeaders: { insecure: true },
     });
-    expect(y.entryPoints.websecure).toBeUndefined();
-    expect(y.certificatesResolvers).toBeUndefined();
+    assert.equal(y.entryPoints.websecure, undefined);
+    assert.equal(y.certificatesResolvers, undefined);
     // Only that line was added.
-    expect(t.yml.replace(/ {4}forwardedHeaders:\n( {6}.*\n)+/, "")).toBe(
+    assert.equal(
+      t.yml.replace(/ {4}forwardedHeaders:\n( {6}.*\n)+/, ""),
       files.traefikYml,
     );
     // The plain files of the tunnel and `none` are unchanged by its existence.
     const tunnel = ingressProvider(freshSpec()).traefik(freshSpec(), files);
-    expect(tunnel.yml).toBe(files.traefikYml);
-    expect(() => traefikUnpublished(caddy, "services: {}\n")).toThrow(
-      "no `ports` section",
-    );
+    assert.equal(tunnel.yml, files.traefikYml);
+    assert.throws(() => traefikUnpublished(caddy, "services: {}\n"), {
+      message: /no `ports` section/,
+    });
   });
 });
 
@@ -212,12 +221,15 @@ describe("the Caddyfile", () => {
 
   it("answers `ask` for the host's zones and nothing else, on the container's own loopback", () => {
     const f = renderCaddyfile(two);
-    expect(f).toContain("admin off");
-    expect(f).toContain('email "ops@example.test"');
-    expect(f).toContain("ask http://127.0.0.1:9123/ask");
-    expect(f).toContain("http://127.0.0.1:9123 {\n\tbind 127.0.0.1\n");
-    expect(f).toContain(
-      String.raw`@known vars_regexp {query.domain} (?i)^([a-z0-9_-]+\.)*(dev\.example\.test|pods\.example\.test)$`,
+    assert.ok(f.includes("admin off"), f);
+    assert.ok(f.includes('email "ops@example.test"'), f);
+    assert.ok(f.includes("ask http://127.0.0.1:9123/ask"), f);
+    assert.ok(f.includes("http://127.0.0.1:9123 {\n\tbind 127.0.0.1\n"), f);
+    assert.ok(
+      f.includes(
+        String.raw`@known vars_regexp {query.domain} (?i)^([a-z0-9_-]+\.)*(dev\.example\.test|pods\.example\.test)$`,
+      ),
+      f,
     );
     // Every name inside a zone and none that only looks like one.
     const known = new RegExp(/\(\?i\)(\S+)/.exec(f)?.[1] ?? "no rule", "i");
@@ -226,30 +238,30 @@ describe("the Caddyfile", () => {
       "alice.dev.example.test",
       "a.b.pods.example.test",
     ])
-      expect(known.test(name)).toBe(true);
+      assert.equal(known.test(name), true);
     for (const name of [
       "example.test",
       "xdev.example.test",
       "dev-example.test",
       "dev.example.test.evil.org",
     ])
-      expect(known.test(name)).toBe(false);
+      assert.equal(known.test(name), false);
     // A 200 only for a known name, then everything else refused.
-    expect(f).toMatch(/respond @known 200\n\trespond 403/);
+    assert.match(f, /respond @known 200\n\trespond 403/);
   });
 
   it("terminates TLS on demand, proxies to Traefik by its name, redirects the rest and publishes no UDP", () => {
     const f = renderCaddyfile(two);
-    expect(f).toContain("https:// {\n\ttls {\n\t\ton_demand\n\t}");
-    expect(f).toContain("reverse_proxy traefik:80 {");
-    expect(f).toContain("flush_interval -1");
-    expect(f).toContain("redir https://{host}{uri} permanent");
-    expect(f).toContain("protocols h1 h2");
+    assert.ok(f.includes("https:// {\n\ttls {\n\t\ton_demand\n\t}"), f);
+    assert.ok(f.includes("reverse_proxy traefik:80 {"), f);
+    assert.ok(f.includes("flush_interval -1"), f);
+    assert.ok(f.includes("redir https://{host}{uri} permanent"), f);
+    assert.ok(f.includes("protocols h1 h2"), f);
   });
 
   it("uses the production authority unless the spec names one, and quotes what it is given", () => {
-    expect(renderCaddyfile(caddy)).toContain("# acme_ca:");
-    expect(renderCaddyfile(caddy)).not.toMatch(/^\tacme_ca /m);
+    assert.ok(renderCaddyfile(caddy).includes("# acme_ca:"));
+    assert.doesNotMatch(renderCaddyfile(caddy), /^\tacme_ca /m);
     const staging = withIngress(caddy, {
       ingress: {
         ...CADDY,
@@ -259,21 +271,23 @@ describe("the Caddyfile", () => {
         },
       },
     });
-    expect(renderCaddyfile(staging)).toContain(
-      '\tacme_ca "https://acme.test:14000/dir"',
+    assert.ok(
+      renderCaddyfile(staging).includes(
+        '\tacme_ca "https://acme.test:14000/dir"',
+      ),
     );
   });
 
   it("is a valid Caddyfile to a Caddy that is on this machine (skipped without one)", () => {
     const which = spawnSync("caddy", ["version"], { encoding: "utf8" });
     if (which.error || which.status !== 0) return;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "caddyfile-"));
+    const dir = tempDir("caddyfile-");
     const file = path.join(dir, "Caddyfile");
     fs.writeFileSync(file, renderCaddyfile(two));
     const r = spawnSync("caddy", ["validate", "--config", file], {
       encoding: "utf8",
     });
-    expect({ status: r.status, err: r.stderr }).toMatchObject({ status: 0 });
+    assertParts({ status: r.status, err: r.stderr }, { status: 0 });
   });
 });
 
@@ -281,42 +295,52 @@ describe("the caddy-direct ingress: what it changes in what is generated", () =>
   const script = renderConverge({ spec: caddy, ...files });
 
   it("the converge delivers an unpublished Traefik, then runs Caddy on the network with the ports, a pinned image and no secret", () => {
-    expect(CADDY_IMAGE_PINNED.startsWith(`${CADDY_IMAGE}@sha256:`)).toBe(true);
-    expect(script).toContain(CADDY_IMAGE_PINNED);
-    expect(script).toContain("--network traefik-public");
-    expect(script).toContain("-p 80:80 -p 443:443");
-    expect(script).toContain('"$DIR/caddy/data:/data"');
-    expect(script).toContain("--cap-drop ALL --cap-add NET_BIND_SERVICE");
-    expect(script).toContain("--read-only");
-    expect(script).not.toContain("cloudflared");
-    expect(script).not.toContain("TUNNEL_TOKEN");
-    expect(script).not.toContain("certificatesResolvers");
-    expect(script).not.toContain('"80:80"');
+    assert.equal(CADDY_IMAGE_PINNED.startsWith(`${CADDY_IMAGE}@sha256:`), true);
+    assert.ok(script.includes(CADDY_IMAGE_PINNED), script);
+    assert.ok(script.includes("--network traefik-public"), script);
+    assert.ok(script.includes("-p 80:80 -p 443:443"), script);
+    assert.ok(script.includes('"$DIR/caddy/data:/data"'), script);
+    assert.ok(
+      script.includes("--cap-drop ALL --cap-add NET_BIND_SERVICE"),
+      script,
+    );
+    assert.ok(script.includes("--read-only"), script);
+    assert.ok(!script.includes("cloudflared"), script);
+    assert.ok(!script.includes("TUNNEL_TOKEN"), script);
+    assert.ok(!script.includes("certificatesResolvers"), script);
+    assert.ok(!script.includes('"80:80"'), script);
     // Traefik is up (and on its network) before Caddy dials it.
-    expect(
-      script.indexOf("docker compose -f docker-compose.traefik.yml up"),
-    ).toBeLessThan(script.indexOf("docker run -d --name caddy"));
+    assert.ok(
+      script.indexOf("docker compose -f docker-compose.traefik.yml up") <
+        script.indexOf("docker run -d --name caddy"),
+    );
   });
 
   it("recreates Caddy only when the file, the image or the flags change", () => {
-    expect(script).toContain("net.clanker.factory/caddyfile-sha256");
-    expect(script).toContain("net.clanker.factory/flags-sha256");
-    expect(script).toContain('echo "caddy: up to date"');
+    assert.ok(script.includes("net.clanker.factory/caddyfile-sha256"), script);
+    assert.ok(script.includes("net.clanker.factory/flags-sha256"), script);
+    assert.ok(script.includes('echo "caddy: up to date"'), script);
     // The Caddyfile the host reads is the one rendered, between quoted delimiters.
-    expect(script).toContain(
-      `<<'CADDYFILE_EOF'\n${renderCaddyfile(caddy).replace(/\n$/, "")}\nCADDYFILE_EOF\n`,
+    assert.ok(
+      script.includes(
+        `<<'CADDYFILE_EOF'\n${renderCaddyfile(caddy).replace(/\n$/, "")}\nCADDYFILE_EOF\n`,
+      ),
+      script,
     );
   });
 
   it("parses as shell", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "converge-"));
+    const dir = tempDir("converge-");
     const file = path.join(dir, "converge.sh");
     fs.writeFileSync(file, script);
     const r = spawnSync("bash", ["-n", file], { encoding: "utf8" });
-    expect({ status: r.status, err: r.stderr }).toEqual({
-      status: 0,
-      err: "",
-    });
+    assert.deepEqual(
+      { status: r.status, err: r.stderr },
+      {
+        status: 0,
+        err: "",
+      },
+    );
   });
 
   it("the gateway's route stays on the plain entry point and trusts the forwarded headers, as behind a tunnel, and drops client-written address headers", () => {
@@ -326,15 +350,18 @@ describe("the caddy-direct ingress: what it changes in what is generated", () =>
     });
     const tunnel = renderGatewayRoute(gatewaySpec(), files.gatewayRoute);
     const route = renderGatewayRoute(gw, files.gatewayRoute);
-    expect(Object.keys(yaml.parse(tunnel).http.middlewares)).not.toContain(
-      "gateway-own-address",
+    assert.ok(
+      !Object.keys(yaml.parse(tunnel).http.middlewares).includes(
+        "gateway-own-address",
+      ),
     );
     // Nothing in front of this host writes Cf-Connecting-Ip, so a client must not.
     const own = yaml.parse(route).http;
-    expect(
+    assert.deepEqual(
       own.middlewares["gateway-own-address"].headers.customRequestHeaders,
-    ).toEqual({ "Cf-Connecting-Ip": "", "True-Client-Ip": "" });
-    expect(own.routers.gateway.middlewares).toEqual([
+      { "Cf-Connecting-Ip": "", "True-Client-Ip": "" },
+    );
+    assert.deepEqual(own.routers.gateway.middlewares, [
       "gateway-hsts",
       "gateway-own-address",
     ]);
@@ -348,7 +375,7 @@ describe("the caddy-direct ingress: what it changes in what is generated", () =>
         );
       return d;
     };
-    expect(strip(route)).toEqual(strip(tunnel));
+    assert.deepEqual(strip(route), strip(tunnel));
   });
 
   it("a host that does not choose it renders exactly what it did", () => {
@@ -357,7 +384,7 @@ describe("the caddy-direct ingress: what it changes in what is generated", () =>
       tunnelToken: "tok-VALUE",
       ...files,
     });
-    expect(tunnelScript).not.toContain("caddy");
+    assert.ok(!tunnelScript.includes("caddy"), tunnelScript);
   });
 });
 
@@ -374,9 +401,7 @@ describe("`orchestrator validate`", () => {
       ],
       { out: (s) => out.push(s), err: (s) => out.push(s), env: {} },
     );
-    expect({ code, out: out.join("\n") }).toEqual({
-      code: 0,
-      out: expect.stringContaining("OK"),
-    });
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes("OK"), out.join("\n"));
   });
 });

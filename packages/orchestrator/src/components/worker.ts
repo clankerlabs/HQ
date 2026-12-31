@@ -1,10 +1,9 @@
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { DURABLE_SCRIPT_SUFFIX } from "../tags.js";
-import { withPriorType } from "./prior-type.js";
+import { sha256 } from "../shared/values.ts";
+import { DURABLE_SCRIPT_SUFFIX } from "../app/tags.ts";
 
 /**
  * One step of a Worker's Durable Object history, in the order it happened.
@@ -255,7 +254,7 @@ export class Worker extends pulumi.ComponentResource {
     args: WorkerArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super("orchestrator:index:Worker", name, {}, withPriorType("Worker", opts));
+    super("orchestrator:index:Worker", name, {}, opts);
     const file = resolveRepoPath(args.module);
     if (!fs.existsSync(file))
       throw new Error(
@@ -267,10 +266,7 @@ export class Worker extends pulumi.ComponentResource {
         throw new Error(
           `Worker \`${name}\`: cron \`${c}\` is not a five-field schedule (minute hour day month weekday)`,
         );
-    const sha = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
+    const sha = sha256(fs.readFileSync(file));
     const history = args.durableObjects?.migrations ?? [];
     const migration = pendingMigrations(
       history,

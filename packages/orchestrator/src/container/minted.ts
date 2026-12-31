@@ -1,4 +1,4 @@
-import { shellQuote } from "../host/shell.js";
+import { shellQuote } from "../host/shell.ts";
 
 /**
  * `env.minted`: secrets that only a repository's own services share with each other. The engine makes

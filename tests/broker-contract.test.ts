@@ -9,15 +9,16 @@
  * container is refused; here it is a red test instead. gateway's own suite
  * pins the same four vectors.
  */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
-import { describe, it, expect } from "@jest/globals";
+import { ROOT } from "./helpers/repository.ts";
+
 import {
   brokerExpiry as engineExpiry,
   brokerSecret as engine,
-} from "../packages/orchestrator/src/container/broker";
-
-const ROOT = path.resolve(__dirname, "..");
+} from "../packages/orchestrator/src/container/broker.ts";
 
 describe("the broker capability contract", () => {
   const cases: [string, string, string[], string][] = [
@@ -46,19 +47,17 @@ describe("the broker capability contract", () => {
       "d9846ec6d43daee4755bc162d42832358154da11cf324dbc50a49f1e9499da1e",
     ],
   ];
-  it.each(cases)(
-    "the engine produces gateway's capability for %s as %s with %j",
-    (secret, subject, repos, expected) => {
-      expect(engine(secret, subject, repos)).toBe(expected);
-    },
-  );
+  for (const [secret, subject, repos, expected] of cases)
+    it(`the engine produces gateway's capability for ${secret} as ${subject} with ${JSON.stringify(repos)}`, () => {
+      assert.equal(engine(secret, subject, repos), expected);
+    });
 
   it("epoch 0 is the original construction, and a later epoch is another capability that gateway computes the same way", () => {
     const [secret, subject, repos, expected] = cases[0]!;
-    expect(engine(secret, subject, repos, 0)).toBe(expected);
+    assert.equal(engine(secret, subject, repos, 0), expected);
     const e1 = engine(secret, subject, repos, 1);
-    expect(e1).not.toBe(expected);
-    expect(engine(secret, subject, repos, 2)).not.toBe(e1);
+    assert.notEqual(e1, expected);
+    assert.notEqual(engine(secret, subject, repos, 2), e1);
     const script = `import { brokerCapability } from ${JSON.stringify(
       path.join(ROOT, "apps", "gateway", "src", "broker", "capability.ts"),
     )};
@@ -74,13 +73,12 @@ describe("the broker capability contract", () => {
       ],
       { encoding: "utf8" },
     );
-    expect(r.stderr).toBe("");
-    expect(r.stdout).toBe(e1);
+    assert.equal(r.stderr, "");
+    assert.equal(r.stdout, e1);
   });
 
-  it.each(cases)(
-    "gateway's own brokerCapability (run from apps/gateway/src/broker/capability.ts) agrees for %s as %s with %j",
-    (secret, subject, repos, expected) => {
+  for (const [secret, subject, repos, expected] of cases)
+    it(`gateway's own brokerCapability (run from apps/gateway/src/broker/capability.ts) agrees for ${secret} as ${subject} with ${JSON.stringify(repos)}`, () => {
       const script = `import { brokerCapability } from ${JSON.stringify(
         path.join(ROOT, "apps", "gateway", "src", "broker", "capability.ts"),
       )};
@@ -96,11 +94,10 @@ describe("the broker capability contract", () => {
         ],
         { encoding: "utf8" },
       );
-      expect(r.stderr).toBe("");
-      expect(r.stdout).toBe(expected);
-      expect(r.stdout).toBe(engine(secret, subject, repos));
-    },
-  );
+      assert.equal(r.stderr, "");
+      assert.equal(r.stdout, expected);
+      assert.equal(r.stdout, engine(secret, subject, repos));
+    });
   it("the expiry proof is one construction in both: fixed vectors, and gateway's own function agrees", () => {
     const vectors: [number, number, number][] = [
       [0, 1_900_000_000, 0],
@@ -111,7 +108,7 @@ describe("the broker capability contract", () => {
     for (const [epoch, expires] of vectors.map(([e, x]) => [e, x] as const)) {
       const [secret, subject, repos] = cases[1]!;
       const proof = engineExpiry(secret, subject, repos, epoch, expires);
-      expect(proof).toMatch(new RegExp(`^${expires}\\.[0-9a-f]{64}$`));
+      assert.match(proof, new RegExp(`^${expires}\\.[0-9a-f]{64}$`));
       seen.add(proof);
       const script = `import { brokerExpiry } from ${JSON.stringify(
         path.join(ROOT, "apps", "gateway", "src", "broker", "capability.ts"),
@@ -128,16 +125,18 @@ describe("the broker capability contract", () => {
         ],
         { encoding: "utf8" },
       );
-      expect(r.stderr).toBe("");
-      expect(r.stdout).toBe(proof);
+      assert.equal(r.stderr, "");
+      assert.equal(r.stdout, proof);
     }
-    expect(seen.size).toBe(vectors.length);
+    assert.equal(seen.size, vectors.length);
     // The proof binds the person and the list, so another capability's time is not this one's.
     const [secret, subject, repos] = cases[1]!;
-    expect(engineExpiry(secret, "github:2", repos, 1, 1_900_000_000)).not.toBe(
+    assert.notEqual(
+      engineExpiry(secret, "github:2", repos, 1, 1_900_000_000),
       engineExpiry(secret, subject, repos, 1, 1_900_000_000),
     );
-    expect(engineExpiry(secret, subject, ["o/a"], 1, 1_900_000_000)).not.toBe(
+    assert.notEqual(
+      engineExpiry(secret, subject, ["o/a"], 1, 1_900_000_000),
       engineExpiry(secret, subject, repos, 1, 1_900_000_000),
     );
   });

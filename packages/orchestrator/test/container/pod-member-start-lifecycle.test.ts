@@ -1,10 +1,12 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   podMemberStartEffects,
   podMemberStartLifecycle,
   podMemberStartStateOf,
   podStartAbandoned,
-} from "../../src/container/pod-member-start-lifecycle.js";
+} from "../../src/container/pod-member-start-lifecycle.ts";
 
 describe("the on-demand member start lifecycle: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -23,25 +25,28 @@ describe("the on-demand member start lifecycle: every (state, event) pair is dec
       started: { start: no, verified: no, failed: no },
       reverted: { start: no, verified: no, failed: no },
     });
-    expect(pairs).toBe(12);
+    assert.equal(pairs, 12);
   });
 
   it("reads the state from the record", () => {
-    expect(podMemberStartStateOf(undefined, "acme/a")).toBe("unstarted");
-    expect(podMemberStartStateOf({ started: ["acme/b"] }, "acme/a")).toBe(
+    assert.equal(podMemberStartStateOf(undefined, "acme/a"), "unstarted");
+    assert.equal(
+      podMemberStartStateOf({ started: ["acme/b"] }, "acme/a"),
       "unstarted",
     );
-    expect(podMemberStartStateOf({ started: ["acme/a"] }, "acme/a")).toBe(
+    assert.equal(
+      podMemberStartStateOf({ started: ["acme/a"] }, "acme/a"),
       "started",
     );
-    expect(
+    assert.equal(
       podMemberStartStateOf(
         { started: ["acme/a"], starting: { slug: "acme/a" } },
         "acme/a",
       ),
-    ).toBe("starting");
-    expect(podMemberStartEffects("started", "start")).toEqual([]);
-    expect(podMemberStartEffects("starting", "failed")).toEqual([
+      "starting",
+    );
+    assert.deepEqual(podMemberStartEffects("started", "start"), []);
+    assert.deepEqual(podMemberStartEffects("starting", "failed"), [
       "revert",
       "reselect",
     ]);
@@ -49,8 +54,8 @@ describe("the on-demand member start lifecycle: every (state, event) pair is dec
 
   it("an intent older than a run is abandoned; a younger one is in flight", () => {
     const now = new Date("2026-09-16T00:00:00Z");
-    expect(podStartAbandoned({ at: "2026-09-15T23:00:00Z" }, now)).toBe(false);
-    expect(podStartAbandoned({ at: "2026-09-15T22:00:00Z" }, now)).toBe(true);
-    expect(podStartAbandoned({}, now)).toBe(true);
+    assert.equal(podStartAbandoned({ at: "2026-09-15T23:00:00Z" }, now), false);
+    assert.equal(podStartAbandoned({ at: "2026-09-15T22:00:00Z" }, now), true);
+    assert.equal(podStartAbandoned({}, now), true);
   });
 });

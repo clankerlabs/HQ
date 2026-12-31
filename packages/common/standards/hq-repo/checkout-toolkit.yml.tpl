@@ -3,7 +3,7 @@ description: >
   Checks the engine repository out at ONE pinned 40-character commit into a folder of the
   workspace (`.factory/` by default), so the engine, its composite actions
   (`./.factory/.github/actions/setup-orchestrator`, `./.factory/.github/actions/static-site`)
-  and the toolkit (`.factory/packages/orchestrator/deploy`) are reached through that pinned
+  and the toolkit (`.factory/packages/orchestrator/src/deploy`) are reached through that pinned
   checkout and never through a copy kept in this repository. The engine repository is
   private: a one-hour read-only installation token is minted from the GitHub App whose id
   and key live in a host's store, read with only the state token (REPLICATOR_STATE_TOKEN,

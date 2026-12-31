@@ -1,7 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { DnsRecord } from "./dns-record.js";
-import { withPriorType } from "./prior-type.js";
+import { DnsRecord } from "./dns-record.ts";
 
 export interface StaticSiteArgs {
   accountId: pulumi.Input<string>;
@@ -33,12 +32,7 @@ export class StaticSite extends pulumi.ComponentResource {
     args: StaticSiteArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:StaticSite",
-      name,
-      {},
-      withPriorType("StaticSite", opts),
-    );
+    super("orchestrator:index:StaticSite", name, {}, opts);
     const protect = args.protect ?? true;
     this.project = new cloudflare.PagesProject(
       `${name}-project`,

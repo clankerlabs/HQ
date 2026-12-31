@@ -1,19 +1,20 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { isCheckout, headSha, hqAt, entryDir, hqRelative } from "./hq.js";
-import { resolveLayout } from "./layout.js";
-import { fleetView } from "./placement.js";
+import { isSameName } from "@clankerlabs/common/core/values";
+import { isCheckout, headSha, hqAt, entryDir, hqRelative } from "./hq.ts";
+import { resolveLayout } from "./layout.ts";
+import { fleetView } from "./placement.ts";
 import {
   parseFleetText,
   readFleet,
   resolveFleetHost,
   type FindLocalCheckout,
-} from "./read.js";
-import type { HostRefResolvers } from "../hostref.js";
-import { podProjectName } from "../plan.js";
-import { podApp } from "../providers/dns/pod-program.js";
-import { appHostname, clusterIdentity } from "../schema/gateway-config.js";
-import type { HostSpec } from "../schema/host.js";
+} from "./read.ts";
+import type { HostRefResolvers } from "./host-ref.ts";
+import { podProjectName } from "../plan/plan.ts";
+import { podApp } from "../providers/dns/pod-program.ts";
+import { appHostname, clusterIdentity } from "../schema/gateway-config.ts";
+import type { HostSpec } from "../schema/host.ts";
 
 /**
  * The cross-fleet check: what two TEAMS cannot share on one cloud account,
@@ -175,8 +176,6 @@ function stateHome(spec: HostSpec): string {
   }
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
 // ── names a fleet claims ──────────────────────────────────────────────────────
 
 interface Claim {
@@ -286,7 +285,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
   if (a.pod && b.pod) {
     const project = (f: FleetFacts) =>
       podProjectName(f.pod!.hostnames.default, "{user}");
-    if (same(project(a), project(b))) {
+    if (isSameName(project(a), project(b))) {
       // The project is the stage of the pod's records in the host's state
       // (`<app>-pods/<project>`), so it matters where two hosts share one.
       for (const ha of a.hosts) {
@@ -314,7 +313,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
         break;
       }
     }
-    if (same(a.pod.tailscaleHostname, b.pod.tailscaleHostname))
+    if (isSameName(a.pod.tailscaleHostname, b.pod.tailscaleHostname))
       out.push({
         kind: "tailnet-device",
         a: {
@@ -338,7 +337,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
   const claimsB = claimsOf(b);
   for (const ca of claimsOf(a)) {
     for (const cb of claimsB) {
-      if (!same(ca.name, cb.name)) continue;
+      if (!isSameName(ca.name, cb.name)) continue;
       const key = [ca.file, ca.field, cb.file, cb.field, ca.name].join("\n");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -380,7 +379,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
           detail: `both fleets run on the host \`${ha.spec.id}\` in the state of ${stateHome(ha.spec)}: one host is one fleet's, and a converge from the other would rewrite its stack and its stored secrets.`,
           fix: "Give the second team its own host spec (its own `id`), or its own `state.app`.",
         });
-      else if (same(ha.spec.id, hb.spec.id))
+      else if (isSameName(ha.spec.id, hb.spec.id))
         out.push({
           kind: "host-id",
           a: { file: ha.file, field: "id", value: ha.spec.id },
@@ -391,7 +390,7 @@ function comparePair(a: FleetFacts, b: FleetFacts): Collision[] {
       if (
         !sameStack &&
         ha.spec.machine.provider === hb.spec.machine.provider &&
-        same(ha.spec.namePrefix, hb.spec.namePrefix)
+        isSameName(ha.spec.namePrefix, hb.spec.namePrefix)
       )
         out.push({
           kind: "name-prefix",

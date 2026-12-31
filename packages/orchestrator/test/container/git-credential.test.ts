@@ -1,12 +1,13 @@
-import { describe, it, expect } from "@jest/globals";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 
 const HELPER = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "../../../../images/bin/factory-git-credential",
 );
 
@@ -15,7 +16,7 @@ function run(
   stdin: string,
   opts: { curl?: string; socket?: boolean } = {},
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-cred-"));
+  const dir = tempDir("factory-cred-");
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   const log = path.join(dir, "curl.log");
@@ -48,35 +49,35 @@ const REQ = "protocol=https\nhost=github.com\npath=o/a.git\n\n";
 
 describe("factory-git-credential", () => {
   it("is POSIX sh", () => {
-    expect(spawnSync("sh", ["-n", HELPER]).status).toBe(0);
+    assert.equal(spawnSync("sh", ["-n", HELPER]).status, 0);
   });
 
   it("asks the pod's broker, over its socket, for the repository git names, and prints the answer", () => {
     const r = run(["get"], REQ, { socket: true });
-    expect(r).toMatchObject({
+    assertParts(r, {
       code: 0,
       out: "username=x-access-token\npassword=fake-credential\n",
     });
-    expect(r.curl.split("\n")).toEqual(
-      expect.arrayContaining([
-        "--unix-socket",
-        r.sock,
-        "http://broker/git-credential?repo=o/a",
-      ]),
+    assert.deepEqual(
+      ["--unix-socket", r.sock, "http://broker/git-credential?repo=o/a"].filter(
+        (x) => !r.curl.split("\n").includes(x),
+      ),
+      [],
     );
   });
 
   it("holds no capability: it sends no header and reads no broker file", () => {
     const r = run(["get"], REQ, { socket: true });
-    expect(r.curl).not.toMatch(/authorization|--config|x-factory|header/i);
-    expect(fs.readFileSync(HELPER, "utf8")).not.toMatch(
+    assert.doesNotMatch(r.curl, /authorization|--config|x-factory|header/i);
+    assert.doesNotMatch(
+      fs.readFileSync(HELPER, "utf8"),
       /FACTORY_BROKER_(SECRET|URL|SUBJECT)/,
     );
   });
 
   it("answers only `get`", () => {
     for (const verb of ["store", "erase"]) {
-      expect(run([verb], REQ, { socket: true })).toMatchObject({
+      assertParts(run([verb], REQ, { socket: true }), {
         code: 0,
         out: "",
         curl: "",
@@ -92,7 +93,7 @@ describe("factory-git-credential", () => {
       "protocol=https\nhost=github.com\npath=o\n\n",
       "protocol=https\nhost=github.com\n\n",
     ]) {
-      expect(run(["get"], req, { socket: true })).toMatchObject({
+      assertParts(run(["get"], req, { socket: true }), {
         code: 0,
         out: "",
         curl: "",
@@ -101,12 +102,16 @@ describe("factory-git-credential", () => {
   });
 
   it("stays silent with no broker socket, or a broker that refuses", () => {
-    expect(run(["get"], REQ)).toMatchObject({ code: 0, out: "", curl: "" });
+    assertParts(run(["get"], REQ), {
+      code: 0,
+      out: "",
+      curl: "",
+    });
     const refused = run(["get"], REQ, {
       socket: true,
       curl: "#!/bin/sh\nexit 22\n",
     });
-    expect(refused).toMatchObject({ code: 0, out: "" });
+    assertParts(refused, { code: 0, out: "" });
   });
 });
 
@@ -119,7 +124,7 @@ describe("factory-git-credential: the host's token (no gateway)", () => {
   const TOKEN = ["ghp", "LEAKCANARY0123456789abcdefABCDEF"].join("_");
 
   function runToken(stdin: string, token: string | null) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-tok-"));
+    const dir = tempDir("factory-tok-");
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
     const log = path.join(dir, "curl.log");
@@ -151,7 +156,7 @@ describe("factory-git-credential: the host's token (no gateway)", () => {
   }
 
   it("answers git with the token for a github.com repository, and asks no broker", () => {
-    expect(runToken(REQ, `${TOKEN}\n`)).toMatchObject({
+    assertParts(runToken(REQ, `${TOKEN}\n`), {
       code: 0,
       out: `username=x-access-token\npassword=${TOKEN}\n`,
       err: "",
@@ -166,10 +171,21 @@ describe("factory-git-credential: the host's token (no gateway)", () => {
       "protocol=https\nhost=github.com\npath=../a\n\n",
       "protocol=https\nhost=github.com\n\n",
     ])
-      expect(runToken(req, `${TOKEN}\n`)).toMatchObject({ code: 0, out: "" });
+      assertParts(runToken(req, `${TOKEN}\n`), {
+        code: 0,
+        out: "",
+      });
     for (const bad of ["", "\n", "two words\n", "tab\there\n"])
-      expect(runToken(REQ, bad)).toMatchObject({ code: 0, out: "", err: "" });
-    expect(runToken(REQ, null)).toMatchObject({ code: 0, out: "", err: "" });
+      assertParts(runToken(REQ, bad), {
+        code: 0,
+        out: "",
+        err: "",
+      });
+    assertParts(runToken(REQ, null), {
+      code: 0,
+      out: "",
+      err: "",
+    });
   });
 
   it("is what git itself reads: `git credential fill` gets the token through credential.helper", () => {
@@ -198,8 +214,11 @@ describe("factory-git-credential: the host's token (no gateway)", () => {
         },
       },
     );
-    expect(filled.status).toBe(0);
-    expect(filled.stdout).toContain("username=x-access-token\n");
-    expect(filled.stdout).toContain(`password=${TOKEN}\n`);
+    assert.equal(filled.status, 0);
+    assert.ok(
+      filled.stdout.includes("username=x-access-token\n"),
+      filled.stdout,
+    );
+    assert.ok(filled.stdout.includes(`password=${TOKEN}\n`), filled.stdout);
   });
 });

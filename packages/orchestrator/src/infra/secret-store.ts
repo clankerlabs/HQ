@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import type { StateObjects } from "../providers/state/objects.js";
+import type { StateObjects } from "../providers/state/objects.ts";
 
 /**
  * The stored secret values, beside the state and in the owner's own home: one object per stage,

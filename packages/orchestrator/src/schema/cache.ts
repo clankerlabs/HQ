@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RelativePath } from "./safe.js";
+import { RelativePath } from "./safe.ts";
 
 /**
  * `cache` — the package managers whose download cache a pod member keeps on a CACHE VOLUME:

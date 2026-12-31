@@ -1,10 +1,10 @@
-import type { HostSpec } from "../schema/host.js";
-import { secretName } from "../schema/refs.js";
-import { machineProvider } from "./machine/index.js";
-import { ingressProvider } from "./ingress/index.js";
-import { dnsProvider } from "./dns/index.js";
-import { resourcesProgramEnv } from "./resources/index.js";
-import { RESOURCE_CLOUDFLARE_TOKEN } from "./dns/resource-token.js";
+import type { HostSpec } from "../schema/host.ts";
+import { secretName } from "../schema/refs.ts";
+import { machineProvider } from "./machine/index.ts";
+import { ingressProvider } from "./ingress/index.ts";
+import { dnsProvider } from "./dns/index.ts";
+import { resourcesProgramEnv } from "./resources/index.ts";
+import { RESOURCE_CLOUDFLARE_TOKEN } from "./dns/resource-token.ts";
 
 /**
  * THE PROGRAM'S ENVIRONMENT: what the host program's cloud providers

@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ResolvedManifest } from "../../src/schema/resolved.js";
-import { containerConfig } from "../helpers/container-config.js";
+import type { ResolvedManifest } from "../../src/schema/resolved.ts";
+import { containerConfig } from "../helpers/container-config.ts";
 
 /**
  * `hooks.env` in `images/entrypoint.sh`, in the style
@@ -19,13 +21,14 @@ import { containerConfig } from "../helpers/container-config.js";
  * untouched; its `as_user` shim replaces the function wholesale, so this
  * file is where the real one is exercised.
  */
-const ROOT = path.resolve(__dirname, "..", "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..", "..");
 const ENTRYPOINT = path.join(ROOT, "images", "entrypoint.sh");
 
 const haveJq = spawnSync("jq", ["--version"]).status === 0;
 const bashIt = haveJq ? it : it.skip;
 
-import { SUDO_SHIM } from "../helpers/sudo-shim.js";
+import { SUDO_SHIM } from "../helpers/sudo-shim.ts";
+import { tempDir } from "@clankerlabs/common/testing";
 
 async function resolved(
   hooksEnv: string[] | undefined,
@@ -34,7 +37,7 @@ async function resolved(
   m.access.tailscale!.hostname = "dev-alice";
   m.coordination!.actorLabel = "dev-alice";
   if (hooksEnv !== undefined) m.hooks.env = hooksEnv;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "factory-hooks-env-"));
+  const dir = tempDir("factory-hooks-env-");
   const manifest = path.join(dir, "manifest.json");
   fs.writeFileSync(manifest, JSON.stringify(m, null, 2));
   const repo = path.join(dir, "repo");
@@ -86,31 +89,34 @@ describe("images/entrypoint.sh: hooks.env allow-list", () => {
       src.indexOf("as_user() {"),
       src.indexOf("\n}", src.indexOf("as_user() {")),
     );
-    expect(fn).toContain('names="$(factory_hook_env_names)"');
-    expect(fn).toContain('keep=("--preserve-env=$names")');
-    expect(fn).toMatch(
-      /sudo "\$\{keep\[@\]\}" -u "\$CFG_REPO_USER" -H bash -c/,
-    );
-    expect(src).toContain(
-      'jq -r \'.hooks.env // [] | join(",")\' "$FACTORY_MANIFEST"',
+    assert.ok(fn.includes('names="$(factory_hook_env_names)"'), fn);
+    assert.ok(fn.includes('keep=("--preserve-env=$names")'), fn);
+    assert.match(fn, /sudo "\$\{keep\[@\]\}" -u "\$CFG_REPO_USER" -H bash -c/);
+    assert.ok(
+      src.includes(
+        'jq -r \'.hooks.env // [] | join(",")\' "$FACTORY_MANIFEST"',
+      ),
+      src,
     );
     // The names are passed BY NAME; no value is ever spliced into the command line.
-    expect(fn).not.toMatch(/\$\{!/);
+    assert.doesNotMatch(fn, /\$\{!/);
   });
 
   bashIt(
     "a hook sees FACTORY_BROKER_SECRET iff hooks.env lists it, never TAILSCALE_AUTH_KEY, and always the env file",
     async () => {
       const listed = runHook(await resolved(["FACTORY_BROKER_SECRET"]), PROBE);
-      expect(listed.err).toBe("");
-      expect(listed.code).toBe(0);
-      expect(listed.out.trim()).toMatch(
+      assert.equal(listed.err, "");
+      assert.equal(listed.code, 0);
+      assert.match(
+        listed.out.trim(),
         /^FACTORY_BROKER_SECRET=ghp-secret TAILSCALE_AUTH_KEY=unset FROM_FILE=yes PWD=.*\/repo$/,
       );
 
       const empty = runHook(await resolved([]), PROBE);
-      expect(empty.code).toBe(0);
-      expect(empty.out.trim()).toMatch(
+      assert.equal(empty.code, 0);
+      assert.match(
+        empty.out.trim(),
         /^FACTORY_BROKER_SECRET=unset TAILSCALE_AUTH_KEY=unset FROM_FILE=yes/,
       );
 
@@ -120,8 +126,9 @@ describe("images/entrypoint.sh: hooks.env allow-list", () => {
       delete raw.hooks.env;
       fs.writeFileSync(files.manifest, JSON.stringify(raw));
       const absent = runHook(files, PROBE);
-      expect(absent.code).toBe(0);
-      expect(absent.out.trim()).toMatch(
+      assert.equal(absent.code, 0);
+      assert.match(
+        absent.out.trim(),
         /^FACTORY_BROKER_SECRET=unset TAILSCALE_AUTH_KEY=unset FROM_FILE=yes/,
       );
     },
@@ -134,14 +141,15 @@ describe("images/entrypoint.sh: hooks.env allow-list", () => {
         await resolved(["FACTORY_BROKER_SECRET", "TAILSCALE_AUTH_KEY"]),
         PROBE,
       );
-      expect(both.out.trim()).toMatch(
+      assert.match(
+        both.out.trim(),
         /^FACTORY_BROKER_SECRET=ghp-secret TAILSCALE_AUTH_KEY=tskey-secret FROM_FILE=yes/,
       );
       const failing = runHook(
         await resolved(["FACTORY_BROKER_SECRET"]),
         "exit 7",
       );
-      expect(failing.code).toBe(7);
+      assert.equal(failing.code, 7);
     },
   );
 
@@ -151,7 +159,7 @@ describe("images/entrypoint.sh: hooks.env allow-list", () => {
       const probe =
         'echo "ID=${FACTORY_BROKER_ACCESS_ID:-unset} SECRET=${FACTORY_BROKER_ACCESS_SECRET:-unset}"';
       const none = runHook(await resolved([]), probe);
-      expect(none.out.trim()).toBe("ID=unset SECRET=unset");
+      assert.equal(none.out.trim(), "ID=unset SECRET=unset");
       const listed = runHook(
         await resolved([
           "FACTORY_BROKER_ACCESS_ID",
@@ -159,7 +167,7 @@ describe("images/entrypoint.sh: hooks.env allow-list", () => {
         ]),
         probe,
       );
-      expect(listed.out.trim()).toBe("ID=access-id SECRET=access-secret");
+      assert.equal(listed.out.trim(), "ID=access-id SECRET=access-secret");
     },
   );
 });

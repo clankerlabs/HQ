@@ -1,21 +1,23 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 
 /**
  * What a client attached to a pod's tmux sees of the chat agents' status records, with a real tmux
  * server and the pod's own scripts (factory-start, factory-status-resend). The rig is
- * packages/orchestrator/scripts/check-chat-status.mjs, which the base-image job of the CI workflow
+ * packages/orchestrator/scripts/check-chat-status.ts, which the base-image job of the CI workflow
  * also runs against the built image's tmux; this runs it against the tmux of the machine and
  * pins every check by name. Where tmux (3.3 or later), script, jq or flock is missing the run is
  * skipped and says so.
  */
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const RIG = path.join(
   ROOT,
   "packages",
   "orchestrator",
   "scripts",
-  "check-chat-status.mjs",
+  "check-chat-status.ts",
 );
 
 type Report = {
@@ -79,16 +81,23 @@ const EXPECTED = [
       );
       if (noReport)
         throw new Error(`the rig printed no report: ${noReport.detail}`);
-      expect((report.checks ?? []).map((c) => c.name)).toEqual(EXPECTED);
+      assert.deepEqual(
+        (report.checks ?? []).map((c) => c.name),
+        EXPECTED,
+      );
     });
 
-    it.each(EXPECTED)("%s", (name) => {
-      const check = report.checks?.find((c) => c.name === name);
-      expect({ name, ok: check?.ok, detail: check?.detail }).toEqual({
-        name,
-        ok: true,
-        detail: undefined,
+    for (const name of EXPECTED)
+      it(`${name}`, () => {
+        const check = report.checks?.find((c) => c.name === name);
+        assert.deepEqual(
+          { name, ok: check?.ok, detail: check?.detail },
+          {
+            name,
+            ok: true,
+            detail: undefined,
+          },
+        );
       });
-    });
   },
 );

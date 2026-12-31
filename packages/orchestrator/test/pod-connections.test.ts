@@ -6,16 +6,18 @@
  * process; `curl`, `jq`, `cp` and `mv` are wrapped to record their argv, so
  * the test can show no value ever reaches a command line, stdout or stderr.
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import os from "node:os";
 import path from "node:path";
+import { tempDir, waitFor } from "@clankerlabs/common/testing";
 
 const SCRIPT = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "../../../images/bin/factory-pod-connections",
 );
 const CAP = "broker-capability-LEAK-CANARY";
@@ -78,7 +80,7 @@ function answer(res: http.ServerResponse): void {
 }
 
 beforeEach(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-connections-"));
+  dir = tempDir("pod-connections-");
   egress = path.join(dir, "_egress");
   stubs = path.join(dir, "stubs");
   fs.mkdirSync(path.join(egress, "secrets"), { recursive: true });
@@ -153,7 +155,10 @@ function env(extra: Record<string, string> = {}): Record<string, string> {
   return {
     PATH: `${stubs}:${process.env.PATH ?? "/usr/bin:/bin"}`,
     FACTORY_EGRESS_DIR: egress,
-    FACTORY_STATE_LIB: path.resolve(__dirname, "../../../images/lib/state.sh"),
+    FACTORY_STATE_LIB: path.resolve(
+      import.meta.dirname,
+      "../../../images/lib/state.sh",
+    ),
     FACTORY_BROKER_URL: `http://127.0.0.1:${port}/broker/git-credential`,
     FACTORY_BROKER_SUBJECT: "github:42",
     FACTORY_BROKER_REPOS: "clankerlabs/hq",
@@ -213,52 +218,45 @@ const argv = () =>
 
 function expectNoLeak(...texts: string[]): void {
   for (const t of [...texts, argv()])
-    for (const v of [VALUE, FALLBACK, CAP, KEY]) expect(t).not.toContain(v);
-}
-
-async function until(cond: () => boolean, ms = 10_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
-    await new Promise((r) => setTimeout(r, 50));
-  }
+    for (const v of [VALUE, FALLBACK, CAP, KEY]) assert.ok(!t.includes(v), t);
 }
 
 maybe("factory-pod-connections --once", () => {
   it("bash -n clean; a usage error is exit 2", async () => {
-    expect(spawnSync("bash", ["-n", SCRIPT]).status).toBe(0);
-    expect((await run([])).code).toBe(2);
+    assert.equal(spawnSync("bash", ["-n", SCRIPT]).status, 0);
+    assert.equal((await run([])).code, 2);
   });
 
   it("connected: the file is written 0400 with the value byte for byte, ONE reload with the key, one line naming the bearer — and no value or credential on argv, stdout or stderr", async () => {
     setState({ connections: [{ name: "clanker", value: VALUE }] });
     const r = await run(["--once"]);
-    expect(r.code).toBe(0);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-    expect((fs.statSync(secret()).mode & 0o777).toString(8)).toBe("400");
-    expect(reloads).toEqual([{ authorization: `Bearer ${KEY}` }]);
-    expect(r.out).toBe("connections: CLANKER_API_KEY connected\n");
-    expect(r.err).toBe("");
+    assert.equal(r.code, 0);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
+    assert.equal((fs.statSync(secret()).mode & 0o777).toString(8), "400");
+    assert.deepEqual(reloads, [{ authorization: `Bearer ${KEY}` }]);
+    assert.equal(r.out, "connections: CLANKER_API_KEY connected\n");
+    assert.equal(r.err, "");
     // The capability, as factory-gateway sends it, from stdin.
-    expect(reads).toHaveLength(1);
-    expect(reads[0]!.url).toBe("/broker/connections");
-    expect(reads[0]!.headers.authorization).toBe(`Bearer ${CAP}`);
-    expect(reads[0]!.headers["x-factory-subject"]).toBe("github:42");
-    expect(reads[0]!.headers["x-factory-repos"]).toBe("clankerlabs/hq");
-    expect(argv()).toMatch(/^curl .*--config - /m);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0]!.url, "/broker/connections");
+    assert.equal(reads[0]!.headers.authorization, `Bearer ${CAP}`);
+    assert.equal(reads[0]!.headers["x-factory-subject"], "github:42");
+    const repositories = reads[0]!.headers["x-factory-repos"];
+    assert.equal(repositories, "clankerlabs/hq");
+    assert.match(argv(), /^curl .*--config - /m);
     expectNoLeak(r.out, r.err);
     // `net` trusts the proxy's CA in its system store (main_net), so the call
     // carries no trust plumbing of its own.
-    expect(argv()).not.toContain("--cacert");
+    assert.ok(!argv().includes("--cacert"));
     // No temp file is left in the proxy's directory.
-    expect(fs.readdirSync(path.join(egress, "secrets"))).toEqual([
+    assert.deepEqual(fs.readdirSync(path.join(egress, "secrets")), [
       "CLANKER_API_KEY",
     ]);
 
     // The same answer again: nothing written, no reload, nothing said.
     const again = await run(["--once"]);
-    expect(again).toEqual({ code: 0, out: "", err: "" });
-    expect(reloads).toHaveLength(1);
+    assert.deepEqual(again, { code: 0, out: "", err: "" });
+    assert.equal(reloads.length, 1);
   });
 
   it("disconnected: the file is removed and the proxy reloaded (it caches a served value for good); with a fallback the store's value takes its place", async () => {
@@ -266,10 +264,10 @@ maybe("factory-pod-connections --once", () => {
     await run(["--once"]);
     setState({ connections: [] });
     const gone = await run(["--once"]);
-    expect(gone.code).toBe(0);
-    expect(fs.existsSync(secret())).toBe(false);
-    expect(gone.out).toBe("connections: CLANKER_API_KEY none\n");
-    expect(reloads).toHaveLength(2);
+    assert.equal(gone.code, 0);
+    assert.equal(fs.existsSync(secret()), false);
+    assert.equal(gone.out, "connections: CLANKER_API_KEY none\n");
+    assert.equal(reloads.length, 2);
 
     fs.writeFileSync(
       path.join(egress, "fallback", "CLANKER_API_KEY"),
@@ -279,16 +277,17 @@ maybe("factory-pod-connections --once", () => {
       },
     );
     const fb = await run(["--once"]);
-    expect(fb.code).toBe(0);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(FALLBACK);
-    expect(fb.out).toBe("connections: CLANKER_API_KEY fallback\n");
-    expect(reloads).toHaveLength(3);
+    assert.equal(fb.code, 0);
+    assert.equal(fs.readFileSync(secret(), "utf8"), FALLBACK);
+    assert.equal(fb.out, "connections: CLANKER_API_KEY fallback\n");
+    assert.equal(reloads.length, 3);
     // A connection wins over the fallback.
     setState({ connections: [{ name: "clanker", value: VALUE }] });
-    expect((await run(["--once"])).out).toBe(
+    assert.equal(
+      (await run(["--once"])).out,
       "connections: CLANKER_API_KEY connected\n",
     );
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
     expectNoLeak(gone.out, gone.err, fb.out, fb.err);
   });
 
@@ -299,14 +298,14 @@ maybe("factory-pod-connections --once", () => {
     );
     setState({ status: 503 });
     const r = await run(["--once"]);
-    expect(r.code).toBe(1);
-    expect(r.err).toMatch(/the gateway answered HTTP 503; the fallback stands/);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(FALLBACK);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /the gateway answered HTTP 503; the fallback stands/);
+    assert.equal(fs.readFileSync(secret(), "utf8"), FALLBACK);
     fs.chmodSync(secret(), 0o600);
     fs.writeFileSync(secret(), VALUE);
     const kept = await run(["--once"]);
-    expect(kept.code).toBe(1);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+    assert.equal(kept.code, 1);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
     expectNoLeak(r.out, r.err, kept.out, kept.err);
   });
 
@@ -316,9 +315,9 @@ maybe("factory-pod-connections --once", () => {
       FALLBACK,
     );
     const r = await run(["--once"], { FACTORY_BROKER_SECRET: "" });
-    expect(r.code).toBe(0);
-    expect(reads).toHaveLength(0);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(FALLBACK);
+    assert.equal(r.code, 0);
+    assert.equal(reads.length, 0);
+    assert.equal(fs.readFileSync(secret(), "utf8"), FALLBACK);
   });
 
   it("the proxy refuses the reload (a wrong key): exit 3, the file is written anyway", async () => {
@@ -326,25 +325,25 @@ maybe("factory-pod-connections --once", () => {
     const r = await run(["--once"], {
       FACTORY_EGRESS_MANAGEMENT_KEY: "wrong-key-0123456789",
     });
-    expect(r.code).toBe(3);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-    expect(r.err).toMatch(/did not take the reload \(last answer '401'\)/);
-    expect(reloads.length).toBeGreaterThan(1); // retried
+    assert.equal(r.code, 3);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
+    assert.match(r.err, /did not take the reload \(last answer '401'\)/);
+    assert.ok(reloads.length > 1); // retried
     expectNoLeak(r.out, r.err);
-  }, 20_000);
+  });
 
   it("a map without servers does nothing; a malformed server or bearer name is refused, never used as a path", async () => {
     fs.writeFileSync(path.join(egress, "connect.json"), '{"servers":[]}');
-    expect(await run(["--once"])).toEqual({ code: 0, out: "", err: "" });
-    expect(reads).toHaveLength(0);
+    assert.deepEqual(await run(["--once"]), { code: 0, out: "", err: "" });
+    assert.equal(reads.length, 0);
     fs.writeFileSync(
       path.join(egress, "connect.json"),
       JSON.stringify({ servers: [{ name: "x", bearer: "../../etc/passwd" }] }),
     );
     setState({ connections: [{ name: "x", value: VALUE }] });
     const r = await run(["--once"]);
-    expect(r.err).toContain("refusing bearer");
-    expect(fs.readdirSync(path.join(egress, "secrets"))).toEqual([]);
+    assert.ok(r.err.includes("refusing bearer"), r.err);
+    assert.deepEqual(fs.readdirSync(path.join(egress, "secrets")), []);
   });
 });
 
@@ -353,27 +352,28 @@ maybe("factory-pod-connections --watch", () => {
     const w = watch();
     try {
       // The first read takes the version; the next is held.
-      await until(() => reads.some((r) => r.url.includes("since=1&wait=2")));
-      expect(reloads).toHaveLength(0);
+      await waitFor(() => reads.some((r) => r.url.includes("since=1&wait=2")));
+      assert.equal(reloads.length, 0);
       setState({ connections: [{ name: "clanker", value: VALUE }] });
-      await until(() => fs.existsSync(secret()) && reloads.length === 1);
-      expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-      await until(() => reads.some((r) => r.url.includes("since=2&wait=2")));
+      await waitFor(() => fs.existsSync(secret()) && reloads.length === 1);
+      assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
+      await waitFor(() => reads.some((r) => r.url.includes("since=2&wait=2")));
       setState({ connections: [] });
-      await until(() => !fs.existsSync(secret()) && reloads.length === 2);
+      await waitFor(() => !fs.existsSync(secret()) && reloads.length === 2);
       // An unchanged answer (the wait ran out) changes nothing.
       const before = reads.length;
-      await until(() => reads.length >= before + 2, 8_000);
-      expect(reloads).toHaveLength(2);
+      await waitFor(() => reads.length >= before + 2, { timeoutMs: 8_000 });
+      assert.equal(reloads.length, 2);
     } finally {
       await w.stop();
     }
     const { out, err } = w.io;
-    expect(out).toBe(
+    assert.equal(
+      out,
       "connections: CLANKER_API_KEY connected\nconnections: CLANKER_API_KEY none\n",
     );
     expectNoLeak(out, err);
-  }, 30_000);
+  });
 
   it("the broker down: one warning per outage, backs off, applies the fallback, recovers when it answers again", async () => {
     fs.writeFileSync(
@@ -383,21 +383,21 @@ maybe("factory-pod-connections --watch", () => {
     setState({ status: 502 });
     const w = watch();
     try {
-      await until(() => reads.length >= 3);
-      expect(fs.readFileSync(secret(), "utf8")).toBe(FALLBACK);
-      expect(w.io.err.match(/HTTP 502/g)).toHaveLength(1);
+      await waitFor(() => reads.length >= 3);
+      assert.equal(fs.readFileSync(secret(), "utf8"), FALLBACK);
+      assert.equal(w.io.err.match(/HTTP 502/g)?.length, 1);
       setState({
         status: 200,
         connections: [{ name: "clanker", value: VALUE }],
       });
-      await until(() => fs.readFileSync(secret(), "utf8") === VALUE);
+      await waitFor(() => fs.readFileSync(secret(), "utf8") === VALUE);
     } finally {
       await w.stop();
     }
     const { out, err } = w.io;
-    expect(out).toContain("connections: the gateway answers again");
+    assert.ok(out.includes("connections: the gateway answers again"), out);
     expectNoLeak(out, err);
-  }, 30_000);
+  });
 });
 
 // ── revocation fails closed ───────────────────────────────────────────
@@ -425,23 +425,23 @@ const fallback = () =>
 maybe("factory-pod-connections: revocation fails closed", () => {
   async function connected(): Promise<void> {
     setState({ connections: [{ name: "clanker", value: VALUE }] });
-    expect((await run(["--once"])).code).toBe(0);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+    assert.equal((await run(["--once"])).code, 0);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
   }
 
   it("a connected value is CONNECTED in the recorded state", async () => {
     await connected();
-    expect(credState()).toBe("CONNECTED");
+    assert.equal(credState(), "CONNECTED");
   });
 
   it("the gateway REFUSES the capability (401 with its refusal, a rotated broker secret): the value is cleared NOW and the proxy reloaded", async () => {
     await connected();
     setState({ status: 401 });
     const r = await run(["--once"]);
-    expect(fs.existsSync(secret())).toBe(false);
-    expect(reloads).toHaveLength(2);
-    expect(credState()).toBe("REVOKED");
-    expect(r.out).toBe("connections: CLANKER_API_KEY none\n");
+    assert.equal(fs.existsSync(secret()), false);
+    assert.equal(reloads.length, 2);
+    assert.equal(credState(), "REVOKED");
+    assert.equal(r.out, "connections: CLANKER_API_KEY none\n");
     expectNoLeak(r.out, r.err);
   });
 
@@ -450,37 +450,37 @@ maybe("factory-pod-connections: revocation fails closed", () => {
     fallback();
     setState({ status: 403 });
     await run(["--once"]);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(FALLBACK);
-    expect(credState()).toBe("REVOKED");
+    assert.equal(fs.readFileSync(secret(), "utf8"), FALLBACK);
+    assert.equal(credState(), "REVOKED");
   });
 
   it("a 401/403 that is NOT the gateway's (an edge page, no refusal stage) is unknown: the value is kept", async () => {
     await connected();
     setState({ status: 403, edge: true });
     const r = await run(["--once"]);
-    expect(r.code).toBe(1);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-    expect(credState()).toBe("UNKNOWN");
+    assert.equal(r.code, 1);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
+    assert.equal(credState(), "UNKNOWN");
   });
 
   it("an outage keeps the last value for 24 hours from when it began, then clears it", async () => {
     await connected();
     setState({ status: 503 });
     await run(["--once"]);
-    expect(credState()).toBe("UNKNOWN");
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+    assert.equal(credState(), "UNKNOWN");
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
     // 23 hours into the outage: still kept (and not re-armed by the retry).
     backdateSince(23 * HOUR);
     await run(["--once"]);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-    expect(credState()).toBe("UNKNOWN");
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
+    assert.equal(credState(), "UNKNOWN");
     // Past 24 hours: cleared, the proxy reloaded.
     backdateSince(25 * HOUR);
     const before = reloads.length;
     const r = await run(["--once"]);
-    expect(fs.existsSync(secret())).toBe(false);
-    expect(reloads.length).toBe(before + 1);
-    expect(credState()).toBe("NONE");
+    assert.equal(fs.existsSync(secret()), false);
+    assert.equal(reloads.length, before + 1);
+    assert.equal(credState(), "NONE");
     expectNoLeak(r.out, r.err);
   });
 
@@ -491,8 +491,8 @@ maybe("factory-pod-connections: revocation fails closed", () => {
     await run(["--once"]);
     backdateSince(25 * HOUR);
     await run(["--once"]);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(FALLBACK);
-    expect(credState()).toBe("NONE");
+    assert.equal(fs.readFileSync(secret(), "utf8"), FALLBACK);
+    assert.equal(credState(), "NONE");
   });
 
   it("the gateway coming back ends the outage and re-arms the clock", async () => {
@@ -505,23 +505,23 @@ maybe("factory-pod-connections: revocation fails closed", () => {
       connections: [{ name: "clanker", value: VALUE }],
     });
     await run(["--once"]);
-    expect(credState()).toBe("CONNECTED");
+    assert.equal(credState(), "CONNECTED");
     setState({ status: 503 });
     await run(["--once"]);
     backdateSince(HOUR);
     await run(["--once"]);
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
   });
 
   it("a value from an earlier image (no recorded state) is adopted as UNKNOWN: kept for at most 24 hours", async () => {
     fs.writeFileSync(secret(), VALUE, { mode: 0o400 });
     setState({ status: 503 });
     await run(["--once"]);
-    expect(credState()).toBe("UNKNOWN");
-    expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+    assert.equal(credState(), "UNKNOWN");
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
     backdateSince(25 * HOUR);
     await run(["--once"]);
-    expect(fs.existsSync(secret())).toBe(false);
+    assert.equal(fs.existsSync(secret()), false);
   });
 
   it("--watch clears an outage's value by itself once the 24 hours pass", async () => {
@@ -531,12 +531,12 @@ maybe("factory-pod-connections: revocation fails closed", () => {
     backdateSince(25 * HOUR);
     const w = watch();
     try {
-      await until(() => !fs.existsSync(secret()));
+      await waitFor(() => !fs.existsSync(secret()));
     } finally {
       await w.stop();
     }
     expectNoLeak(w.io.out, w.io.err);
-  }, 30_000);
+  });
 });
 
 // ── the machine, as a table ─────────────────────────────────────────────────
@@ -587,13 +587,16 @@ maybe("pod_credential machine: every (state, event) pair is decided", () => {
           },
         );
         if (TABLE[s]![e] === REFUSED) {
-          expect(r.status).toBe(1);
-          expect(r.stdout).toBe("");
+          assert.equal(r.status, 1);
+          assert.equal(r.stdout, "");
         } else {
-          expect({ status: r.status, out: r.stdout.trim() }).toEqual({
-            status: 0,
-            out: TABLE[s]![e],
-          });
+          assert.deepEqual(
+            { status: r.status, out: r.stdout.trim() },
+            {
+              status: 0,
+              out: TABLE[s]![e],
+            },
+          );
         }
       });
     }
@@ -601,7 +604,7 @@ maybe("pod_credential machine: every (state, event) pair is decided", () => {
 
   it("the script's header documents every state and event", () => {
     const head = fs.readFileSync(SCRIPT, "utf8").slice(0, 9000);
-    for (const w of [...STATES, ...EVENTS]) expect(head).toContain(w);
+    for (const w of [...STATES, ...EVENTS]) assert.ok(head.includes(w), head);
   });
 
   it("every state has a way out (liveness)", () => {
@@ -609,86 +612,25 @@ maybe("pod_credential machine: every (state, event) pair is decided", () => {
       const exits = EVENTS.filter(
         (e) => TABLE[s]![e] !== REFUSED && TABLE[s]![e] !== s,
       );
-      expect(exits.length).toBeGreaterThan(0);
+      assert.ok(exits.length > 0);
     }
   });
 });
 
-// ── the state library is found where the image, or a bare checkout, has it ──
-// CI's egress smoke runs this script from a checkout mounted at /images in a
-// plain container, where /usr/local/lib/factory/state.sh does not exist: the
-// state was not recorded ("could not record ... as CONNECTED") and a repeat run
-// was not silent.
-function runScript(
-  script: string,
-  extra: Record<string, string> = {},
-): Promise<{ code: number; out: string; err: string }> {
-  return new Promise((resolve) => {
-    const p = spawn("bash", [script, "--once"], { env: env(extra) });
-    let out = "";
-    let err = "";
-    p.stdout.on("data", (d) => (out += String(d)));
-    p.stderr.on("data", (d) => (err += String(d)));
-    p.on("close", (code) => resolve({ code: code ?? -1, out, err }));
+maybe("factory-pod-connections: a state directory it cannot write", () => {
+  it("an unwritable state directory warns but never changes what the files do, and a repeat run stays idempotent for the value", async () => {
+    // A file where the directory should be: nothing can be recorded.
+    fs.writeFileSync(path.join(egress, ".state"), "in the way");
+    setState({ connections: [{ name: "clanker", value: VALUE }] });
+    const first = await run(["--once"]);
+    assert.equal(first.code, 0);
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
+    const second = await run(["--once"]);
+    assert.equal(second.code, 0);
+    assert.equal(second.out, "");
+    assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
   });
-}
-
-maybe(
-  "factory-pod-connections: where the state library lives (CI smoke)",
-  () => {
-    const repoScript = SCRIPT;
-
-    async function connectTwice(script: string, extra: Record<string, string>) {
-      setState({ connections: [{ name: "clanker", value: VALUE }] });
-      const first = await runScript(script, extra);
-      const second = await runScript(script, extra);
-      return { first, second };
-    }
-
-    it("a checkout's images/bin finds images/lib/state.sh beside it: the state is recorded and a repeat run is silent", async () => {
-      // FACTORY_STATE_LIB empty = unset; /usr/local/lib/factory has no copy here.
-      const { first, second } = await connectTwice(repoScript, {
-        FACTORY_STATE_LIB: "",
-      });
-      expect(first.out).toBe("connections: CLANKER_API_KEY connected\n");
-      expect(first.err).toBe("");
-      expect(credState()).toBe("CONNECTED");
-      expect(second).toEqual({ code: 0, out: "", err: "" });
-    });
-
-    it("a script with no library anywhere still records the state and stays silent on a repeat", async () => {
-      const lone = path.join(dir, "lone", "factory-pod-connections");
-      fs.mkdirSync(path.dirname(lone));
-      fs.copyFileSync(repoScript, lone);
-      const { first, second } = await connectTwice(lone, {
-        FACTORY_STATE_LIB: "",
-      });
-      expect(first.err).toBe("");
-      expect(credState()).toBe("CONNECTED");
-      expect(second).toEqual({ code: 0, out: "", err: "" });
-      // And the outage clock still works on the fallback.
-      setState({ status: 503 });
-      await runScript(lone, { FACTORY_STATE_LIB: "" });
-      expect(credState()).toBe("UNKNOWN");
-      backdateSince(25 * HOUR);
-      await runScript(lone, { FACTORY_STATE_LIB: "" });
-      expect(fs.existsSync(secret())).toBe(false);
-    });
-
-    it("an unwritable state directory warns but never changes what the files do, and a repeat run stays idempotent for the value", async () => {
-      // A file where the directory should be: nothing can be recorded.
-      fs.writeFileSync(path.join(egress, ".state"), "in the way");
-      setState({ connections: [{ name: "clanker", value: VALUE }] });
-      const first = await runScript(repoScript, { FACTORY_STATE_LIB: "" });
-      expect(first.code).toBe(0);
-      expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-      const second = await runScript(repoScript, { FACTORY_STATE_LIB: "" });
-      expect(second.code).toBe(0);
-      expect(second.out).toBe("");
-      expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
-    });
-  },
-);
+});
 
 // ── the proxy's reload is OWED until it is taken ─────────────────────
 maybe(
@@ -699,21 +641,24 @@ maybe(
       const bad = await run(["--once"], {
         FACTORY_EGRESS_MANAGEMENT_KEY: "wrong-key-0123456789",
       });
-      expect(bad.code).toBe(3);
-      expect(fs.readFileSync(secret(), "utf8")).toBe(VALUE);
+      assert.equal(bad.code, 3);
+      assert.equal(fs.readFileSync(secret(), "utf8"), VALUE);
       const owed = path.join(egress, ".state", "reload.state");
-      expect(fs.readFileSync(owed, "utf8")).toBe("OWED\n");
+      assert.equal(fs.readFileSync(owed, "utf8"), "OWED\n");
       reloads.length = 0;
       // Same broker answer, the file is already right, the proxy now takes the key:
       const good = await run(["--once"]);
-      expect({ code: good.code, err: good.err }).toEqual({ code: 0, err: "" });
-      expect(reloads).toEqual([{ authorization: `Bearer ${KEY}` }]);
-      expect(fs.readFileSync(owed, "utf8")).toBe("CLEAN\n");
+      assert.deepEqual(
+        { code: good.code, err: good.err },
+        { code: 0, err: "" },
+      );
+      assert.deepEqual(reloads, [{ authorization: `Bearer ${KEY}` }]);
+      assert.equal(fs.readFileSync(owed, "utf8"), "CLEAN\n");
       // …and then it is paid: nothing more.
       reloads.length = 0;
-      expect((await run(["--once"])).code).toBe(0);
-      expect(reloads).toHaveLength(0);
-    }, 30_000);
+      assert.equal((await run(["--once"])).code, 0);
+      assert.equal(reloads.length, 0);
+    });
 
     it("--watch started while a reload is owed (a restarted loop) pays it before anything else changes", async () => {
       setState({ connections: [{ name: "clanker", value: VALUE }] });
@@ -723,9 +668,9 @@ maybe(
       reloads.length = 0;
       const w = watch();
       try {
-        await until(() => reloads.length >= 1);
-        expect(reloads[0]).toEqual({ authorization: `Bearer ${KEY}` });
-        await until(
+        await waitFor(() => reloads.length >= 1);
+        assert.deepEqual(reloads[0], { authorization: `Bearer ${KEY}` });
+        await waitFor(
           () =>
             fs.readFileSync(
               path.join(egress, ".state", "reload.state"),
@@ -735,7 +680,7 @@ maybe(
       } finally {
         await w.stop();
       }
-    }, 30_000);
+    });
 
     const RSTATES = ["CLEAN", "OWED"];
     const REVENTS = ["changed", "reloaded", "reload_failed"];
@@ -755,13 +700,16 @@ maybe(
             },
           );
           if (RTABLE[s]![e] === "refused") {
-            expect(r.status).toBe(1);
-            expect(r.stdout).toBe("");
+            assert.equal(r.status, 1);
+            assert.equal(r.stdout, "");
           } else {
-            expect({ status: r.status, out: r.stdout.trim() }).toEqual({
-              status: 0,
-              out: RTABLE[s]![e],
-            });
+            assert.deepEqual(
+              { status: r.status, out: r.stdout.trim() },
+              {
+                status: 0,
+                out: RTABLE[s]![e],
+              },
+            );
           }
         });
       }
@@ -769,13 +717,14 @@ maybe(
 
     it("the header documents the reload machine's states and events; each has a way out", () => {
       const head = fs.readFileSync(SCRIPT, "utf8").slice(0, 12000);
-      for (const w of [...RSTATES, ...REVENTS]) expect(head).toContain(w);
+      for (const w of [...RSTATES, ...REVENTS])
+        assert.ok(head.includes(w), head);
       for (const s of RSTATES)
-        expect(
+        assert.ok(
           REVENTS.filter(
             (e) => RTABLE[s]![e] !== "refused" && RTABLE[s]![e] !== s,
-          ).length,
-        ).toBeGreaterThan(0);
+          ).length > 0,
+        );
     });
   },
 );

@@ -4,10 +4,11 @@
 //
 // `shared` runs for everyone and is a manager's; otherwise it is the person's own. `waiting` is the run that asks them
 // something.
+import { isObject } from "@clankerlabs/common/core/values";
 import { authStore } from "../auth/client.ts";
 import { clean } from "../shared/fields.ts";
 import { fail } from "../shared/http.ts";
-import { at, isObject, type JsonObject } from "../shared/json.ts";
+import { at, type JsonObject } from "../shared/json.ts";
 import { isHosted } from "../tools/settings.ts";
 import {
   type Asked,

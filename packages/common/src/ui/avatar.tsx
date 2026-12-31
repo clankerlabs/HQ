@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { Avatar as AvatarPrimitive } from "radix-ui";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 // A framed picture or initials; the theme's `--radius-control` rounds the frame.
 function Avatar({

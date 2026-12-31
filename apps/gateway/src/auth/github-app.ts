@@ -13,10 +13,10 @@
 // minutes before they expire. GitHub hands out the key as PKCS#1, which
 // WebCrypto does not import, so it is wrapped into PKCS#8 first.
 
-import type { Settings } from "../env.ts";
+import { messageOf } from "@clankerlabs/common/core/values";
+import type { Settings } from "../shared/env.ts";
 import { base64url, concat, unbase64, utf8 } from "../shared/encoding.ts";
 import { isRepo } from "../shared/gate.ts";
-import { messageOf } from "../shared/http.ts";
 import { at, readJson, string } from "../shared/json.ts";
 
 type Permissions = Readonly<Record<string, "read" | "write">>;

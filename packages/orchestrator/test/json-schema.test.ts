@@ -1,19 +1,22 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertParts } from "@clankerlabs/common/testing";
 import {
   fleetJsonSchema,
   fleetJsonSchemaText,
   FLEET_SCHEMA_ID,
   GENERATED_SCHEMAS,
   customizationsJsonSchemaText,
-} from "../src/json-schema.js";
-import { CUSTOMIZATIONS_SCHEMA_ID } from "../src/schema/customizations.js";
+} from "../src/schema/json-schema.ts";
+import { CUSTOMIZATIONS_SCHEMA_ID } from "../src/schema/customizations.ts";
 
 /**
  * Generated schemas stay byte-identical to their zod source definitions.
  */
 const COMMITTED = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "..",
   "..",
   "..",
@@ -28,22 +31,24 @@ describe("schemas/factory-fleet.v1.json", () => {
   );
 
   it("is byte-identical to a fresh generation, and gen-schema knows both files", () => {
-    expect(fs.existsSync(COMMITTED_FLEET)).toBe(true);
-    expect(fs.readFileSync(COMMITTED_FLEET, "utf8")).toBe(
+    assert.equal(fs.existsSync(COMMITTED_FLEET), true);
+    assert.equal(
+      fs.readFileSync(COMMITTED_FLEET, "utf8"),
       fleetJsonSchemaText(),
     );
-    expect(Object.keys(GENERATED_SCHEMAS).sort()).toEqual([
+    assert.deepEqual(Object.keys(GENERATED_SCHEMAS).sort(), [
       "devcontainer-customizations.v1.json",
       "factory-fleet-list.v1.json",
       "factory-fleet.v1.json",
     ]);
     // The contract of `fleet list --json` is pinned the same way: a change to it is a change here.
-    expect(
+    assert.equal(
       fs.readFileSync(
         path.join(path.dirname(COMMITTED), "factory-fleet-list.v1.json"),
         "utf8",
       ),
-    ).toBe(GENERATED_SCHEMAS["factory-fleet-list.v1.json"]!());
+      GENERATED_SCHEMAS["factory-fleet-list.v1.json"]!(),
+    );
   });
 
   it("is a closed draft 2020-12 object with its own $id, requiring version, host and repos", () => {
@@ -55,15 +60,15 @@ describe("schemas/factory-fleet.v1.json", () => {
       required: string[];
       properties: Record<string, unknown>;
     };
-    expect(s.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-    expect(s.$id).toBe(FLEET_SCHEMA_ID);
-    expect(s.type).toBe("object");
-    expect(s.additionalProperties).toBe(false);
+    assert.equal(s.$schema, "https://json-schema.org/draft/2020-12/schema");
+    assert.equal(s.$id, FLEET_SCHEMA_ID);
+    assert.equal(s.type, "object");
+    assert.equal(s.additionalProperties, false);
     // `host` or `hosts` (with `place`): exactly one, checked by the zod refinement, not the schema.
-    expect(s.required.sort()).toEqual(["version"]);
+    assert.deepEqual(s.required.sort(), ["version"]);
     // `pod` is optional at the top: absent, the fleet keeps the
     // single-container shape. `agents` likewise: absent, no verb changes.
-    expect(Object.keys(s.properties).sort()).toEqual([
+    assert.deepEqual(Object.keys(s.properties).sort(), [
       "agentFiles",
       "agents",
       "discover",
@@ -96,18 +101,18 @@ describe("schemas/factory-fleet.v1.json", () => {
         };
       };
     };
-    expect(s.properties.version.const).toBe(1);
-    expect(s.properties.host.anyOf.map((a) => a.type)).toEqual([
-      "string",
-      "object",
-    ]);
-    expect(s.properties.repos.items.required.sort()).toEqual([
+    assert.equal(s.properties.version.const, 1);
+    assert.deepEqual(
+      s.properties.host.anyOf.map((a) => a.type),
+      ["string", "object"],
+    );
+    assert.deepEqual(s.properties.repos.items.required.sort(), [
       "access",
       "ref",
       "url",
     ]);
-    expect(s.properties.repos.items.additionalProperties).toBe(false);
-    expect(Object.keys(s.properties.repos.items.properties).sort()).toEqual([
+    assert.equal(s.properties.repos.items.additionalProperties, false);
+    assert.deepEqual(Object.keys(s.properties.repos.items.properties).sort(), [
       "access",
       "agent",
       "allow",
@@ -121,11 +126,10 @@ describe("schemas/factory-fleet.v1.json", () => {
     ]);
     // `devcontainer`: a path (the default) OR `false` — a workspace entry.
     const dc = s.properties.repos.items.properties.devcontainer;
-    expect(dc.default).toBe(".devcontainer/devcontainer.json");
-    expect(dc.anyOf).toEqual([
-      expect.objectContaining({ type: "string" }),
-      { type: "boolean", const: false },
-    ]);
+    assert.equal(dc.default, ".devcontainer/devcontainer.json");
+    assert.equal(dc.anyOf.length, 2);
+    assertParts(dc.anyOf[0]!, { type: "string" });
+    assert.deepEqual(dc.anyOf[1]!, { type: "boolean", const: false });
   });
 
   it("the `pod` block is closed, every field optional with the `dev-{user}` defaults spelled out, `default` a repo", () => {
@@ -166,10 +170,10 @@ describe("schemas/factory-fleet.v1.json", () => {
       };
     };
     const pod = s.properties.pod;
-    expect(pod.type).toBe("object");
-    expect(pod.additionalProperties).toBe(false);
-    expect(pod.required ?? []).toEqual([]);
-    expect(Object.keys(pod.properties).sort()).toEqual([
+    assert.equal(pod.type, "object");
+    assert.equal(pod.additionalProperties, false);
+    assert.deepEqual(pod.required ?? [], []);
+    assert.deepEqual(Object.keys(pod.properties).sort(), [
       "default",
       "enforceBudget",
       "hostnames",
@@ -181,39 +185,44 @@ describe("schemas/factory-fleet.v1.json", () => {
       "tailscale",
     ]);
     // The siblings policy: on by default, spelled out.
-    expect(pod.properties.siblings).toMatchObject({
+    assertParts(pod.properties.siblings, {
       type: "boolean",
       default: true,
     });
-    expect(pod.properties.hostnames.properties.default.default).toBe(
+    assert.equal(
+      pod.properties.hostnames.properties.default.default,
       "dev-{user}.{zone}",
     );
-    expect(pod.properties.hostnames.properties.port.default).toBe(
+    assert.equal(
+      pod.properties.hostnames.properties.port.default,
       "{port}-dev-{user}.{zone}",
     );
-    expect(pod.properties.tailscale.properties.hostname.default).toBe(
+    assert.equal(
+      pod.properties.tailscale.properties.hostname.default,
       "dev-{user}",
     );
-    expect(pod.properties.default.type).toBe("string");
+    assert.equal(pod.properties.default.type, "string");
     // Hardening (2026-12): all three optional, closed value sets, no silent default in the file.
-    expect(pod.properties.sudo.enum).toEqual([
+    assert.deepEqual(pod.properties.sudo.enum, [
       "full",
       "narrow",
       "setup",
       "none",
     ]);
-    expect(pod.properties.tailnet.enum).toEqual(["deny", "allow"]);
-    expect(pod.properties.limits.additionalProperties).toBe(false);
-    expect(Object.keys(pod.properties.limits.properties).sort()).toEqual([
+    assert.deepEqual(pod.properties.tailnet.enum, ["deny", "allow"]);
+    assert.equal(pod.properties.limits.additionalProperties, false);
+    assert.deepEqual(Object.keys(pod.properties.limits.properties).sort(), [
       "cpus",
       "memory",
       "pids",
     ]);
     const member = s.properties.repos.items.properties.pod;
-    expect(member.additionalProperties).toBe(false);
-    expect(member.properties.sshPort).toEqual(
-      expect.objectContaining({ type: "integer", minimum: 1, maximum: 65535 }),
-    );
+    assert.equal(member.additionalProperties, false);
+    assertParts(member.properties.sshPort, {
+      type: "integer",
+      minimum: 1,
+      maximum: 65535,
+    });
   });
 });
 
@@ -224,13 +233,15 @@ describe("schemas/devcontainer-customizations.v1.json (customizations.orchestrat
   );
 
   it("is byte-identical to a fresh generation and carries the published $id (the URL the site serves it at)", () => {
-    expect(fs.existsSync(COMMITTED_CUSTOMIZATIONS)).toBe(true);
+    assert.equal(fs.existsSync(COMMITTED_CUSTOMIZATIONS), true);
     const text = fs.readFileSync(COMMITTED_CUSTOMIZATIONS, "utf8");
-    expect(text).toBe(customizationsJsonSchemaText());
-    expect((JSON.parse(text) as { $id: string }).$id).toBe(
+    assert.equal(text, customizationsJsonSchemaText());
+    assert.equal(
+      (JSON.parse(text) as { $id: string }).$id,
       CUSTOMIZATIONS_SCHEMA_ID,
     );
-    expect(CUSTOMIZATIONS_SCHEMA_ID).toBe(
+    assert.equal(
+      CUSTOMIZATIONS_SCHEMA_ID,
       "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
     );
   });

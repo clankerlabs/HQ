@@ -2,14 +2,14 @@ import { spawn } from "node:child_process";
 import * as path from "node:path";
 import * as pulumi from "@pulumi/pulumi";
 import { z } from "zod";
-import type { HostSpec } from "../../schema/host.js";
-import { sshSettings } from "../../schema/host.js";
-import { SSH_ADDRESS_PATTERN, secretName } from "../../schema/refs.js";
-import { cloudNames } from "../../host/layout.js";
-import { transition } from "../../lifecycle/lifecycle.js";
-import { sharedMasker } from "../secrets/mask.js";
-import type { ProviderContext } from "../context.js";
-import { execRunLifecycle } from "./exec-run-lifecycle.js";
+import { transition } from "@clankerlabs/common/core/lifecycle";
+import type { HostSpec } from "../../schema/host.ts";
+import { sshSettings } from "../../schema/host.ts";
+import { SSH_ADDRESS_PATTERN, secretName } from "../../schema/refs.ts";
+import { cloudNames } from "../../host/layout.ts";
+import { sharedMasker } from "../secrets/mask.ts";
+import type { ProviderContext } from "../context.ts";
+import { execRunLifecycle } from "./exec-run-lifecycle.ts";
 
 /**
  * `machine.provider: exec` — a machine the engine cannot declare, handed over by a program of yours.
@@ -116,11 +116,12 @@ export interface ExecMachine {
 
 /** A refusal or a failure of the program behind `machine.exec`, naming the operation. */
 export class ExecProviderError extends Error {
-  constructor(
-    readonly operation: ExecOperation,
-    message: string,
-  ) {
+  readonly operation: ExecOperation;
+
+  constructor(operation: ExecOperation, message: string) {
     super(`machine.exec ${operation}: ${message}`);
+    this.operation = operation;
+
     this.name = "ExecProviderError";
   }
 }

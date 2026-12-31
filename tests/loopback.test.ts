@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,7 +11,12 @@ import * as path from "node:path";
  * network namespace the wrapper runs the command as it is (the note on stderr says so), and the
  * refusal under LOOPBACK_REQUIRED=1 is checked on its own.
  */
-const WRAPPER = path.resolve(__dirname, "..", "scripts", "loopback.sh");
+const WRAPPER = path.resolve(
+  import.meta.dirname,
+  "..",
+  "scripts",
+  "loopback.sh",
+);
 
 const PROBE = `
 const net = require("node:net");
@@ -42,7 +49,7 @@ const suite = canNamespace ? describe : describe.skip;
 
 describe("loopback.sh", () => {
   it("refuses to run with no command", () => {
-    expect(wrapped([]).status).toBe(2);
+    assert.equal(wrapped([]).status, 2);
   });
 
   it("refuses when the host cannot make a namespace and the CI requires one", () => {
@@ -50,23 +57,23 @@ describe("loopback.sh", () => {
       LOOPBACK_REQUIRED: "1",
       PATH: "/nonexistent",
     });
-    expect(r.status).not.toBe(0);
+    assert.notEqual(r.status, 0);
   });
 });
 
 suite("loopback.sh in a network namespace", () => {
   it("leaves only loopback, with no route elsewhere", () => {
     const r = wrapped([process.execPath, "-e", PROBE]);
-    expect(r.status).toBe(0);
+    assert.equal(r.status, 0);
     const seen = JSON.parse(r.stdout.trim().split("\n").pop() ?? "{}");
-    expect(seen.ifaces).toEqual(["lo"]);
-    expect(seen.dial).toBe("ENETUNREACH");
+    assert.deepEqual(seen.ifaces, ["lo"]);
+    assert.equal(seen.dial, "ENETUNREACH");
   });
 
   it("keeps the caller's own uid and passes the exit status through", () => {
     const uid = os.userInfo().uid;
     const r = wrapped(["sh", "-c", `test "$(id -u)" = ${uid}; exit 7`]);
-    expect(r.status).toBe(7);
+    assert.equal(r.status, 7);
   });
 
   it("lets a process listen and dial on loopback", () => {
@@ -79,6 +86,6 @@ suite("loopback.sh in a network namespace", () => {
         c.on("end", () => { console.log(d); srv.close(); });
       });`;
     const r = wrapped([process.execPath, "-e", script]);
-    expect(r.stdout.trim()).toBe("ok");
+    assert.equal(r.stdout.trim(), "ok");
   });
 });

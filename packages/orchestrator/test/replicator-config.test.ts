@@ -1,17 +1,19 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
-import { orchestrator } from "../src/index.js";
-import type { AppDefinition } from "../src/index.js";
-import { repoDoctor } from "../src/repo-doctor.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
+import { orchestrator } from "../src/index.ts";
+import type { AppDefinition } from "../src/index.ts";
+import { repoDoctor } from "../src/doctor/repo-doctor.ts";
 import {
   publishedTag,
   replicaAppNames,
   replicaFindings,
   replicaProblems,
   repositoryFromRemote,
-} from "../src/replicator-config.js";
+} from "../src/replicator/targets.ts";
 
 /**
  * The `replicas` block of `orchestrator.config.ts`: the shape the config's `app()` refuses, the
@@ -35,7 +37,7 @@ const app = (replicas: unknown) =>
   } as never);
 
 function repoWithManifest(rel = "replicas/hq/manifest.json"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "replicas-"));
+  const dir = tempDir("replicas-");
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
   fs.writeFileSync(path.join(dir, rel), "{}\n");
   return dir;
@@ -43,10 +45,10 @@ function repoWithManifest(rel = "replicas/hq/manifest.json"): string {
 
 describe("replicas: accepted shapes", () => {
   it("accepts none, an empty list, the minimal entry and every optional field", () => {
-    expect(() => app(undefined)).not.toThrow();
-    expect(() => app([])).not.toThrow();
-    expect(() => app([entry()])).not.toThrow();
-    expect(() =>
+    assert.doesNotThrow(() => app(undefined));
+    assert.doesNotThrow(() => app([]));
+    assert.doesNotThrow(() => app([entry()]));
+    assert.doesNotThrow(() =>
       app([
         entry({
           mode: "branch",
@@ -74,53 +76,70 @@ describe("replicas: accepted shapes", () => {
           manifest: "replicas/second/manifest.json",
         }),
       ]),
-    ).not.toThrow();
+    );
   });
 });
 
 describe("replicas: refusals of the shape (the config's app())", () => {
   it("refuses a block that is not a list, and an entry that is not an object", () => {
-    expect(() => app({})).toThrow(/replicas must be a list/);
-    expect(() => app(["acme/hq"])).toThrow(/replicas\[0\] must be an entry/);
+    assert.throws(() => app({}), { message: /replicas must be a list/ });
+    assert.throws(() => app(["acme/hq"]), {
+      message: /replicas\[0\] must be an entry/,
+    });
   });
 
-  it.each([["Hq"], ["1hq"], ["h_q"], [""], ["a".repeat(41)], [undefined]])(
-    "refuses the name %p",
-    (name) => {
-      expect(() => app([entry({ name })])).toThrow(/name/);
-    },
-  );
+  for (const [name] of [
+    ["Hq"],
+    ["1hq"],
+    ["h_q"],
+    [""],
+    ["a".repeat(41)],
+    [undefined],
+  ] as [string | undefined][])
+    it(`refuses the name ${JSON.stringify(name)}`, () => {
+      assert.throws(() => app([entry({ name })]), { message: /name/ });
+    });
 
   it("refuses two entries with one name", () => {
-    expect(() => app([entry(), entry({ repository: "acme/other" })])).toThrow(
-      /also the name of replicas\[0\]/,
-    );
+    assert.throws(() => app([entry(), entry({ repository: "acme/other" })]), {
+      message: /also the name of replicas\[0\]/,
+    });
   });
 
-  it.each([
+  for (const [repository] of [
     ["acme"],
     ["acme/"],
     ["/hq"],
     ["a b/hq"],
     ["acme/hq/x"],
     ["acme/.."],
-  ])("refuses the repository %p", (repository) => {
-    expect(() => app([entry({ repository })])).toThrow(/must be `owner\/name`/);
-  });
+  ] as [string][])
+    it(`refuses the repository ${JSON.stringify(repository)}`, () => {
+      assert.throws(() => app([entry({ repository })]), {
+        message: /must be `owner\/name`/,
+      });
+    });
 
   it("refuses two entries with one repository, whatever the case", () => {
-    expect(() =>
-      app([entry(), entry({ name: "again", repository: "ACME/HQ" })]),
-    ).toThrow(/also the target of replicas\[0\]: one repository, one replica/);
-  });
-
-  it.each([["merge"], ["Push"], [undefined]])("refuses the mode %p", (mode) => {
-    expect(() => app([entry({ mode })])).toThrow(
-      /mode .* must be one of push, branch/,
+    assert.throws(
+      () => app([entry(), entry({ name: "again", repository: "ACME/HQ" })]),
+      {
+        message:
+          /also the target of replicas\[0\]: one repository, one replica/,
+      },
     );
   });
 
-  it.each([
+  for (const [mode] of [["merge"], ["Push"], [undefined]] as [
+    string | undefined,
+  ][])
+    it(`refuses the mode ${JSON.stringify(mode)}`, () => {
+      assert.throws(() => app([entry({ mode })]), {
+        message: /mode .* must be one of push, branch/,
+      });
+    });
+
+  for (const [manifest] of [
     ["../outside/manifest.json"],
     ["replicas/../../x.json"],
     ["/etc/manifest.json"],
@@ -131,159 +150,197 @@ describe("replicas: refusals of the shape (the config's app())", () => {
     ["replicas/hq/manifest.yml"],
     [""],
     [undefined],
-  ])("refuses the manifest path %p", (manifest) => {
-    expect(() => app([entry({ manifest })])).toThrow(/manifest/);
-  });
+  ] as [string | undefined][])
+    it(`refuses the manifest path ${JSON.stringify(manifest)}`, () => {
+      assert.throws(() => app([entry({ manifest })]), { message: /manifest/ });
+    });
 
   it("refuses an unknown key of an entry and an unknown value key", () => {
-    expect(() => app([entry({ branch: "main" })])).toThrow(
-      /unknown key `branch` \(known: /,
-    );
-    expect(() => app([entry({ values: { owner: "acme" } })])).toThrow(
-      /values\.owner is not a declared value \(declared: siteDomain, pagesProject, appDomain, appPagesProject, stateAccountId\)/,
-    );
-    expect(() => app([entry({ values: [] })])).toThrow(
-      /values must be an object/,
-    );
+    assert.throws(() => app([entry({ branch: "main" })]), {
+      message: /unknown key `branch` \(known: /,
+    });
+    assert.throws(() => app([entry({ values: { owner: "acme" } })]), {
+      message:
+        /values\.owner is not a declared value \(declared: siteDomain, pagesProject, appDomain, appPagesProject, stateAccountId\)/,
+    });
+    assert.throws(() => app([entry({ values: [] })]), {
+      message: /values must be an object/,
+    });
   });
 
   it("refuses a declared value of the wrong shape", () => {
-    expect(() =>
-      app([entry({ values: { siteDomain: "Docs Example" } })]),
-    ).toThrow(/values\.siteDomain must be a lowercase host name/);
-    expect(() => app([entry({ values: { pagesProject: "-docs" } })])).toThrow(
-      /values\.pagesProject/,
+    assert.throws(
+      () => app([entry({ values: { siteDomain: "Docs Example" } })]),
+      { message: /values\.siteDomain must be a lowercase host name/ },
     );
-    expect(() => app([entry({ values: { stateAccountId: "abc" } })])).toThrow(
-      /values\.stateAccountId must be a 32-character/,
-    );
-    expect(() => app([entry({ values: { siteDomain: 7 } })])).toThrow(
-      /values\.siteDomain/,
-    );
+    assert.throws(() => app([entry({ values: { pagesProject: "-docs" } })]), {
+      message: /values\.pagesProject/,
+    });
+    assert.throws(() => app([entry({ values: { stateAccountId: "abc" } })]), {
+      message: /values\.stateAccountId must be a 32-character/,
+    });
+    assert.throws(() => app([entry({ values: { siteDomain: 7 } })]), {
+      message: /values\.siteDomain/,
+    });
   });
 
   it("holds the declared values to pairs, to one state account and to two projects", () => {
     const account = "1234567890abcdef1234567890abcdef";
-    expect(() =>
-      app([entry({ values: { siteDomain: "a.example.org" } })]),
-    ).toThrow(
-      /declare siteDomain and pagesProject together or neither \(pagesProject is missing\)/,
+    assert.throws(
+      () => app([entry({ values: { siteDomain: "a.example.org" } })]),
+      {
+        message:
+          /declare siteDomain and pagesProject together or neither \(pagesProject is missing\)/,
+      },
     );
-    expect(() =>
-      app([entry({ values: { appDomain: "app.example.org" } })]),
-    ).toThrow(
-      /declare appDomain and appPagesProject together or neither \(appPagesProject is missing\)/,
+    assert.throws(
+      () => app([entry({ values: { appDomain: "app.example.org" } })]),
+      {
+        message:
+          /declare appDomain and appPagesProject together or neither \(appPagesProject is missing\)/,
+      },
     );
-    expect(() => app([entry({ values: { stateAccountId: account } })])).toThrow(
-      /values\.stateAccountId declares nothing alone/,
+    assert.throws(() => app([entry({ values: { stateAccountId: account } })]), {
+      message: /values\.stateAccountId declares nothing alone/,
+    });
+    assert.throws(
+      () =>
+        app([
+          entry({
+            values: {
+              appDomain: "app.example.org",
+              appPagesProject: "acme-app",
+            },
+          }),
+        ]),
+      {
+        message:
+          /declare stateAccountId, the account that holds the copy's state/,
+      },
     );
-    expect(() =>
-      app([
-        entry({
-          values: { appDomain: "app.example.org", appPagesProject: "acme-app" },
-        }),
-      ]),
-    ).toThrow(
-      /declare stateAccountId, the account that holds the copy's state/,
+    assert.throws(
+      () =>
+        app([
+          entry({
+            values: {
+              siteDomain: "same.example.org",
+              pagesProject: "acme-site",
+              appDomain: "same.example.org",
+              appPagesProject: "acme-app",
+              stateAccountId: account,
+            },
+          }),
+        ]),
+      {
+        message:
+          /are both same\.example\.org: the landing page and the app are two projects/,
+      },
     );
-    expect(() =>
-      app([
-        entry({
-          values: {
-            siteDomain: "same.example.org",
-            pagesProject: "acme-site",
-            appDomain: "same.example.org",
-            appPagesProject: "acme-app",
-            stateAccountId: account,
-          },
-        }),
-      ]),
-    ).toThrow(
-      /are both same\.example\.org: the landing page and the app are two projects/,
-    );
-    expect(() =>
-      app([
-        entry({
-          values: {
-            siteDomain: "a.example.org",
-            pagesProject: "acme-same",
-            appDomain: "b.example.org",
-            appPagesProject: "acme-same",
-            stateAccountId: account,
-          },
-        }),
-      ]),
-    ).toThrow(
-      /values\.pagesProject and values\.appPagesProject are both acme-same/,
+    assert.throws(
+      () =>
+        app([
+          entry({
+            values: {
+              siteDomain: "a.example.org",
+              pagesProject: "acme-same",
+              appDomain: "b.example.org",
+              appPagesProject: "acme-same",
+              stateAccountId: account,
+            },
+          }),
+        ]),
+      {
+        message:
+          /values\.pagesProject and values\.appPagesProject are both acme-same/,
+      },
     );
   });
 
   it("holds the app values to the same shapes and limits", () => {
-    expect(() =>
-      app([entry({ values: { appDomain: "App Example" } })]),
-    ).toThrow(/values\.appDomain must be a lowercase host name/);
-    expect(() => app([entry({ values: { appPagesProject: "-app" } })])).toThrow(
-      /values\.appPagesProject/,
+    assert.throws(
+      () => app([entry({ values: { appDomain: "App Example" } })]),
+      { message: /values\.appDomain must be a lowercase host name/ },
     );
-    expect(() =>
-      app([entry({ values: { appDomain: `${"a".repeat(50)}.org` } })]),
-    ).toThrow(/values\.appDomain/);
+    assert.throws(() => app([entry({ values: { appPagesProject: "-app" } })]), {
+      message: /values\.appPagesProject/,
+    });
+    assert.throws(
+      () => app([entry({ values: { appDomain: `${"a".repeat(50)}.org` } })]),
+      { message: /values\.appDomain/ },
+    );
   });
 
-  it.each([[""], [" Acme"], ["Acme\nLabs"], ["x".repeat(81)], [3]])(
-    "refuses the ownerName %p",
-    (ownerName) => {
-      expect(() => app([entry({ ownerName })])).toThrow(/ownerName/);
-    },
-  );
+  for (const [ownerName] of [
+    [""],
+    [" Acme"],
+    ["Acme\nLabs"],
+    ["x".repeat(81)],
+    [3],
+  ] as [string | number][])
+    it(`refuses the ownerName ${JSON.stringify(ownerName)}`, () => {
+      assert.throws(() => app([entry({ ownerName })]), {
+        message: /ownerName/,
+      });
+    });
 
   it("names every problem, each with its entry", () => {
-    expect(() => app([entry({ mode: "x" }), entry({ name: "B" })])).toThrow(
-      /replicas\[0\] \(hq\): mode.*replicas\[1\] \(B\): name/,
-    );
+    assert.throws(() => app([entry({ mode: "x" }), entry({ name: "B" })]), {
+      message: /replicas\[0\] \(hq\): mode.*replicas\[1\] \(B\): name/,
+    });
   });
 });
 
 describe("replicas: the checks that need the repository", () => {
   it("refuses an entry that names this repository itself, whatever the case", () => {
-    expect(
-      replicaProblems([entry({ repository: "Acme/HQ" })], { self: "acme/hq" }),
-    ).toEqual([
-      expect.stringContaining(
+    const got = replicaProblems([entry({ repository: "Acme/HQ" })], {
+      self: "acme/hq",
+    });
+    assert.equal(got.length, 1);
+    assert.ok(
+      got[0]!.includes(
         "is this repository: a replica is never published to its own source",
       ),
-    ]);
-    expect(replicaProblems([entry()], { self: "acme/source" })).toEqual([]);
+      got[0]!,
+    );
+    assert.deepEqual(replicaProblems([entry()], { self: "acme/source" }), []);
   });
 
   it("refuses a manifest that is not in the repository", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "replicas-empty-"));
-    expect(replicaProblems([entry()], { dir })).toEqual([
-      expect.stringContaining(
+    const dir = tempDir("replicas-empty-");
+    const got = replicaProblems([entry()], { dir });
+    assert.equal(got.length, 1);
+    assert.ok(
+      got[0]!.includes(
         `manifest \`${entry().manifest}\` is not in this repository`,
       ),
-    ]);
+      got[0]!,
+    );
   });
 
   it("refuses a manifest that is a folder, and one that is a link out of the repository", () => {
     const dir = repoWithManifest("replicas/hq/manifest.json");
     fs.mkdirSync(path.join(dir, "replicas", "dir.json"));
-    expect(
-      replicaProblems([entry({ manifest: "replicas/dir.json" })], { dir }),
-    ).toEqual([expect.stringContaining("is not a file")]);
+    const got = replicaProblems([entry({ manifest: "replicas/dir.json" })], {
+      dir,
+    });
+    assert.equal(got.length, 1);
+    assert.ok(got[0]!.includes("is not a file"), got[0]!);
     const outside = repoWithManifest("elsewhere.json");
     fs.symlinkSync(
       path.join(outside, "elsewhere.json"),
       path.join(dir, "replicas", "link.json"),
     );
-    expect(
-      replicaProblems([entry({ manifest: "replicas/link.json" })], { dir }),
-    ).toEqual([expect.stringContaining("resolves outside this repository")]);
+    const got2 = replicaProblems([entry({ manifest: "replicas/link.json" })], {
+      dir,
+    });
+    assert.equal(got2.length, 1);
+    assert.ok(got2[0]!.includes("resolves outside this repository"), got2[0]!);
   });
 
   it("accepts a manifest that is there, and hands it to the classification seam", () => {
     const dir = repoWithManifest();
-    expect(replicaProblems([entry()], { dir, self: "acme/source" })).toEqual(
+    assert.deepEqual(
+      replicaProblems([entry()], { dir, self: "acme/source" }),
       [],
     );
     const seen: string[] = [];
@@ -294,35 +351,43 @@ describe("replicas: the checks that need the repository", () => {
         return ["docs/a.md is not classified"];
       },
     });
-    expect(seen).toEqual(["replicas/hq/manifest.json"]);
-    expect(problems).toEqual([
-      expect.stringContaining(
+    assert.deepEqual(seen, ["replicas/hq/manifest.json"]);
+    assert.equal(problems.length, 1);
+    assert.ok(
+      problems[0]!.includes(
         `manifest \`${entry().manifest}\`: docs/a.md is not classified`,
       ),
-    ]);
+      problems[0]!,
+    );
   });
 });
 
 describe("replicas: small readers", () => {
   it("reads owner/name from a GitHub remote", () => {
-    expect(repositoryFromRemote("https://github.com/acme/hq.git")).toBe(
+    assert.equal(
+      repositoryFromRemote("https://github.com/acme/hq.git"),
       "acme/hq",
     );
-    expect(repositoryFromRemote("git@github.com:acme/hq")).toBe("acme/hq");
-    expect(repositoryFromRemote("https://example.org/acme/hq")).toBeUndefined();
+    assert.equal(repositoryFromRemote("git@github.com:acme/hq"), "acme/hq");
+    assert.equal(
+      repositoryFromRemote("https://example.org/acme/hq"),
+      undefined,
+    );
   });
 
   it("reads the tag of a source marker and nothing else", () => {
-    expect(
+    assert.equal(
       publishedTag(
         JSON.stringify({ source: { tag: "v1.4.0", committedAt: "x" } }),
       ),
-    ).toBe("v1.4.0");
-    expect(publishedTag("not json")).toBeUndefined();
-    expect(
+      "v1.4.0",
+    );
+    assert.equal(publishedTag("not json"), undefined);
+    assert.equal(
       publishedTag(JSON.stringify({ source: { tag: "a b" } })),
-    ).toBeUndefined();
-    expect(publishedTag(JSON.stringify({}))).toBeUndefined();
+      undefined,
+    );
+    assert.equal(publishedTag(JSON.stringify({})), undefined);
   });
 });
 
@@ -351,7 +416,7 @@ describe("orchestrator doctor --dir: replicas", () => {
   it("reports each replica: the target, the mode and the manifest", async () => {
     const dir = repoWithManifest();
     const f = await doctorOf(dir, [entry()]);
-    expect(f[0]).toMatchObject({
+    assertParts(f[0], {
       level: "ok",
       message:
         "replica hq: push to acme/hq, manifest replicas/hq/manifest.json",
@@ -359,14 +424,18 @@ describe("orchestrator doctor --dir: replicas", () => {
   });
 
   it("reads the last published tag from a checkout beside the repository, and says when it cannot", async () => {
-    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "replicas-parent-"));
+    const parent = tempDir("replicas-parent-");
     const dir = path.join(parent, "source");
     fs.mkdirSync(dir);
     fs.mkdirSync(path.join(dir, "replicas", "hq"), { recursive: true });
     fs.writeFileSync(path.join(dir, "replicas", "hq", "manifest.json"), "{}\n");
     const none = await doctorOf(dir, [entry()]);
-    expect(none.map((x) => x.message)).toContain(
-      "replica hq: last published tag not read (no checkout of acme/hq beside this repository)",
+    assert.ok(
+      none
+        .map((x) => x.message)
+        .includes(
+          "replica hq: last published tag not read (no checkout of acme/hq beside this repository)",
+        ),
     );
     fs.mkdirSync(path.join(parent, "hq", ".replica"), { recursive: true });
     fs.writeFileSync(
@@ -374,8 +443,10 @@ describe("orchestrator doctor --dir: replicas", () => {
       JSON.stringify({ source: { tag: "v2.0.1", committedAt: "2026-12-01" } }),
     );
     const read = await doctorOf(dir, [entry()]);
-    expect(read.map((x) => x.message)).toContain(
-      "replica hq: acme/hq last published v2.0.1",
+    assert.ok(
+      read
+        .map((x) => x.message)
+        .includes("replica hq: acme/hq last published v2.0.1"),
     );
   });
 
@@ -384,18 +455,29 @@ describe("orchestrator doctor --dir: replicas", () => {
     const f = await doctorOf(dir, [entry()], {
       readReplicaSource: () => "{ not json",
     });
-    expect(f.map((x) => x.message)).toContain(
-      "replica hq: last published tag not read (its source marker is not readable)",
+    assert.ok(
+      f
+        .map((x) => x.message)
+        .includes(
+          "replica hq: last published tag not read (its source marker is not readable)",
+        ),
     );
   });
 
   it("says the App values were not checked when no stored names are given", async () => {
     const dir = repoWithManifest();
     const f = await doctorOf(dir, [entry()]);
-    expect(f.map((x) => x.message)).toContain(
-      "replica hq: App values not checked (run with --stage <stage> to read the stored names)",
+    assert.ok(
+      f
+        .map((x) => x.message)
+        .includes(
+          "replica hq: App values not checked (run with --stage <stage> to read the stored names)",
+        ),
     );
-    expect(f.every((x) => x.level === "ok")).toBe(true);
+    assert.equal(
+      f.every((x) => x.level === "ok"),
+      true,
+    );
   });
 
   it("is ok when the App's id and key are stored under the current names", async () => {
@@ -403,10 +485,9 @@ describe("orchestrator doctor --dir: replicas", () => {
     const f = await doctorOf(dir, [entry()], {
       storedNames: async () => stored(names.appId, names.privateKey),
     });
-    expect(f.at(-1)).toMatchObject({
-      level: "ok",
-      message: expect.stringContaining("are stored"),
-    });
+    const got = f.at(-1);
+    assertParts(got, { level: "ok" });
+    assert.ok(got!.message.includes("are stored"), got!.message);
   });
 
   it("reads the current names only: an App kept under any other name is not configured", async () => {
@@ -415,9 +496,13 @@ describe("orchestrator doctor --dir: replicas", () => {
       storedNames: async () =>
         stored("distributionAppId", "distributionAppPrivateKey"),
     });
-    expect(f.at(-1)).toMatchObject({ level: "warn" });
-    expect(f.at(-1)!.message).toContain(
-      "replicatorAppId, replicatorAppPrivateKey not stored",
+    assertParts(f.at(-1), { level: "warn" });
+    assert.ok(
+      f
+        .at(-1)!
+        .message.includes(
+          "replicatorAppId, replicatorAppPrivateKey not stored",
+        ),
     );
   });
 
@@ -426,10 +511,14 @@ describe("orchestrator doctor --dir: replicas", () => {
     const f = await doctorOf(dir, [entry()], {
       storedNames: async () => stored(names.appId),
     });
-    expect(f.at(-1)).toMatchObject({ level: "warn" });
-    expect(f.at(-1)!.message).toContain("replicatorAppPrivateKey not stored");
-    expect(f.at(-1)!.message).toContain(
-      "hq setup app link --purpose replicator --repository acme/hq",
+    assertParts(f.at(-1), { level: "warn" });
+    assert.ok(f.at(-1)!.message.includes("replicatorAppPrivateKey not stored"));
+    assert.ok(
+      f
+        .at(-1)!
+        .message.includes(
+          "hq setup app link --purpose replicator --repository acme/hq",
+        ),
     );
   });
 
@@ -443,7 +532,7 @@ describe("orchestrator doctor --dir: replicas", () => {
         [names.privateKey]: secret,
       },
     });
-    expect(JSON.stringify(f)).not.toContain(secret);
+    assert.ok(!JSON.stringify(f).includes(secret));
   });
 
   it("notes a failure to read the stored names instead of failing the report", async () => {
@@ -453,8 +542,12 @@ describe("orchestrator doctor --dir: replicas", () => {
         throw new Error("state token is not set");
       },
     });
-    expect(f.map((x) => x.message)).toContain(
-      "replica hq: App values not checked (the stored names could not be read: state token is not set)",
+    assert.ok(
+      f
+        .map((x) => x.message)
+        .includes(
+          "replica hq: App values not checked (the stored names could not be read: state token is not set)",
+        ),
     );
   });
 
@@ -467,30 +560,31 @@ describe("orchestrator doctor --dir: replicas", () => {
       loadDefinition: async () => def([entry()]),
     });
     const f = report.findings.filter((x) => x.area === "replicas");
-    expect(f).toEqual([
-      expect.objectContaining({
-        level: "skew",
-        files: ["orchestrator.config.ts"],
-        message: expect.stringContaining("is this repository"),
-      }),
-    ]);
-    expect(report.ok).toBe(false);
+    assert.equal(f.length, 1);
+    assertParts(f[0]!, {
+      level: "skew",
+      files: ["orchestrator.config.ts"],
+    });
+    assert.equal(f[0]!.files!.length, 1);
+    assert.ok(f[0]!.message.includes("is this repository"), f[0]!.message);
+    assert.equal(report.ok, false);
   });
 
   it("reports a missing manifest as a skew and skips that replica's other lines", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "replicas-none-"));
+    const dir = tempDir("replicas-none-");
     const f = await doctorOf(dir, [entry()]);
-    expect(f).toHaveLength(1);
-    expect(f[0]).toMatchObject({ level: "skew" });
-    expect(f[0]!.message).toContain("is not in this repository");
+    assert.equal(f.length, 1);
+    assertParts(f[0], { level: "skew" });
+    assert.ok(f[0]!.message.includes("is not in this repository"));
   });
 
   it("adds nothing for a repository that declares no replica", async () => {
     const dir = repoWithManifest();
-    expect(await doctorOf(dir, undefined)).toEqual([]);
-    expect(
+    assert.deepEqual(await doctorOf(dir, undefined), []);
+    assert.deepEqual(
       replicaFindings([], "orchestrator.config.ts", { dir, env: {} }),
-    ).toEqual([]);
+      [],
+    );
   });
 
   it("the CLI's `doctor --dir` takes --stage and still answers without it", async () => {
@@ -504,7 +598,7 @@ describe("orchestrator doctor --dir: replicas", () => {
     };
     // No config of this repository loads (it is a stub): the report says so, and does not throw.
     const code = await run(["doctor", "--dir", dir, "--stage", "staging"], io);
-    expect(code).toBe(1);
-    expect(out.join("\n")).toContain("orchestrator.config.ts does not load");
+    assert.equal(code, 1);
+    assert.ok(out.join("\n").includes("orchestrator.config.ts does not load"));
   });
 });

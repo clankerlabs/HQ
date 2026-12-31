@@ -164,11 +164,12 @@ export interface ClientRecord {
 }
 
 export class RecordError extends Error {
-  constructor(
-    readonly path: string,
-    message: string,
-  ) {
+  readonly path: string;
+
+  constructor(path: string, message: string) {
     super(`${path}: ${message}`);
+    this.path = path;
+
     this.name = "RecordError";
   }
 }

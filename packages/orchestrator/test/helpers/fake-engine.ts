@@ -1,10 +1,10 @@
 import * as path from "node:path";
-import type { HostEngineDeps, StackHandle } from "../../src/host/engine.js";
-import { TAILSCALE_PROBE } from "../../src/host/engine.js";
-import { fakeFetch, tailscaleOAuthRoute, type Route } from "./fake-fetch.js";
-import { fakeSecretStore } from "./fake-infra.js";
-import type { TailscaleCli } from "../../src/host/tailnet.js";
-import { DEV_HOST_ID, REPO_ROOT, TEST_SECRETS } from "./specs.js";
+import type { HostEngineDeps, StackHandle } from "../../src/host/deps.ts";
+import { TAILSCALE_PROBE } from "../../src/host/ssh-target.ts";
+import { fakeFetch, tailscaleOAuthRoute, type Route } from "./fake-fetch.ts";
+import { fakeSecretStore } from "./fake-infra.ts";
+import type { TailscaleCli } from "../../src/host/tailnet.ts";
+import { DEV_HOST_ID, REPO_ROOT, TEST_SECRETS } from "./specs.ts";
 
 /** A runner on the tailnet with the host as its one peer. */
 const runningTailnet: TailscaleCli = {

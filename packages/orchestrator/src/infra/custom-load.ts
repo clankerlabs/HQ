@@ -1,4 +1,5 @@
-import type { HostProvider } from "../index.js";
+import { createRequire } from "node:module";
+import type { HostProvider } from "../index.ts";
 
 /**
  * Load the owner's DNS provider module (`dns.provider: custom`) inside the PROGRAM's
@@ -12,8 +13,9 @@ export async function loadCustomModules(
   if (!paths || !Object.keys(paths).length) return undefined;
   const out: Partial<Record<"dns", HostProvider>> = {};
   for (const [kind, file] of Object.entries(paths) as ["dns", string][]) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require(file) as { default?: HostProvider };
+    const mod = createRequire(import.meta.filename)(file) as {
+      default?: HostProvider;
+    };
     if (!mod.default || typeof mod.default !== "object")
       throw new Error(
         `${file}: a provider module must default-export an object (\`export default { machine: { declare(ctx) { … } } }\`)`,

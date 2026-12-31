@@ -1,33 +1,33 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { answerSignedImages } from "../helpers/signed-images.js";
 import * as path from "node:path";
-import type { StackHandle } from "../../src/host/engine.js";
-import type { SshTarget } from "../../src/transport/ssh.js";
-import type { ContainerDeps } from "../../src/container/deps.js";
-import { podInputFromRead } from "../../src/container/input.js";
+import { type HostSpec } from "../../src/schema/host.ts";
+import { answerSignedImages } from "../helpers/signed-images.ts";
+import type { StackHandle } from "../../src/host/deps.ts";
+import type { SshTarget } from "../../src/transport/ssh.ts";
+import type { ContainerDeps } from "../../src/container/deps.ts";
+import { podInputFromRead } from "../../src/container/load-input.ts";
 import {
   isPodInput,
-  podRecord,
   type ContainerInput,
   type PodInput,
-  type PodRecord,
-} from "../../src/container/lifecycle.js";
+} from "../../src/container/container-input.ts";
+import { podRecord, type PodRecord } from "../../src/container/pod-record.ts";
 import {
   memberFile,
   podRead,
   type PodEntry,
   type PodReadOptions,
-} from "../helpers/pod-read.js";
-import { RUNTIME_PROBE } from "../../src/container/verify.js";
-import { crossCheck } from "../../src/validate.js";
-import { fakeFetch, type Call, type Route } from "../helpers/fake-fetch.js";
-import { fakeSecretStore } from "../helpers/fake-infra.js";
-import { fakeGithub, type FakeRepo } from "../helpers/fake-github.js";
-import { loadSpec, REPO_ROOT, TEST_SECRETS } from "../helpers/specs.js";
+} from "../helpers/pod-read.ts";
+import { RUNTIME_PROBE } from "../../src/container/runtime-probe.ts";
+import { crossCheck } from "../../src/validate/validate.ts";
+import { fakeFetch, type Call, type Route } from "../helpers/fake-fetch.ts";
+import { fakeSecretStore } from "../helpers/fake-infra.ts";
+import { fakeGithub, type FakeRepo } from "../helpers/fake-github.ts";
+import { loadSpec, REPO_ROOT, TEST_SECRETS } from "../helpers/specs.ts";
 import {
   containerConfig,
   type ContainerFixture,
-} from "../helpers/container-config.js";
+} from "../helpers/container-config.ts";
 
 /**
  * Everything a container verb touches, faked: the host stack (outputs
@@ -36,7 +36,12 @@ import {
  * HTTP (Tailscale, GitHub, Cloudflare, Upstash, the public probe), the
  * runner-side computed script, sleep and the clock.
  */
-export const FIXTURES = path.join(__dirname, "..", "fixtures", "container");
+export const FIXTURES = path.join(
+  import.meta.dirname,
+  "..",
+  "fixtures",
+  "container",
+);
 
 /** The secrets every container test host can resolve. */
 const APP_PEM = generateKeyPairSync("rsa", {
@@ -185,7 +190,7 @@ export async function loadInput(
   return {
     manifest,
     manifestPath: path.join(
-      __dirname,
+      import.meta.dirname,
       "..",
       "fixtures",
       "devcontainer",
@@ -542,28 +547,8 @@ export async function containerFake(opts: FakeOptions = {}): Promise<Fake> {
           return `${rec}pod-record-digest=${digest}\n${toks}${s3}${minted}${key}${slot}${count}${free}`;
         }
         if (script.includes("pod-selected=")) {
-          // The upgrade block ran (a v1 record, the flag): what it copied is
-          // what the script would compute — `--fresh`, the v1 member's
-          // service, or nothing (the v1 repo is not a member).
-          const rec = opts.hostRecord as
-            | { v?: number; repo?: { url?: string; slug?: string } }
-            | undefined;
-          let up = "";
-          if (rec?.v === 1 && script.includes("UPGRADED=1")) {
-            const hit = [
-              ...script.matchAll(
-                /\[ "\$V1_SLUG" = '([^']*)' \] \|\| \[ "\$V1_URL" = '([^']*)' \]; then V1_MEMBER='([^']*)'/g,
-              ),
-            ].find((m) => m[1] === rec.repo?.slug || m[2] === rec.repo?.url);
-            const copied = script.includes("FRESH=1")
-              ? "none:fresh"
-              : hit
-                ? hit[3]!
-                : `none:${rec.repo?.url ?? ""}`;
-            up = `pod-upgraded=1\npod-upgrade-copied=${copied}\n`;
-          }
           const stale = opts.hostStale ? `pod-stale=${opts.hostStale}\n` : "";
-          return `${up}${stale}pod-selected=${opts.hostSelected ?? ""}\n`;
+          return `${stale}pod-selected=${opts.hostSelected ?? ""}\n`;
         }
         if (script.includes("factory-pod-select"))
           return `${opts.selectOutput ?? "selected"}\nselect-rc=${opts.selectRc ?? 0}\n`;
@@ -766,7 +751,7 @@ export function defaultPodEntries(): PodEntry[] {
 /**
  * A `PodInput` for the fake's host (the same `acme-hel1` the v1 fixtures
  * use, so the fake's stack, secrets and probes answer for it), built the
- * way `input.ts` builds one from a fleet read.
+ * way `load-input.ts` builds one from a fleet read.
  */
 export function podInputFor(f: Fake, o: PodFixtureOptions = {}): PodInput {
   const read = podRead(o.entries ?? defaultPodEntries(), {
@@ -887,4 +872,20 @@ export function isolationAnswer(
   ];
   out.push(`endpoints=${names.join(" ")} `);
   return `${out.join("\n")}\n`;
+}
+
+/** The pod of `defaultPodEntries` on `host`, as a verb gets it. */
+export function podOn(host: HostSpec, entry?: string): PodInput {
+  const read = podRead(defaultPodEntries(), {
+    pod: { default: "acme/other", limits: { memory: "3g", cpus: 2 } },
+    host,
+  });
+  const loaded = podInputFromRead(read, {
+    user: "alice",
+    fleetPath: "/work/home/.hq/factory.yml",
+    entry,
+  });
+  if (!loaded.ok || !isPodInput(loaded.input))
+    throw new Error(loaded.ok ? "not a pod" : loaded.errors.join("; "));
+  return loaded.input;
 }

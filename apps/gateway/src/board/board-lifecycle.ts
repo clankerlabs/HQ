@@ -11,7 +11,7 @@
 // name at once meet the one registry object, which takes them in turn: the first is the creator;
 // the second finds the name taken.
 //
-// The table test is test/board-lifecycle.test.mjs.
+// The table test is test/board-lifecycle.test.ts.
 import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 export const boardLifecycle = defineLifecycle({

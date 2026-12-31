@@ -5,8 +5,8 @@
 // the same fleet with that host as its `host`, so every verb below the choice
 // is the one-host code it always was.
 
-import type { Fleet } from "../schema/fleet.js";
-import { teamKey, type PlacementTeams } from "./team-membership.js";
+import type { Fleet } from "../schema/fleet.ts";
+import { teamKey, type PlacementTeams } from "./team-membership.ts";
 
 /** True for a fleet that names `hosts` (and so `place`). */
 export function isMultiHost(fleet: Fleet): boolean {

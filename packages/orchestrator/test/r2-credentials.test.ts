@@ -7,12 +7,14 @@
  * existing pattern: the retired `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` pair
  * was built exactly this way by hand.
  */
-import { describe, it, expect } from "@jest/globals";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as crypto from "node:crypto";
 import {
   r2CredentialFromToken,
   secretFromTokenValue,
-} from "../src/providers/resources/r2-credentials.js";
+} from "../src/providers/resources/r2-credentials.ts";
 
 interface Call {
   url: string;
@@ -45,10 +47,11 @@ function cloudflare(script: { status?: number; body: unknown }[]): {
 describe("what an R2 S3 credential is", () => {
   it("derives the secret as Cloudflare does: SHA-256 of the token value", () => {
     const value = "v1.0-abcdef";
-    expect(secretFromTokenValue(value)).toBe(
+    assert.equal(
+      secretFromTokenValue(value),
       crypto.createHash("sha256").update(value, "utf8").digest("hex"),
     );
-    expect(secretFromTokenValue(value)).toMatch(/^[0-9a-f]{64}$/);
+    assert.match(secretFromTokenValue(value), /^[0-9a-f]{64}$/);
   });
 });
 
@@ -62,7 +65,7 @@ describe("deriving the pair from this deployment's token", () => {
       accountId: "acc",
       fetch: fetch as never,
     });
-    expect(cred).toEqual({
+    assert.deepEqual(cred, {
       accessKeyId: "the-tokens-own-id",
       secretAccessKey: secretFromTokenValue("cf-token"),
       // The honest half. A working credential with the wrong blast radius looks
@@ -70,8 +73,8 @@ describe("deriving the pair from this deployment's token", () => {
       // left to discover it.
       scoped: false,
     });
-    expect(calls[0]!.url).toContain("/user/tokens/verify");
-    expect(calls[0]!.headers.authorization).toBe("Bearer cf-token");
+    assert.ok(calls[0]!.url.includes("/user/tokens/verify"));
+    assert.equal(calls[0]!.headers.authorization, "Bearer cf-token");
   });
 
   it("never puts the token in a URL", async () => {
@@ -84,7 +87,7 @@ describe("deriving the pair from this deployment's token", () => {
       accountId: "acc",
       fetch: fetch as never,
     });
-    expect(calls[0]!.url).not.toContain("cf-token");
+    assert.ok(!calls[0]!.url.includes("cf-token"));
   });
 
   it("retries the read, since it changes nothing", async () => {
@@ -106,8 +109,8 @@ describe("deriving the pair from this deployment's token", () => {
       accountId: "acc",
       fetch: fetch as never,
     });
-    expect(cred.accessKeyId).toBe("late");
-    expect(n).toBe(3);
+    assert.equal(cred.accessKeyId, "late");
+    assert.equal(n, 3);
   });
 
   it("asks at the account too: an account-owned token is refused at the person's address", async () => {
@@ -120,11 +123,11 @@ describe("deriving the pair from this deployment's token", () => {
       accountId: "acc",
       fetch: fetch as never,
     });
-    expect(cred.accessKeyId).toBe("account-token-id");
-    expect(calls.map((c) => c.url.split("/v4/")[1])).toEqual([
-      "user/tokens/verify",
-      "accounts/acc/tokens/verify",
-    ]);
+    assert.equal(cred.accessKeyId, "account-token-id");
+    assert.deepEqual(
+      calls.map((c) => c.url.split("/v4/")[1]),
+      ["user/tokens/verify", "accounts/acc/tokens/verify"],
+    );
   });
 
   it("names what to check when neither address knows the token", async () => {
@@ -137,14 +140,13 @@ describe("deriving the pair from this deployment's token", () => {
         },
       },
     ]);
-    await expect(
+    await assert.rejects(
       r2CredentialFromToken({
         apiToken: "cf-token",
         accountId: "acc",
         fetch: fetch as never,
       }),
-    ).rejects.toThrow(
-      /9109: Unauthorized.*active and belongs to the account acc/s,
+      { message: /9109: Unauthorized.*active and belongs to the account acc/s },
     );
   });
 
@@ -152,12 +154,13 @@ describe("deriving the pair from this deployment's token", () => {
     const { fetch } = cloudflare([
       { status: 502, body: "<html>bad gateway</html>" },
     ]);
-    await expect(
+    await assert.rejects(
       r2CredentialFromToken({
         apiToken: "cf-token",
         accountId: "acc",
         fetch: fetch as never,
       }),
-    ).rejects.toThrow(/502/);
+      { message: /502/ },
+    );
   });
 });

@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../../src/cli.js";
-import { initRepo } from "../../src/init.js";
-import { loadDefinition } from "../../src/infra/repo.js";
-import { declaredSecrets } from "../../src/infra/secrets-schema.js";
-import { fakeInfra } from "../helpers/fake-infra.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../../src/cli.ts";
+import { initRepo } from "../../src/init/init.ts";
+import { loadDefinition } from "../../src/infra/repo.ts";
+import { declaredSecrets } from "../../src/infra/secrets-schema.ts";
+import { fakeInfra } from "../helpers/fake-infra.ts";
 
 /**
  * The same verbs as secrets-schema.test.ts, over a repository that declares its secrets in
@@ -14,7 +16,7 @@ import { fakeInfra } from "../helpers/fake-infra.js";
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 function repo(profile = "worker"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "secrets-block-"));
+  const dir = tempDir("secrets-block-");
   const r = initRepo({
     dir,
     name: "shop",
@@ -36,7 +38,7 @@ function verb(dir: string, ...argv: string[]) {
     env: {
       REPLICATOR_STATE_TOKEN: "token-value",
       ORCHESTRATOR_STATE_ACCOUNT: ACCOUNT,
-      ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+      ORCHESTRATOR_WORKDIR: tempDir("wd-"),
     },
     infra: fakeInfra().io,
   };
@@ -51,33 +53,34 @@ describe("a repository that declares its secrets in the config", () => {
   it("has no schema file, and the engine reads the block", async () => {
     const dir = repo();
     const cfg = path.join(dir, "orchestrator.config.ts");
-    expect(fs.existsSync(path.join(dir, "secrets.schema.json"))).toBe(false);
+    assert.equal(fs.existsSync(path.join(dir, "secrets.schema.json")), false);
     const loaded = declaredSecrets(await loadDefinition(cfg), cfg);
-    expect(loaded.kind).toBe("ok");
+    assert.equal(loaded.kind, "ok");
     if (loaded.kind !== "ok") return;
-    expect(
+    assert.deepEqual(
       loaded.schema.secrets.map((s) => [s.name, s.required, s.generate]),
-    ).toEqual([
-      ["sessionKey", true, "random-hex-32"],
-      ["zoneId", true, undefined],
-    ]);
+      [
+        ["sessionKey", true, "random-hex-32"],
+        ["zoneId", true, undefined],
+      ],
+    );
   });
 
   it("`infra secrets check` names what a stage lacks, with the exact commands", async () => {
     const r = await verb(repo(), "secrets", "check");
-    expect(r.code).toBe(1);
-    expect(r.text).toContain("sessionKey");
-    expect(r.text).toContain("zoneId");
+    assert.equal(r.code, 1);
+    assert.ok(r.text.includes("sessionKey"), r.text);
+    assert.ok(r.text.includes("zoneId"), r.text);
   });
 
   it("the preflight of `infra diff` refuses a stage that lacks a required value", async () => {
     const r = await verb(repo(), "diff");
-    expect(r.code).not.toBe(0);
-    expect(r.text).toContain("zoneId");
+    assert.notEqual(r.code, 0);
+    assert.ok(r.text.includes("zoneId"), r.text);
   });
 
   it("a static profile declares an empty block: nothing is required and the check passes", async () => {
     const r = await verb(repo("static-site"), "secrets", "check");
-    expect(r.code).toBe(0);
+    assert.equal(r.code, 0);
   });
 });

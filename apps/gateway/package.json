@@ -1,5 +1,5 @@
 {
-  "name": "gateway",
+  "name": "@clankerlabs/gateway",
   "version": "0.4.3",
   "private": true,
   "type": "module",
@@ -13,9 +13,9 @@
   },
   "scripts": {
     "start": "node dist/gateway-server.js serve",
-    "test": "node scripts/build.ts && node --import ./test/register.mjs --test --test-timeout=300000 --test-concurrency=4 \"test/**/*.test.mjs\"",
+    "test": "node scripts/build.ts && node --import ./test/register.ts --test --test-timeout=300000 --test-concurrency=4 \"test/**/*.test.ts\"",
     "build": "node scripts/build.ts",
-    "check:types": "tsc --noEmit",
+    "check:types": "tsc -p .",
     "knip": "knip"
   },
   "dependencies": {

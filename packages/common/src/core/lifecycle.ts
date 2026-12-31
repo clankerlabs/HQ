@@ -3,7 +3,8 @@
  * stepped by one pure function that never throws, and enumerable so a test can decide every
  * (state, event) pair.
  *
- * Zero dependencies, no platform global: the gateway's bundle, the web app and Node all use it.
+ * Zero dependencies, no platform global: the gateway's bundle, the web app and Node all use it. The base image and
+ * the published `hq` carry this file alone, so it imports nothing, not even from this folder.
  * `expectTable`, the table-test helper, is the separate entry `./core/lifecycle-test`.
  */
 

@@ -2,12 +2,12 @@
 // outlives a sign-in here, so everyone who went in is asked about again every hour (the same gates as every request
 // here), and one who lost their access is removed there, which ends all of it. The same look makes the managers of this
 // gateway admins there: they add the team's shared accounts.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { accessStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import type { Person } from "../auth/errors.ts";
 import { githubSettings } from "../auth/settings.ts";
 import { Store } from "../auth/store.ts";
-import { messageOf } from "../shared/http.ts";
 import { row, rows } from "../shared/sql.ts";
 import { type AdminSession, adminSession } from "./members.ts";
 import { managersOf, memberId, toolsSettings } from "./settings.ts";

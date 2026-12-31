@@ -1,17 +1,17 @@
 import * as command from "@pulumi/command";
 import * as docker from "@pulumi/docker";
 import * as pulumi from "@pulumi/pulumi";
-import { FRONT_LABEL, frontNetwork } from "../../container/front-network.js";
+import { FRONT_LABEL, frontNetwork } from "../../container/front-network.ts";
 import type {
   EnvValue,
   PodContainer,
   PodModel,
   PodMount,
   PodNetwork,
-} from "../../pod/model.js";
-import { JOIN_NETWORK } from "./engine.js";
-import { capabilityNames, pidsLimitCommand } from "./host.js";
-import { ownHosts } from "./own-hosts.js";
+} from "../../pod/model.ts";
+import { JOIN_NETWORK } from "./engine.ts";
+import { capabilityNames, pidsLimitCommand } from "./host.ts";
+import { ownHosts } from "./own-hosts.ts";
 
 /**
  * THE COMPOSE RUNTIME's PROGRAM: the portable pod model (`pod/model.ts`) as resources of the

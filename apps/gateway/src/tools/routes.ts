@@ -25,7 +25,7 @@
 import { requirePerson } from "../auth/principal.ts";
 import { podSettings } from "../auth/settings.ts";
 import { integrationAt } from "../connect/servers.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { errorAnswer, fail, json } from "../shared/http.ts";
 import { at, type JsonObject, readObject } from "../shared/json.ts";
 import { agentsPage, endAgent, setAgents } from "./agents.ts";

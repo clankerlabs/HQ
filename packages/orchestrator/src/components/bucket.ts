@@ -1,7 +1,6 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { checkRegion } from "../policy.js";
-import { withPriorType } from "./prior-type.js";
+import { checkRegion } from "../app/policy.ts";
 
 export interface BucketArgs {
   accountId: pulumi.Input<string>;
@@ -23,7 +22,7 @@ export class Bucket extends pulumi.ComponentResource {
     args: BucketArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super("orchestrator:index:Bucket", name, {}, withPriorType("Bucket", opts));
+    super("orchestrator:index:Bucket", name, {}, opts);
     checkRegion("Bucket", name, args.location ?? "WNAM");
     this.bucket = new cloudflare.R2Bucket(
       `${name}-bucket`,

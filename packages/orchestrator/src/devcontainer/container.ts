@@ -1,7 +1,7 @@
-import type { ContainerExtras } from "../schema/container-config.js";
-import { SLUG_PATTERN } from "../schema/refs.js";
-import { isRecord } from "./jsonc.js";
-import { shellWords } from "./compose.js";
+import { isObject } from "@clankerlabs/common/core/values";
+import type { ContainerExtras } from "../schema/container-config.ts";
+import { SLUG_PATTERN } from "../schema/refs.ts";
+import { shellWords } from "./compose.ts";
 
 /**
  * WHAT A FILE ASKS OF ITS OWN CONTAINER beside its image: `mounts`, `runArgs`, and the same things a compose file
@@ -50,7 +50,7 @@ interface Mount {
 
 function readMount(entry: unknown, short = false): Mount | undefined {
   const text = String(entry);
-  if (!isRecord(entry) && (short || !text.includes("="))) {
+  if (!isObject(entry) && (short || !text.includes("="))) {
     const [a, b, mode] = text.split(":");
     const [source, target] = b === undefined ? [undefined, a!] : [a, b];
     return {
@@ -60,7 +60,7 @@ function readMount(entry: unknown, short = false): Mount | undefined {
       readOnly: (mode ?? "").split(",").includes("ro"),
     };
   }
-  const of: Record<string, unknown> = isRecord(entry)
+  const of: Record<string, unknown> = isObject(entry)
     ? entry
     : Object.fromEntries(
         text.split(",").map((part) => {
@@ -96,13 +96,19 @@ export class ContainerReader {
   private readonly env: Record<string, string> = {};
   private readonly warnings: string[] = [];
 
-  constructor(
-    private readonly o: {
-      /** Where the clone is; what a file mounts inside it is on the clone's own volume already. */
-      folder: string;
-      home: string;
-    },
-  ) {}
+  private readonly o: {
+    /** Where the clone is; what a file mounts inside it is on the clone's own volume already. */
+    folder: string;
+    home: string;
+  };
+
+  constructor(o: {
+    /** Where the clone is; what a file mounts inside it is on the clone's own volume already. */
+    folder: string;
+    home: string;
+  }) {
+    this.o = o;
+  }
 
   private inClone(target: string): boolean {
     return target === this.o.folder || target.startsWith(`${this.o.folder}/`);
@@ -154,7 +160,7 @@ export class ContainerReader {
   }
 
   limit(name: string, value: unknown): void {
-    const [soft, hard] = isRecord(value)
+    const [soft, hard] = isObject(value)
       ? [value.soft, value.hard]
       : String(value).split(":");
     const s = Number(soft);
@@ -317,11 +323,11 @@ export function readContainer(
   const c = new ContainerReader(o);
   if (service) {
     for (const v of Array.isArray(service.volumes) ? service.volumes : [])
-      if (!isRecord(v) || v.repo === undefined)
+      if (!isObject(v) || v.repo === undefined)
         c.mount(v, "dockerComposeFile", true);
     for (const t of strings(service.tmpfs)) c.memory(t, "dockerComposeFile");
     c.shared(service.shm_size);
-    if (isRecord(service.ulimits))
+    if (isObject(service.ulimits))
       for (const [name, value] of Object.entries(service.ulimits))
         c.limit(name, value);
     const refused: string[] = [];

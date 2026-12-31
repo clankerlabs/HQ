@@ -27,7 +27,7 @@ import https from "node:https";
 import net from "node:net";
 import type { Duplex } from "node:stream";
 import tls from "node:tls";
-import { messageOf } from "../shared/http.ts";
+import { messageOf } from "@clankerlabs/common/core/values";
 
 const HTTP_SCHEMES = ["http:", "https:"];
 

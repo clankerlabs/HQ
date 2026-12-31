@@ -1,15 +1,15 @@
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { transition } from "../lifecycle/lifecycle.js";
+import { transition } from "@clankerlabs/common/core/lifecycle";
+import { sha256 } from "../shared/values.ts";
 import {
-  bootstrap,
+  bootstrapLifecycle,
   type BootstrapEvent,
   type BootstrapState,
-} from "./bootstrap-lifecycle.js";
-import type { SetupPlanReport } from "./plan.js";
-import { FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.js";
-import { phoneRoute } from "./credential-catalog.js";
+} from "./bootstrap-lifecycle.ts";
+import type { SetupPlanReport } from "./plan.ts";
+import { FLEET_FILE, fleetFileIn } from "../fleet/fleet-file.ts";
+import { phoneRoute } from "./credential-catalog.ts";
 
 /**
  * `orchestrator bootstrap --host <id>`: one resumable driver over the verbs that take a team from
@@ -107,7 +107,7 @@ export function readRecord(
   if (
     r.version !== 1 ||
     r.host !== host ||
-    !bootstrap.stateNames.includes(r.state as BootstrapState)
+    !bootstrapLifecycle.stateNames.includes(r.state as BootstrapState)
   )
     throw new BootstrapError(
       `${file} is not this host's record: delete it to start again`,
@@ -148,7 +148,7 @@ function writeRecord(
 }
 
 function previewDigest(preview: string): string {
-  return crypto.createHash("sha256").update(preview).digest("hex").slice(0, 16);
+  return sha256(preview).slice(0, 16);
 }
 
 export async function runBootstrap(
@@ -161,7 +161,7 @@ export async function runBootstrap(
   const file = recordPath(deps.root, deps.host);
   const held = readRecord(file, deps.host);
   const previous = held?.state ?? null;
-  let state: BootstrapState = held?.state ?? bootstrap.initial;
+  let state: BootstrapState = held?.state ?? bootstrapLifecycle.initial;
   let digest = held?.digest;
   const effects: string[] = [];
   const report: BootstrapReport = {
@@ -176,7 +176,7 @@ export async function runBootstrap(
     next: [],
   };
   const feed = (event: BootstrapEvent): void => {
-    const r = transition(bootstrap, state, event);
+    const r = transition(bootstrapLifecycle, state, event);
     if (!r.ok)
       throw new BootstrapError(`bootstrap: ${state} cannot take ${event}`);
     state = r.state;

@@ -1,11 +1,13 @@
-import { expectTable } from "../../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   assertPodVerb,
   PodVerbRefused,
   podLifecycle,
   podStateOf,
   refusalFor,
-} from "../../src/container/pod-lifecycle.js";
+} from "../../src/container/pod-lifecycle.ts";
 
 const no = { refused: true } as const;
 const write = { to: "provisioning", effects: ["write-record"] } as const;
@@ -96,13 +98,13 @@ describe("the pod lifecycle: every (state, event) pair is decided", () => {
         removed: no,
         removed_with_volumes: no,
       },
-      "needs-migration": {
+      "single-container": {
         provision: no,
         sync: no,
         select: no,
         teardown: { to: "absent" },
         purge: { to: "purged" },
-        fleet_sync: { to: "needs-migration" },
+        fleet_sync: { to: "single-container" },
         provisioned: no,
         provisioned_stale: no,
         provision_failed: no,
@@ -110,38 +112,45 @@ describe("the pod lifecycle: every (state, event) pair is decided", () => {
         removed_with_volumes: no,
       },
     });
-    expect(pairs).toBe(77);
+    assert.equal(pairs, 77);
   });
 });
 
 describe("what the host observes", () => {
   it("maps the record to a state", () => {
-    expect(podStateOf({ record: undefined })).toBe("absent");
-    expect(podStateOf({ record: { v: 1 } })).toBe("needs-migration");
-    expect(podStateOf({ record: { v: 2 } })).toBe("running");
-    expect(podStateOf({ record: { v: 2, phase: "tearing-down" } })).toBe(
+    assert.equal(podStateOf({ record: undefined }), "absent");
+    assert.equal(podStateOf({ record: { v: 1 } }), "single-container");
+    assert.equal(podStateOf({ record: { v: 2 } }), "running");
+    assert.equal(
+      podStateOf({ record: { v: 2, phase: "tearing-down" } }),
       "tearing-down",
     );
   });
 
   it("refuses a verb in a state that cannot take it, with a message that names the way out", () => {
-    expect(refusalFor("absent", "select", "dev-al")).toBe(
+    assert.equal(
+      refusalFor("absent", "select", "dev-al"),
       "select: dev-al holds no pod record — run provision first",
     );
-    expect(refusalFor("absent", "sync", "dev-al")).toContain(
-      "run provision first",
+    assert.ok(
+      refusalFor("absent", "sync", "dev-al")?.includes("run provision first"),
     );
-    expect(refusalFor("purged", "sync", "dev-al")).toContain(
-      "run provision first",
+    assert.ok(
+      refusalFor("purged", "sync", "dev-al")?.includes("run provision first"),
     );
-    expect(refusalFor("tearing-down", "provision", "dev-al")).toContain(
-      "run teardown again to finish it",
+    assert.ok(
+      refusalFor("tearing-down", "provision", "dev-al")?.includes(
+        "run teardown again to finish it",
+      ),
     );
-    expect(refusalFor("needs-migration", "provision", "dev-al")).toContain(
-      "v1 single container",
+    assert.ok(
+      refusalFor("single-container", "provision", "dev-al")?.includes(
+        "single container",
+      ),
     );
-    expect(refusalFor("running", "sync", "dev-al")).toBeUndefined();
-    expect(() => assertPodVerb("absent", "select", "dev-al")).toThrow(
+    assert.equal(refusalFor("running", "sync", "dev-al"), undefined);
+    assert.throws(
+      () => assertPodVerb("absent", "select", "dev-al"),
       PodVerbRefused,
     );
   });

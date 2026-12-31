@@ -1,6 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { withPriorType } from "./prior-type.js";
 
 export interface SecretsStoreArgs {
   accountId: pulumi.Input<string>;
@@ -38,12 +37,7 @@ export class SecretsStore extends pulumi.ComponentResource {
     args: SecretsStoreArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:SecretsStore",
-      name,
-      {},
-      withPriorType("SecretsStore", opts),
-    );
+    super("orchestrator:index:SecretsStore", name, {}, opts);
     const protect = args.protect ?? true;
     this.store = args.existingStoreId
       ? undefined

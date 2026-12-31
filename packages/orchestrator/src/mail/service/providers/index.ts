@@ -3,14 +3,14 @@
  * configuration picks the provider; a client never names one. A provider is
  * handed one message at a time and nothing else.
  */
-import type { MailDeps, MailEnv, OutboundMessage } from "../types.js";
-import { cloudflareProvider } from "./cloudflare.js";
-import { sesProvider } from "./aws-ses.js";
-import { httpProvider } from "./http.js";
-import { logProvider } from "./log.js";
-import { ProviderError } from "./error.js";
+import type { MailDeps, MailEnv, OutboundMessage } from "../types.ts";
+import { cloudflareProvider } from "./cloudflare.ts";
+import { sesProvider } from "./aws-ses.ts";
+import { httpProvider } from "./http.ts";
+import { logProvider } from "./log.ts";
+import { ProviderError } from "./error.ts";
 
-export { ProviderError } from "./error.js";
+export { ProviderError } from "./error.ts";
 
 export interface MailProvider {
   readonly name: string;

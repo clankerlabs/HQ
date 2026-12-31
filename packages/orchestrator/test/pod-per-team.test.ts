@@ -1,5 +1,11 @@
-import { planPod, podNetContainerName, podProjectName } from "../src/plan.js";
-import { acmeHost, memberFile, podRead } from "./helpers/pod-read.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  planPod,
+  podNetContainerName,
+  podProjectName,
+} from "../src/plan/plan.ts";
+import { acmeHost, memberFile, podRead } from "./helpers/pod-read.ts";
 
 /**
  * One pod per person per team. A team is a fleet, and the pod's record is named by its
@@ -30,30 +36,31 @@ describe("one pod per person per team", () => {
     const acme = plan(team("acme"));
     const beta = plan(team("beta"));
 
-    expect(acme.project).toBe("dev-alice-acme");
-    expect(beta.project).toBe("dev-alice-beta");
+    assert.equal(acme.project, "dev-alice-acme");
+    assert.equal(beta.project, "dev-alice-beta");
     // the project is the record's stage, so the two records never meet
-    expect(acme.project).not.toBe(beta.project);
-    expect(acme.net).toBe("dev-alice-acme-net-1");
-    expect(beta.net).toBe("dev-alice-beta-net-1");
-    expect(acme.tailscaleHostname).toBe("dev-alice-acme");
-    expect(beta.tailscaleHostname).toBe("dev-alice-beta");
-    expect(acme.apex).toBe("dev-alice-acme.acme.example");
-    expect(beta.apex).toBe("dev-alice-beta.acme.example");
+    assert.notEqual(acme.project, beta.project);
+    assert.equal(acme.net, "dev-alice-acme-net-1");
+    assert.equal(beta.net, "dev-alice-beta-net-1");
+    assert.equal(acme.tailscaleHostname, "dev-alice-acme");
+    assert.equal(beta.tailscaleHostname, "dev-alice-beta");
+    assert.equal(acme.apex, "dev-alice-acme.acme.example");
+    assert.equal(beta.apex, "dev-alice-beta.acme.example");
 
     const containers = (p: typeof acme) => p.members.map((m) => m.container);
-    expect(containers(acme)).toEqual(["dev-alice-acme-app-1"]);
-    expect(containers(beta)).toEqual(["dev-alice-beta-app-1"]);
+    assert.deepEqual(containers(acme), ["dev-alice-acme-app-1"]);
+    assert.deepEqual(containers(beta), ["dev-alice-beta-app-1"]);
 
     const names = new Set(acme.hostnames);
-    for (const h of beta.hostnames) expect(names.has(h)).toBe(false);
+    for (const h of beta.hostnames) assert.equal(names.has(h), false);
   });
 
   it("the team's literal does not change who the pod is for: two people in one team stay apart too", () => {
     const read = team("acme");
-    expect(plan(read, "alice").project).toBe("dev-alice-acme");
-    expect(plan(read, "bob").project).toBe("dev-bob-acme");
-    expect(plan(read, "alice").tailscaleHostname).not.toBe(
+    assert.equal(plan(read, "alice").project, "dev-alice-acme");
+    assert.equal(plan(read, "bob").project, "dev-bob-acme");
+    assert.notEqual(
+      plan(read, "alice").tailscaleHostname,
       plan(read, "bob").tailscaleHostname,
     );
   });
@@ -61,17 +68,18 @@ describe("one pod per person per team", () => {
   it("two fleets that keep the default templates name the same pod for the same login", () => {
     const one = plan(podRead(entries));
     const two = plan(podRead(entries));
-    expect(one.project).toBe("dev-alice");
-    expect(two.project).toBe(one.project);
-    expect(two.net).toBe(one.net);
-    expect(two.tailscaleHostname).toBe(one.tailscaleHostname);
-    expect(two.apex).toBe(one.apex);
+    assert.equal(one.project, "dev-alice");
+    assert.equal(two.project, one.project);
+    assert.equal(two.net, one.net);
+    assert.equal(two.tailscaleHostname, one.tailscaleHostname);
+    assert.equal(two.apex, one.apex);
   });
 
   it("the project is the first label of the apex template, as the pod's record is named", () => {
-    expect(podProjectName("dev-{user}-acme.{zone}", "alice")).toBe(
+    assert.equal(
+      podProjectName("dev-{user}-acme.{zone}", "alice"),
       "dev-alice-acme",
     );
-    expect(podNetContainerName("dev-alice-acme")).toBe("dev-alice-acme-net-1");
+    assert.equal(podNetContainerName("dev-alice-acme"), "dev-alice-acme-net-1");
   });
 });

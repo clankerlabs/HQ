@@ -1,10 +1,10 @@
-import type { Fleet } from "../schema/fleet.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import type { HostRefResolvers, ResolvedHost } from "../hostref.js";
-import { readFleet } from "../fleet/read.js";
-import { unreachableJoinErrors } from "../fleet/discover.js";
-import { parseDevcontainer } from "../fleet/parse-devcontainer.js";
-import { gatewayConnectDecls, type GatewayConnectDecl } from "./gateway.js";
+import type { Fleet } from "../schema/fleet.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import type { HostRefResolvers, ResolvedHost } from "../fleet/host-ref.ts";
+import { readFleet } from "../fleet/read.ts";
+import { unreachableJoinErrors } from "../fleet/discover.ts";
+import { parseDevcontainer } from "../fleet/parse-devcontainer.ts";
+import { gatewayConnectDecls, type GatewayConnectDecl } from "./gateway.ts";
 
 /**
  * What `host up|converge` reads from the FLEET beyond its repository list:

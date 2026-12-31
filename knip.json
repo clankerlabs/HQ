@@ -8,11 +8,8 @@
         ".github/scripts/*.{mjs,py}"
       ],
       "project": ["scripts/**", "tests/**", ".agents/**", ".github/scripts/**"],
-      "ignoreDependencies": [
-        "^@[a-z0-9-]+/(common|orchestrator)$",
-        "tsx",
-        "zod"
-      ]
+      "ignoreDependencies": ["^@[a-z0-9-]+/(common|orchestrator)$", "zod"],
+      "node": false
     },
     "packages/orchestrator": {
       "entry": [
@@ -23,9 +20,9 @@
         "src/infra/host-entry.ts",
         "src/infra/repo-entry.ts",
         "src/runtime/compose/entry.ts",
-        "scripts/*.mjs",
-        "test/helpers/*.mjs",
+        "test/helpers/{exec-machine-program,fake-terraform,fake-terraform-stage}.ts",
         "src/mail/service/entry.ts",
+        "src/replicator/**/*.ts",
         "src/runtime/in-place/redis-rest.mjs"
       ],
       "project": ["src/**", "bin/**", "scripts/**", "test/**"],
@@ -46,18 +43,17 @@
       "project": ["src/**", "test/**"]
     },
     "packages/coordinator": {
-      "entry": ["bin/*.mjs", "test/**/*.test.mjs", "src/*-lifecycle.mjs"],
+      "entry": ["bin/*.mjs", "test/**/*.test.ts"],
       "project": ["bin/**", "src/**", "test/**"],
       "ignoreBinaries": ["vb", "script"]
     },
     "packages/hq": {
-      "entry": ["bin/*.mjs", "scripts/*.mjs", "test/**/*.test.mjs"],
+      "entry": ["bin/*.mjs", "scripts/*.ts", "test/**/*.test.ts"],
       "project": ["bin/**", "src/**", "scripts/**", "test/**"],
       "ignoreDependencies": ["@vercel/board"]
     }
   },
-  "ignore": ["**/fixtures/**"],
-  "ignoreBinaries": ["jq", "flock", "caddy"],
+  "ignoreBinaries": ["jq", "flock", "visudo", "playwright", "caddy"],
   "ignoreIssues": {
     "packages/orchestrator/src/**": ["exports", "types"],
     "packages/orchestrator/test/**": ["exports", "types"]

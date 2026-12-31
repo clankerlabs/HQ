@@ -133,10 +133,9 @@ runs:
         set -euo pipefail
         case "$INSTALL" in
           engine)
-            # The engine workspace and its RUNTIME dependencies (tsx runs the
-            # TypeScript sources -- bin/orchestrator.js -- so tsx, yaml, zod and the
+            # The engine workspace and its RUNTIME dependencies (yaml, zod and the
             # Pulumi SDKs are `dependencies`, not dev). The root's dev tree
-            # (jest, eslint, typescript) is not installed: a factory verb on a
+            # (oxlint, typescript) is not installed: a factory verb on a
             # customer runner needs none of it.
             pnpm install --frozen-lockfile --prod --filter "@clankerlabs/orchestrator..."
             ;;
@@ -163,7 +162,7 @@ runs:
           exit 0
         fi
         # `orchestrator --help` exercises the whole load path: bin/orchestrator.js →
-        # tsx → src/cli.ts and its imports (zod, yaml). A missing runtime
+        # src/cli.ts and its imports (zod, yaml). A missing runtime
         # dependency fails HERE, in the setup step that owns the install,
         # rather than inside the first real verb.
         node "$BIN" --help >/dev/null

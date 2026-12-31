@@ -1,12 +1,13 @@
 // The Worker's calls to the boards' objects: a client's request passed on, and calls this server makes itself for a caller
 // it has already authenticated. The board judges both alike, as the caller they are made as.
+import { isObject, messageOf } from "@clankerlabs/common/core/values";
 import type { Principal } from "../auth/principal.ts";
 import { publicOrigin } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { BOARD_BODY_MAX_BYTES, boundedBody } from "../shared/body.ts";
 import { BOARD_NAME_PATTERN } from "../shared/gate.ts";
-import { envelope, messageOf } from "../shared/http.ts";
-import { at, isObject, readJson } from "../shared/json.ts";
+import { envelope } from "../shared/http.ts";
+import { at, readJson } from "../shared/json.ts";
 import {
   BOARD_HEADER,
   type BoardCaller,

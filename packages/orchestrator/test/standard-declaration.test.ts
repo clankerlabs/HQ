@@ -1,4 +1,6 @@
-import { orchestrator } from "../src/index.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { orchestrator } from "../src/index.ts";
 
 const base = {
   name: "demo",
@@ -8,7 +10,7 @@ const base = {
 
 describe("orchestrator.app standard", () => {
   it("accepts a declaration with reasoned exemptions", () => {
-    expect(
+    assert.equal(
       orchestrator.app({
         ...base,
         standard: {
@@ -16,24 +18,28 @@ describe("orchestrator.app standard", () => {
           exempt: [{ path: "gateway", reason: "own lockfile" }],
         },
       }).standard?.profile,
-    ).toBe("repo");
+      "repo",
+    );
   });
 
   it("refuses an exemption without a reason", () => {
-    expect(() =>
-      orchestrator.app({
-        ...base,
-        standard: {
-          profile: "repo",
-          exempt: [{ path: "gateway", reason: " " }],
-        },
-      }),
-    ).toThrow(/needs a reason/);
+    assert.throws(
+      () =>
+        orchestrator.app({
+          ...base,
+          standard: {
+            profile: "repo",
+            exempt: [{ path: "gateway", reason: " " }],
+          },
+        }),
+      { message: /needs a reason/ },
+    );
   });
 
   it("refuses a declaration with no profile", () => {
-    expect(() =>
-      orchestrator.app({ ...base, standard: { profile: "" } }),
-    ).toThrow(/standard\.profile/);
+    assert.throws(
+      () => orchestrator.app({ ...base, standard: { profile: "" } }),
+      { message: /standard\.profile/ },
+    );
   });
 });

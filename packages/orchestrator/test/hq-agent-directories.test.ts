@@ -1,11 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { agentDirectories, defaultLayout } from "../src/fleet/layout.js";
 import { spawnSync } from "node:child_process";
-import { AGENT_FILES_MODES } from "../src/schema/fleet.js";
-import { checkHq, syncHq } from "../src/standard/hq.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { agentDirectories, defaultLayout } from "../src/fleet/layout.ts";
+import { AGENT_FILES_MODES } from "../src/schema/fleet.ts";
+import { checkHq, syncHq } from "../src/standard/hq.ts";
 
 /**
  * The folders an agent started in the HQ may read besides the HQ: they follow the
@@ -17,7 +18,7 @@ import { checkHq, syncHq } from "../src/standard/hq.js";
 let tmp: string;
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hq-dirs-"));
+  tmp = tempDir("hq-dirs-");
 });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -37,13 +38,13 @@ function hqWith(workspace: string): string {
 describe("agentDirectories", () => {
   it("side by side is the folder above the repository that holds the HQ", () => {
     const hq = path.join(tmp, "hq", ".hq");
-    expect(agentDirectories(hq, defaultLayout(hq))).toEqual(["../../"]);
+    assert.deepEqual(agentDirectories(hq, defaultLayout(hq)), ["../../"]);
   });
 
   it("a root inside the HQ needs no entry", () => {
     const hq = path.join(tmp, "hq", ".hq");
     const layout = { ...defaultLayout(hq), root: path.join(hq, "repos") };
-    expect(agentDirectories(hq, layout)).toEqual([]);
+    assert.deepEqual(agentDirectories(hq, layout), []);
   });
 
   it("a path that leaves the root is listed once, after the root", () => {
@@ -53,7 +54,7 @@ describe("agentDirectories", () => {
       root: path.join(hq, "repos"),
       paths: { app: "../../../elsewhere/app", web: "web" },
     };
-    expect(agentDirectories(hq, layout)).toEqual(["../../elsewhere/app/"]);
+    assert.deepEqual(agentDirectories(hq, layout), ["../../elsewhere/app/"]);
   });
 });
 
@@ -61,35 +62,36 @@ describe("what syncHq writes in an HQ", () => {
   it("the rules file and the engine's skills inside `.hq/`, and no agent settings file", () => {
     const dir = hqWith("");
     syncHq({ dir, write: true });
-    expect(fs.existsSync(path.join(dir, "AGENTS.md"))).toBe(true);
-    expect(
+    assert.equal(fs.existsSync(path.join(dir, "AGENTS.md")), true);
+    assert.equal(
       fs.existsSync(path.join(dir, ".agents", "skills", "setup", "SKILL.md")),
-    ).toBe(true);
-    expect(fs.existsSync(path.join(dir, ".agents", "worker.md"))).toBe(true);
-    expect(fs.existsSync(path.join(dir, ".claude"))).toBe(false);
-    expect(fs.existsSync(path.join(dir, "CLAUDE.md"))).toBe(false);
-    expect(fs.existsSync(path.join(tmp, "hq", ".claude"))).toBe(false);
+      true,
+    );
+    assert.equal(fs.existsSync(path.join(dir, ".agents", "worker.md")), true);
+    assert.equal(fs.existsSync(path.join(dir, ".claude")), false);
+    assert.equal(fs.existsSync(path.join(dir, "CLAUDE.md")), false);
+    assert.equal(fs.existsSync(path.join(tmp, "hq", ".claude")), false);
   });
 
   it("a repository with no rules file of its own gets one, once, that names the HQ's", () => {
     const dir = hqWith("");
     const r = syncHq({ dir, write: true });
-    expect(r.created).toContain("AGENTS.md (at the repository's root)");
+    assert.ok(r.created.includes("AGENTS.md (at the repository's root)"));
     const root = path.join(tmp, "hq", "AGENTS.md");
-    expect(fs.readFileSync(root, "utf8")).toContain(".hq/AGENTS.md");
+    assert.ok(fs.readFileSync(root, "utf8").includes(".hq/AGENTS.md"));
     fs.writeFileSync(root, "# mine\n");
     const again = syncHq({ dir, write: true });
-    expect(again.created).not.toContain("AGENTS.md (at the repository's root)");
-    expect(fs.readFileSync(root, "utf8")).toBe("# mine\n");
-    expect(again.next.join("\n")).toContain(".hq/AGENTS.md");
+    assert.ok(!again.created.includes("AGENTS.md (at the repository's root)"));
+    assert.equal(fs.readFileSync(root, "utf8"), "# mine\n");
+    assert.ok(again.next.join("\n").includes(".hq/AGENTS.md"));
   });
 
   it("without `write` nothing is written", () => {
     const dir = hqWith("");
     const r = syncHq({ dir, write: false });
-    expect(r.created).toContain("AGENTS.md");
-    expect(fs.existsSync(path.join(dir, "AGENTS.md"))).toBe(false);
-    expect(fs.existsSync(path.join(tmp, "hq", "AGENTS.md"))).toBe(false);
+    assert.ok(r.created.includes("AGENTS.md"));
+    assert.equal(fs.existsSync(path.join(dir, "AGENTS.md")), false);
+    assert.equal(fs.existsSync(path.join(tmp, "hq", "AGENTS.md")), false);
   });
 });
 
@@ -109,13 +111,14 @@ describe("agentFiles", () => {
     const { top, hq } = embedded();
     fs.writeFileSync(path.join(top, "CLAUDE.md"), "# host rules\n");
     const r = syncHq({ dir: hq, write: true });
-    expect(fs.existsSync(path.join(hq, "AGENTS.md"))).toBe(true);
-    expect(fs.existsSync(path.join(hq, "CLAUDE.md"))).toBe(false);
-    expect(fs.existsSync(path.join(hq, ".claude"))).toBe(false);
-    expect(fs.readFileSync(path.join(top, "CLAUDE.md"), "utf8")).toBe(
+    assert.equal(fs.existsSync(path.join(hq, "AGENTS.md")), true);
+    assert.equal(fs.existsSync(path.join(hq, "CLAUDE.md")), false);
+    assert.equal(fs.existsSync(path.join(hq, ".claude")), false);
+    assert.equal(
+      fs.readFileSync(path.join(top, "CLAUDE.md"), "utf8"),
       "# host rules\n",
     );
-    expect(r.next.join("\n")).toContain(".hq/AGENTS.md");
+    assert.ok(r.next.join("\n").includes(".hq/AGENTS.md"));
   });
 
   it("the check names the host's rules file that must point at .hq/AGENTS.md, CLAUDE.md first", () => {
@@ -124,25 +127,27 @@ describe("agentFiles", () => {
     fs.writeFileSync(path.join(top, "AGENTS.md"), "# a\n");
     fs.writeFileSync(path.join(top, "CLAUDE.md"), "@AGENTS.md\n");
     const found = checkHq({ dir: hq });
-    expect(found.map((f) => [f.path, f.message])).toEqual([
-      ["CLAUDE.md", expect.stringContaining(".hq/AGENTS.md")],
-    ]);
+    const got = found.map((f) => [f.path, f.message]);
+    assert.equal(got.length, 1);
+    assert.equal(got[0]!.length, 2);
+    assert.equal(got[0]![0]!, "CLAUDE.md");
+    assert.ok(got[0]![1]!.includes(".hq/AGENTS.md"), got[0]![1]!);
     fs.writeFileSync(
       path.join(top, "CLAUDE.md"),
       "@AGENTS.md\nSee .hq/AGENTS.md\n",
     );
-    expect(checkHq({ dir: hq })).toEqual([]);
+    assert.deepEqual(checkHq({ dir: hq }), []);
   });
 
   it("none writes and checks nothing", () => {
     const { hq } = embedded("agentFiles: none\n");
     const r = syncHq({ dir: hq, write: true });
-    expect([r.created, r.refreshed]).toEqual([[], []]);
-    expect(fs.readdirSync(hq)).toEqual(["factory.yml"]);
-    expect(checkHq({ dir: hq })).toEqual([]);
+    assert.deepEqual([r.created, r.refreshed], [[], []]);
+    assert.deepEqual(fs.readdirSync(hq), ["factory.yml"]);
+    assert.deepEqual(checkHq({ dir: hq }), []);
   });
 
   it("the modes are `pointer` and `none`: there is no third", () => {
-    expect(AGENT_FILES_MODES).toEqual(["pointer", "none"]);
+    assert.deepEqual(AGENT_FILES_MODES, ["pointer", "none"]);
   });
 });

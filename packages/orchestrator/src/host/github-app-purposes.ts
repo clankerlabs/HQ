@@ -70,7 +70,7 @@ function isAppPurpose(x: string): x is AppPurpose {
 }
 
 /** The purpose a name stands for, or undefined when it names none. */
-export function resolveAppPurpose(x: string): AppPurpose | undefined {
+export function findAppPurpose(x: string): AppPurpose | undefined {
   return isAppPurpose(x) ? x : undefined;
 }
 

@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { experimentalHostNotes } from "../src/experimental.js";
-import { EXPERIMENTAL_PROVIDERS } from "../src/schema/experimental.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+import { experimentalHostNotes } from "../src/validate/experimental.ts";
+import { EXPERIMENTAL_PROVIDERS } from "../src/schema/experimental.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * The experimental list is kept in two places that a reader meets one after the other, both on the stability
@@ -58,13 +60,11 @@ const mentions = (all: string[], tokens: string[]) =>
   tokens.every((t) => all.some((s) => s === t || s.includes(t)));
 
 describe("the experimental list", () => {
-  it.each(ITEMS)(
-    "$name is in the stability table and in its list",
-    ({ tokens }) => {
-      expect(mentions(tableSpans, tokens)).toBe(true);
-      expect(mentions(listSpans, tokens)).toBe(true);
-    },
-  );
+  for (const { name, tokens } of ITEMS)
+    it(`${name} is in the stability table and in its list`, () => {
+      assert.equal(mentions(tableSpans, tokens), true);
+      assert.equal(mentions(listSpans, tokens), true);
+    });
 
   it("names the S3 state backend with and without oidc, as `orchestrator validate` does", () => {
     const aws = { backend: "s3", region: "eu-west-1", bucket: "acme-state" };
@@ -78,30 +78,34 @@ describe("the experimental list", () => {
         secrets: { provider: "orchestrator" },
         state: oidc ? { ...aws, oidc: {} } : aws,
       }) as never;
-    expect(experimentalHostNotes(host(false)).join("\n")).toContain(
-      "state.backend: s3",
+    assert.ok(
+      experimentalHostNotes(host(false))
+        .join("\n")
+        .includes("state.backend: s3"),
     );
-    expect(experimentalHostNotes(host(true)).join("\n")).toContain(
-      "state.backend: s3",
+    assert.ok(
+      experimentalHostNotes(host(true))
+        .join("\n")
+        .includes("state.backend: s3"),
     );
     // So neither list may say that only the `oidc` form is experimental.
-    expect(stability).not.toMatch(/backend: s3`,?\s*with `oidc`/);
-    expect(stability).not.toMatch(/state provider with `oidc`/);
+    assert.doesNotMatch(stability, /backend: s3`,?\s*with `oidc`/);
+    assert.doesNotMatch(stability, /state provider with `oidc`/);
   });
 
   it("holds every provider the engine labels, and every table row has a place on the page", () => {
     for (const [capability, set] of Object.entries(EXPERIMENTAL_PROVIDERS))
       for (const provider of set) {
-        expect(tableSpans).toContain(provider);
-        expect(listSpans).toContain(provider);
-        expect(capability).toBeTruthy();
+        assert.ok(tableSpans.includes(provider));
+        assert.ok(listSpans.includes(provider));
+        assert.ok(capability);
       }
     // A row labelled experimental that the page does not list is a label nobody can check.
     for (const row of experimentalRows) {
       const known = ITEMS.some((i) =>
         i.tokens.every((t) => spans(row).some((s) => s.includes(t))),
       );
-      expect({ row, known }).toEqual({ row, known: true });
+      assert.deepEqual({ row, known }, { row, known: true });
     }
   });
 });

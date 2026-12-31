@@ -18,12 +18,12 @@
  * An address is stored once, lower-case, in the subscriber's row and in the job
  * that mails it. It is never logged, never in a webhook and never in an error.
  */
-import { LIST_TOKEN_SEPARATOR, CLIENT_ID, LIST_NAME } from "../contract.js";
-import type { ClientLimits } from "../contract.js";
-import { constantTimeEqual, sha256Hex } from "../crypto.js";
-import { listMac, type ServiceKeys } from "./keys.js";
-import type { Delivery } from "./object.js";
-import type { DurableStorageLike } from "./types.js";
+import { LIST_TOKEN_SEPARATOR, CLIENT_ID, LIST_NAME } from "../contract.ts";
+import type { ClientLimits } from "../contract.ts";
+import { constantTimeEqual, sha256Hex } from "../crypto.ts";
+import { listMac, type ServiceKeys } from "./keys.ts";
+import type { Delivery } from "./object.ts";
+import type { DurableStorageLike } from "./types.ts";
 
 /** A pending address expires, and is deleted, this long after it was first asked for. */
 export const PENDING_TTL_MS = 3 * 86_400_000;
@@ -243,7 +243,11 @@ export function listFooter(
 }
 
 export class ListStore {
-  constructor(private readonly host: ListHost) {}
+  private readonly host: ListHost;
+
+  constructor(host: ListHost) {
+    this.host = host;
+  }
 
   private get storage() {
     return this.host.storage;

@@ -1,6 +1,8 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { hostDownLifecycle } from "../src/host/down-lifecycle.js";
-import { phase } from "../src/host/phase.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { hostDownLifecycle } from "../src/host/down-lifecycle.ts";
+import { phase } from "../src/host/phase.ts";
 
 /** Every (state, event) pair of the host down machine is decided here. */
 describe("the host down machine", () => {
@@ -61,7 +63,7 @@ describe("the host down machine", () => {
       down: { ...none },
       abandoned: { ...none },
     });
-    expect(decided).toBe(110);
+    assert.equal(decided, 110);
   });
 
   const toLifted = () => {
@@ -80,50 +82,52 @@ describe("the host down machine", () => {
       "finish",
     ] as const)
       run.fire(e);
-    expect(run.state).toBe("down");
+    assert.equal(run.state, "down");
     const dry = toLifted();
     dry.fire("preview");
-    expect(dry.state).toBe("previewed");
+    assert.equal(dry.state, "previewed");
   });
 
   it("starts the removal again after a failed step while attempts are left", () => {
     const run = toLifted();
     run.fire("destroy");
     run.fire("release");
-    expect(run.fire("fail", { attempt: 1, attempts: 3 })).toEqual([
+    assert.deepEqual(run.fire("fail", { attempt: 1, attempts: 3 }), [
       "log-retry",
       "wait",
     ]);
-    expect(run.state).toBe("lifted");
+    assert.equal(run.state, "lifted");
     run.fire("destroy");
-    expect(run.state).toBe("destroyed");
+    assert.equal(run.state, "destroyed");
   });
 
   it("gives up with the last error once every attempt is used", () => {
     const run = toLifted();
     run.fire("destroy");
-    expect(run.fire("fail", { attempt: 3, attempts: 3 })).toEqual(["rethrow"]);
-    expect(run.state).toBe("abandoned");
-    expect(() => run.fire("destroy")).toThrow(
-      "host_down: destroy is not legal in abandoned (no-transition)",
-    );
+    assert.deepEqual(run.fire("fail", { attempt: 3, attempts: 3 }), [
+      "rethrow",
+    ]);
+    assert.equal(run.state, "abandoned");
+    assert.throws(() => run.fire("destroy"), {
+      message: /host_down: destroy is not legal in abandoned \(no-transition\)/,
+    });
   });
 
   it("refuses to remove the stack before the images and the protection were handled", () => {
     const run = phase(hostDownLifecycle);
     run.fire("check");
-    expect(() => run.fire("destroy")).toThrow(
-      "host_down: destroy is not legal in checked (no-transition)",
-    );
+    assert.throws(() => run.fire("destroy"), {
+      message: /host_down: destroy is not legal in checked \(no-transition\)/,
+    });
   });
 
   it("refuses to release machines or disarm before the stack is removed", () => {
     const run = toLifted();
-    expect(() => run.fire("release")).toThrow(
-      "host_down: release is not legal in lifted (no-transition)",
-    );
-    expect(() => run.fire("disarm")).toThrow(
-      "host_down: disarm is not legal in lifted (no-transition)",
-    );
+    assert.throws(() => run.fire("release"), {
+      message: /host_down: release is not legal in lifted \(no-transition\)/,
+    });
+    assert.throws(() => run.fire("disarm"), {
+      message: /host_down: disarm is not legal in lifted \(no-transition\)/,
+    });
   });
 });

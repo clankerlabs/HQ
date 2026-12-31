@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
-import * as crypto from "node:crypto";
-import { shellQuote as q } from "../host/shell.js";
-import type { EngineRelease } from "../engine-pin.js";
-import { DEFAULT_DEVCONTAINER_PATH } from "../schema/fleet.js";
-import { STARTER_SCRIPT } from "../runtime/in-place/render.js";
+import { shellQuote as q } from "../host/shell.ts";
+import type { EngineRelease } from "../replica/engine-pin.ts";
+import { DEFAULT_DEVCONTAINER_PATH } from "../schema/fleet.ts";
+import { STARTER_SCRIPT } from "../runtime/in-place/render.ts";
 
 /**
  * The script `setup repo` puts in a repository, in the form a maintainer can read before merging it: it names one
@@ -36,9 +35,6 @@ export interface Made {
   /** HQ made the Claude Code settings file. */
   settings?: true;
 }
-
-export const sha256 = (text: string): string =>
-  crypto.createHash("sha256").update(text).digest("hex");
 
 function madeLines(made: Made): string[] {
   return [

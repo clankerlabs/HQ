@@ -1,23 +1,26 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
 import {
   BACKOFF_MS,
   MAX_JOB_AGE_MS,
   backoffFor,
-} from "../src/mail/service/object.js";
+} from "../src/mail/service/object.ts";
 import {
   buildMime,
   encodedWords,
   mailbox,
   quotedPrintable,
   unstructured,
-} from "../src/mail/service/mime.js";
+} from "../src/mail/service/mime.ts";
 import {
   decodeQuotedPrintable,
   decodeWords,
-} from "../src/mail/service/inbound-mime.js";
-import { providerFor } from "../src/mail/service/providers/index.js";
-import { HTTP_PRESETS } from "../src/mail/service/providers/http.js";
-import { signV4 } from "../src/mail/service/sigv4.js";
-import type { MailEnv, OutboundMessage } from "../src/mail/service/types.js";
+} from "../src/mail/service/inbound-mime.ts";
+import { providerFor } from "../src/mail/service/providers/index.ts";
+import { HTTP_PRESETS } from "../src/mail/service/providers/http.ts";
+import { signV4 } from "../src/mail/service/sigv4.ts";
+import type { MailEnv, OutboundMessage } from "../src/mail/service/types.ts";
 import {
   FakeFetch,
   SUBMISSION,
@@ -25,7 +28,7 @@ import {
   TOKEN,
   clientRecord,
   harness,
-} from "./helpers/mail-fakes.js";
+} from "./helpers/mail-fakes.ts";
 
 const FORM = "/v1/forms/acme.production/demo";
 const ORIGIN = { origin: "https://acme.example" };
@@ -33,7 +36,7 @@ const MIN = 60_000;
 
 describe("delivery queue", () => {
   it("backs off 1m, 5m, 30m, 2h, 12h, then daily", () => {
-    expect(BACKOFF_MS).toEqual([
+    assert.deepEqual(BACKOFF_MS, [
       MIN,
       5 * MIN,
       30 * MIN,
@@ -41,8 +44,8 @@ describe("delivery queue", () => {
       720 * MIN,
       1440 * MIN,
     ]);
-    expect(backoffFor(1)).toBe(MIN);
-    expect(backoffFor(9)).toBe(1440 * MIN);
+    assert.equal(backoffFor(1), MIN);
+    assert.equal(backoffFor(9), 1440 * MIN);
   });
 
   it("a failing webhook is retried on the alarm with backoff, then delivered; the signature is fresh each time", async () => {
@@ -58,38 +61,40 @@ describe("delivery queue", () => {
       () => new Response(null, { status: up ? 204 : 500 }),
     );
     const r = await h.post(FORM, SUBMISSION, ORIGIN);
-    expect(r.status).toBe(202);
+    assert.equal(r.status, 202);
     const obj = h.ns.object("acme.production");
     const jobs = () =>
       [...obj.storage.data.entries()].filter(([k]) => k.startsWith("job:"));
-    expect(jobs()).toHaveLength(1);
-    expect(obj.storage.alarm).toBe(T0 + MIN);
+    assert.equal(jobs().length, 1);
+    assert.equal(obj.storage.alarm, T0 + MIN);
     // The operator mail went out at once; only the webhook waits.
-    expect(h.outbox).toHaveLength(1);
+    assert.equal(h.outbox.length, 1);
 
     h.clock.now = T0 + MIN - 1;
-    expect(await h.ns.runAlarms(h.clock.now)).toBe(0);
+    assert.equal(await h.ns.runAlarms(h.clock.now), 0);
     h.clock.now = T0 + MIN;
     await h.ns.runAlarms(h.clock.now);
-    expect(obj.storage.alarm).toBe(T0 + MIN + 5 * MIN);
-    expect(h.fetch.to("https://hooks.")).toHaveLength(2);
+    assert.equal(obj.storage.alarm, T0 + MIN + 5 * MIN);
+    assert.equal(h.fetch.to("https://hooks.").length, 2);
 
     up = true;
     h.clock.now = T0 + 6 * MIN;
     await h.ns.runAlarms(h.clock.now);
-    expect(jobs()).toHaveLength(0);
+    assert.equal(jobs().length, 0);
     const calls = h.fetch.to("https://hooks.");
-    expect(calls).toHaveLength(3);
-    expect(calls[2]!.headers["x-mail-timestamp"]).toBe(
+    assert.equal(calls.length, 3);
+    assert.equal(
+      calls[2]!.headers["x-mail-timestamp"],
       String((T0 + 6 * MIN) / 1000),
     );
-    expect(calls[0]!.headers["x-mail-delivery"]).toBe(
+    assert.equal(
+      calls[0]!.headers["x-mail-delivery"],
       calls[2]!.headers["x-mail-delivery"],
     );
-    expect(calls[0]!.body).toBe(calls[2]!.body);
-    expect(h.logs.map((l) => JSON.parse(l).event)).toContain("mail.deferred");
+    assert.equal(calls[0]!.body, calls[2]!.body);
+    assert.ok(h.logs.map((l) => JSON.parse(l).event).includes("mail.deferred"));
     // Dedupe records still expire through the alarm.
-    expect(obj.storage.alarm).toBe(T0 + 86_400_000);
+    assert.equal(obj.storage.alarm, T0 + 86_400_000);
   });
 
   it("drops a job after seven days with one log line", async () => {
@@ -113,16 +118,17 @@ describe("delivery queue", () => {
       h.clock.now = obj.storage.alarm!;
       await h.ns.runAlarms(h.clock.now);
     }
-    expect(
+    assert.deepEqual(
       [...obj.storage.data.keys()].filter((k) => k.startsWith("job:")),
-    ).toEqual([]);
-    expect(h.clock.now - T0).toBeLessThanOrEqual(MAX_JOB_AGE_MS);
+      [],
+    );
+    assert.ok(h.clock.now - T0 <= MAX_JOB_AGE_MS);
     // 0, 1m, 6m, 36m, 2h36m, 14h36m, then daily while under seven days.
-    expect(h.fetch.to("https://hooks.")).toHaveLength(12);
+    assert.equal(h.fetch.to("https://hooks.").length, 12);
     const dropped = h.logs
       .map((l) => JSON.parse(l))
       .filter((e) => e.event === "mail.dropped");
-    expect(dropped).toEqual([
+    assert.deepEqual(dropped, [
       {
         event: "mail.dropped",
         clientId: "acme.production",
@@ -148,8 +154,9 @@ describe("delivery queue", () => {
     );
     await h.post(FORM, SUBMISSION, ORIGIN);
     const call = h.fetch.to("https://hooks.")[0]!;
-    expect(call.init.redirect).toBe("manual");
-    expect(h.fetch.calls.some((c) => c.url.startsWith("http://169."))).toBe(
+    assert.equal(call.init.redirect, "manual");
+    assert.equal(
+      h.fetch.calls.some((c) => c.url.startsWith("http://169.")),
       false,
     );
   });
@@ -168,10 +175,11 @@ describe("delivery queue", () => {
     );
     await h.post(FORM, SUBMISSION, ORIGIN);
     const obj = h.ns.object("acme.production");
-    expect(
+    assert.deepEqual(
       [...obj.storage.data.keys()].filter((k) => k.startsWith("job:")),
-    ).toEqual([]);
-    expect(h.logs.join()).toContain('"reason":"mail:http_http_400"');
+      [],
+    );
+    assert.ok(h.logs.join().includes('"reason":"mail:http_http_400"'));
   });
 });
 
@@ -188,7 +196,8 @@ const MESSAGE: OutboundMessage = {
 describe("MIME", () => {
   it("builds headers and a quoted-printable UTF-8 body with CRLF", () => {
     const raw = buildMime(MESSAGE);
-    expect(raw).toBe(
+    assert.equal(
+      raw,
       [
         'From: "Acme" <no-reply@mail.example>',
         "To: team@acme.example",
@@ -221,7 +230,7 @@ describe("MIME", () => {
       .split("\r\n")
       .filter((l) => !l.startsWith(" "))
       .map((l) => l.split(":")[0]);
-    expect(names).toEqual([
+    assert.deepEqual(names, [
       "From",
       "To",
       "Reply-To",
@@ -232,9 +241,12 @@ describe("MIME", () => {
       "Content-Type",
       "Content-Transfer-Encoding",
     ]);
-    expect(head).not.toMatch(/^Bcc:/m);
-    expect(head).toContain(
-      'From: "Acme\\" Bcc: victim@x.example" <no-reply@mail.example>',
+    assert.doesNotMatch(head, /^Bcc:/m);
+    assert.ok(
+      head.includes(
+        'From: "Acme\\" Bcc: victim@x.example" <no-reply@mail.example>',
+      ),
+      head,
     );
     for (const bad of [
       "a@b.example\r\nBcc: c@d.example",
@@ -242,41 +254,44 @@ describe("MIME", () => {
       "<a@b.example>",
       "a@b.example,c@d.example",
     ]) {
-      expect(() => buildMime({ ...MESSAGE, to: bad })).toThrow();
-      expect(() => buildMime({ ...MESSAGE, replyTo: bad })).toThrow();
+      assert.throws(() => buildMime({ ...MESSAGE, to: bad }));
+      assert.throws(() => buildMime({ ...MESSAGE, replyTo: bad }));
     }
-    expect(() =>
+    assert.throws(() =>
       buildMime({ ...MESSAGE, messageId: "x\r\nBcc: y@z.example" }),
-    ).toThrow();
+    );
   });
 
   it("non-ASCII names and subjects are RFC 2047 words of at most 75 characters that round-trip", () => {
     const subject = "Grüße aus Köln: " + "äöü ".repeat(30);
     const header = unstructured(subject);
     for (const w of header.split("\r\n ")) {
-      expect(w.length).toBeLessThanOrEqual(75);
-      expect(w).toMatch(/^=\?utf-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+      assert.ok(w.length <= 75);
+      assert.match(w, /^=\?utf-8\?B\?[A-Za-z0-9+/=]+\?=$/);
     }
-    expect(decodeWords(header.replace(/\r\n /g, " "))).toBe(
+    assert.equal(
+      decodeWords(header.replace(/\r\n /g, " ")),
       subject.trim().replace(/\s+/g, " "),
     );
-    expect(mailbox("Zoë", "a@b.example")).toBe(
+    assert.equal(
+      mailbox("Zoë", "a@b.example"),
       `${encodedWords("Zoë")[0]} <a@b.example>`,
     );
     // Emoji are never split across words.
-    expect(
+    assert.equal(
       encodedWords("😀".repeat(30)).every(
         (w) => decodeWords(w) === decodeWords(w).replace(/�/g, ""),
       ),
-    ).toBe(true);
+      true,
+    );
   });
 
   it("quoted-printable keeps lines at 76 and round-trips", () => {
     const text = "é".repeat(100) + " trailing \nnext=line\t";
     const qp = quotedPrintable(text);
-    for (const l of qp.split("\r\n")) expect(l.length).toBeLessThanOrEqual(76);
+    for (const l of qp.split("\r\n")) assert.ok(l.length <= 76);
     const back = new TextDecoder().decode(decodeQuotedPrintable(qp));
-    expect(back).toBe(text.replace(/\n/g, "\r\n"));
+    assert.equal(back, text.replace(/\n/g, "\r\n"));
   });
 });
 
@@ -298,13 +313,16 @@ describe("SigV4 (AWS's published test-suite vectors)", () => {
       headers: {},
       body: "",
     });
-    expect(s.canonicalRequest).toBe(
+    assert.equal(
+      s.canonicalRequest,
       "GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     );
-    expect(s.stringToSign).toBe(
+    assert.equal(
+      s.stringToSign,
       "AWS4-HMAC-SHA256\n20150830T123600Z\n20150830/us-east-1/service/aws4_request\nbb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63",
     );
-    expect(s.headers.authorization).toBe(
+    assert.equal(
+      s.headers.authorization,
       "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
     );
   });
@@ -317,7 +335,8 @@ describe("SigV4 (AWS's published test-suite vectors)", () => {
       headers: {},
       body: "",
     });
-    expect(s.signature).toBe(
+    assert.equal(
+      s.signature,
       "5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b",
     );
   });
@@ -330,7 +349,8 @@ describe("SigV4 (AWS's published test-suite vectors)", () => {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "Param1=value1",
     });
-    expect(s.headers.authorization).toBe(
+    assert.equal(
+      s.headers.authorization,
       "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=ff11897932ad3f4e8b18135d722051e5ac45fc38421b1da7b9d196a0fe09473a",
     );
   });
@@ -346,11 +366,15 @@ describe("providers", () => {
   it("cloudflare: a raw MIME message through the send_email binding", async () => {
     const sent: { from: string; to: string; raw: string }[] = [];
     class FakeEmailMessage {
-      constructor(
-        readonly from: string,
-        readonly to: string,
-        readonly raw: string,
-      ) {}
+      readonly from: string;
+      readonly to: string;
+      readonly raw: string;
+
+      constructor(from: string, to: string, raw: string) {
+        this.from = from;
+        this.to = to;
+        this.raw = raw;
+      }
     }
     const env = {
       ...baseEnv,
@@ -360,26 +384,28 @@ describe("providers", () => {
       },
     } as MailEnv;
     await providerFor(env, { EmailMessage: FakeEmailMessage }).send(MESSAGE);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.from).toBe("no-reply@mail.example");
-    expect(sent[0]!.to).toBe("team@acme.example");
-    expect(sent[0]!.raw).toBe(buildMime(MESSAGE));
-    await expect(
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.from, "no-reply@mail.example");
+    assert.equal(sent[0]!.to, "team@acme.example");
+    assert.equal(sent[0]!.raw, buildMime(MESSAGE));
+    await assert.rejects(
       providerFor(
         { ...env, SEND_EMAIL: undefined },
         { EmailMessage: FakeEmailMessage },
       ).send(MESSAGE),
-    ).rejects.toMatchObject({
-      reason: "binding_missing",
-      permanent: true,
-    });
+      {
+        reason: "binding_missing",
+        permanent: true,
+      },
+    );
     const failing = {
       ...env,
       SEND_EMAIL: { send: async () => Promise.reject(new Error("x")) },
     };
-    await expect(
+    await assert.rejects(
       providerFor(failing, { EmailMessage: FakeEmailMessage }).send(MESSAGE),
-    ).rejects.toMatchObject({ permanent: false });
+      { permanent: false },
+    );
   });
 
   it("aws-ses: SESv2 Content.Simple, signed for the region", async () => {
@@ -399,10 +425,11 @@ describe("providers", () => {
       from: { name: "Zoë & Co", address: "no-reply@mail.example" },
     });
     const [c] = f.calls;
-    expect(c!.url).toBe(
+    assert.equal(
+      c!.url,
       "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
     );
-    expect(JSON.parse(c!.body)).toEqual({
+    assert.deepEqual(JSON.parse(c!.body), {
       FromEmailAddress: `${encodedWords("Zoë & Co").join(" ")} <no-reply@mail.example>`,
       Destination: { ToAddresses: ["team@acme.example"] },
       ReplyToAddresses: ["ada@analytical.example"],
@@ -413,7 +440,8 @@ describe("providers", () => {
         },
       },
     });
-    expect(c!.headers.authorization).toMatch(
+    assert.match(
+      c!.headers.authorization!,
       /^AWS4-HMAC-SHA256 Credential=AKIDTEST\/20261121\/eu-west-1\/ses\/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=[0-9a-f]{64}$/,
     );
     const expected = await signV4({
@@ -427,24 +455,26 @@ describe("providers", () => {
       service: "ses",
       date: MESSAGE.date,
     });
-    expect(c!.headers.authorization).toBe(expected.headers.authorization);
-    expect(c!.headers["x-amz-date"]).toBe("20261121T100000Z");
-    expect(c!.body).not.toContain("secret-key");
-    await expect(
+    assert.equal(c!.headers.authorization, expected.headers.authorization);
+    assert.equal(c!.headers["x-amz-date"], "20261121T100000Z");
+    assert.ok(!c!.body.includes("secret-key"), c!.body);
+    await assert.rejects(
       providerFor({ ...env, MAIL_SES_REGION: undefined }, { fetch: f.fn }).send(
         MESSAGE,
       ),
-    ).rejects.toMatchObject({ permanent: true });
+      { permanent: true },
+    );
     const throttled = new FakeFetch().on(
       () => true,
       () => new Response(null, { status: 429 }),
     );
-    await expect(
+    await assert.rejects(
       providerFor(env, { fetch: throttled.fn }).send(MESSAGE),
-    ).rejects.toMatchObject({ reason: "ses_http_429", permanent: false });
+      { reason: "ses_http_429", permanent: false },
+    );
   });
 
-  it.each([
+  for (const [preset, url, headers, body] of [
     [
       "resend",
       "https://api.resend.com/emails",
@@ -481,23 +511,24 @@ describe("providers", () => {
         replyTo: "ada@analytical.example",
       },
     ],
-  ])("http preset %s", async (preset, url, headers, body) => {
-    const f = new FakeFetch().on(
-      () => true,
-      () => new Response("{}", { status: 200 }),
-    );
-    const env = {
-      ...baseEnv,
-      MAIL_PROVIDER: "http",
-      MAIL_HTTP_PRESET: preset,
-      MAIL_HTTP_TOKEN: "tok",
-      ...(preset === "generic" ? { MAIL_HTTP_URL: url } : {}),
-    } as MailEnv;
-    await providerFor(env, { fetch: f.fn }).send(MESSAGE);
-    expect(f.calls[0]!.url).toBe(url);
-    expect(f.calls[0]!.headers).toMatchObject(headers);
-    expect(JSON.parse(f.calls[0]!.body)).toEqual(body);
-  });
+  ] as const)
+    it(`http preset ${preset}`, async () => {
+      const f = new FakeFetch().on(
+        () => true,
+        () => new Response("{}", { status: 200 }),
+      );
+      const env = {
+        ...baseEnv,
+        MAIL_PROVIDER: "http",
+        MAIL_HTTP_PRESET: preset,
+        MAIL_HTTP_TOKEN: "tok",
+        ...(preset === "generic" ? { MAIL_HTTP_URL: url } : {}),
+      } as MailEnv;
+      await providerFor(env, { fetch: f.fn }).send(MESSAGE);
+      assert.equal(f.calls[0]!.url, url);
+      assertParts(f.calls[0]!.headers, headers);
+      assert.deepEqual(JSON.parse(f.calls[0]!.body), body);
+    });
 
   it("http: settings missing, an unknown preset or provider are permanent failures", async () => {
     const f = new FakeFetch();
@@ -517,11 +548,11 @@ describe("providers", () => {
       },
       { ...baseEnv, MAIL_PROVIDER: "carrier-pigeon" },
     ] as MailEnv[])
-      await expect(
-        providerFor(env, { fetch: f.fn }).send(MESSAGE),
-      ).rejects.toMatchObject({ permanent: true });
-    expect(f.calls).toHaveLength(0);
-    expect(Object.keys(HTTP_PRESETS).sort()).toEqual([
+      await assert.rejects(providerFor(env, { fetch: f.fn }).send(MESSAGE), {
+        permanent: true,
+      });
+    assert.equal(f.calls.length, 0);
+    assert.deepEqual(Object.keys(HTTP_PRESETS).sort(), [
       "generic",
       "postmark",
       "resend",
@@ -533,7 +564,7 @@ describe("providers", () => {
     await providerFor({ ...baseEnv, MAIL_PROVIDER: "log" }, { outbox }).send(
       MESSAGE,
     );
-    expect(outbox).toEqual([MESSAGE]);
+    assert.deepEqual(outbox, [MESSAGE]);
   });
 });
 
@@ -545,23 +576,29 @@ describe("end to end on the cloudflare provider", () => {
       send: async (m: unknown) => void sent.push(m as never),
     };
     h.deps.EmailMessage = class {
-      constructor(
-        readonly from: string,
-        readonly to: string,
-        readonly raw: string,
-      ) {}
+      readonly from: string;
+      readonly to: string;
+      readonly raw: string;
+
+      constructor(from: string, to: string, raw: string) {
+        this.from = from;
+        this.to = to;
+        this.raw = raw;
+      }
     };
     h.register(await clientRecord({ displayName: "Acme Labs" }));
     await h.post(FORM, SUBMISSION, ORIGIN);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.raw).toContain('From: "Acme Labs" <no-reply@mail.example>');
-    expect(sent[0]!.raw).toContain("Reply-To: ada@analytical.example");
-    expect(sent[0]!.raw).toMatch(/Message-ID: <id-\d+@mail\.example>/);
+    assert.equal(sent.length, 1);
+    assert.ok(
+      sent[0]!.raw.includes('From: "Acme Labs" <no-reply@mail.example>'),
+    );
+    assert.ok(sent[0]!.raw.includes("Reply-To: ada@analytical.example"));
+    assert.match(sent[0]!.raw, /Message-ID: <id-\d+@mail\.example>/);
     await h.post(
       "/v1/send/acme.production",
       { to: ["team@acme.example"], subject: "s", text: "t" },
       { authorization: `Bearer ${TOKEN}` },
     );
-    expect(sent).toHaveLength(2);
+    assert.equal(sent.length, 2);
   });
 });

@@ -35,4 +35,4 @@ site/_worker.js   the small server in front of it: sign-in, sign-out, and /api/*
 - The token works on one board, for seven days, within what the registration allows. What is written
   through the page is marked as written through it.
 
-`apps/gateway/test/frontend-example.test.mjs` runs this server against a real gateway.
+`apps/gateway/test/frontend-example.test.ts` runs this server against a real gateway.

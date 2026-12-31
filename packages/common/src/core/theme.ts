@@ -2,7 +2,6 @@
  * ONE theme contract for every surface that uses it: a site, a web app, a native app.
  *
  *   - Three modes, `system | dark | light`, kept under ONE storage key.
- *     `migrateLegacyThemeKey` moves a choice kept under an earlier key over.
  *   - `system` follows the platform preference; dark is the fallback when nothing is known,
  *     because the palettes are dark-first and a light flash on a dark page is the visible
  *     failure.
@@ -28,7 +27,6 @@ export function isThemeMode(value: unknown): value is ThemeMode {
 export interface ThemeStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
-  removeItem?(key: string): void;
 }
 
 export interface ThemeKeyOptions {
@@ -105,33 +103,6 @@ export function applyTheme(
   }
 }
 
-/**
- * A choice stored under an older key moves under the one key: when nothing is stored
- * under `key` and a legacy key holds a mode, it is written under `key` and the legacy
- * entry removed. The mode moved, or null.
- */
-export function migrateLegacyThemeKey(
-  storage: ThemeStorage | null | undefined,
-  legacyKeys: readonly string[],
-  opts: ThemeKeyOptions = {},
-): ThemeMode | null {
-  if (!storage) return null;
-  const key = opts.key ?? THEME_STORAGE_KEY;
-  try {
-    if (isThemeMode(storage.getItem(key))) return null;
-    for (const legacy of legacyKeys) {
-      const v = storage.getItem(legacy);
-      if (!isThemeMode(v)) continue;
-      storage.setItem(key, v);
-      storage.removeItem?.(legacy);
-      return v;
-    }
-  } catch {
-    /* unreadable storage: nothing to move */
-  }
-  return null;
-}
-
 /** The platform globals `applyStoredTheme` reads, so a caller passes `globalThis` or a fake. */
 export interface ThemeGlobals {
   localStorage?: ThemeStorage;
@@ -143,8 +114,6 @@ export interface ApplyStoredThemeOptions extends ThemeKeyOptions {
   metaColors?: ThemeColors;
   /** The mode when none is stored. Default `system`. */
   defaultMode?: ThemeMode;
-  /** Older keys a choice may still sit under. */
-  legacyKeys?: readonly string[];
 }
 
 /** The platform's answer, or undefined where it cannot be asked. */
@@ -157,15 +126,13 @@ export function prefersLight(g: ThemeGlobals): boolean | undefined {
 }
 
 /**
- * Before the first paint: read (after moving a legacy choice), resolve, apply. Returns the
+ * Before the first paint: read, resolve, apply. Returns the
  * mode and the theme it resolved to.
  */
 export function applyStoredTheme(
   g: ThemeGlobals,
   opts: ApplyStoredThemeOptions = {},
 ): { mode: ThemeMode; theme: ResolvedTheme } {
-  if (opts.legacyKeys?.length)
-    migrateLegacyThemeKey(g.localStorage, opts.legacyKeys, opts);
   const mode = readThemeMode(g.localStorage, {
     ...opts,
     fallback: opts.defaultMode ?? "system",

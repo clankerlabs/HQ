@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v5.0.0 (2026-12-31)
+
+- feat(orchestrator)!: 5.0.0 has one language and one way to test
+
 ## v4.2.2 (2026-12-31)
 
 - docs(gateway): the gateway's source is TypeScript, by job

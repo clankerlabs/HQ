@@ -10,7 +10,7 @@
 // subject and list and over that time. A proof that is present is ALWAYS checked. A pod provisioned before there was one
 // sends none, which is accepted unless the server requires it (GATEWAY_BROKER_REQUIRE_EXPIRY); while that is off, a leaked
 // capability can leave the header out and never expire.
-import type { Settings } from "../env.ts";
+import type { Settings } from "../shared/env.ts";
 import { hmacHex, sameHex, unbase64Text } from "../shared/encoding.ts";
 import { isRepo } from "../shared/gate.ts";
 import { verifyWithAny } from "../shared/keys.ts";

@@ -1,5 +1,8 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { filesUnder } from "@clankerlabs/common/testing";
 
 /**
  * EVERYTHING THE STACK CAN DECLARE IS DECLARED THERE. A shell script the engine renders may still exec into a
@@ -14,7 +17,13 @@ import * as path from "node:path";
  * its ceiling to be lowered in the same change. What remains is the server's converge (over ssh) and the
  * multi-member pod, which move to stages next.
  */
-const SRC = path.resolve(__dirname, "..", "packages", "orchestrator", "src");
+const SRC = path.resolve(
+  import.meta.dirname,
+  "..",
+  "packages",
+  "orchestrator",
+  "src",
+);
 
 /**
  * The runtime's own programs: there a write is the body of a Command resource the stage holds
@@ -43,12 +52,13 @@ const CEILING: Record<string, number> = {
   "container/checkpoint.ts": 6,
   "container/volume-copy.ts": 6,
   "host/gateway-data.ts": 1,
-  // The one `heredoc` of the provision's files, moved out of lifecycle.ts (5 became 4 there and 1 here).
+  // The one `heredoc` of the provision's files.
   "container/script-text.ts": 1,
-  "container/lifecycle.ts": 4,
-  "container/verify.ts": 1,
+  "container/pod-provision-script.ts": 3,
+  "container/pod-probes.ts": 1,
+  "container/single-container.ts": 1,
   "host/cloud-init.ts": 2,
-  "host/converge.ts": 15,
+  "host/converge.ts": 14,
   "host/host-firewall.ts": 5,
   "host/signed-images.ts": 1,
   "providers/ingress/caddy.ts": 2,
@@ -57,14 +67,6 @@ const CEILING: Record<string, number> = {
   // The tailnet device is a converge-script container beside Traefik, as the two ingress providers above are.
   "providers/ingress/tailnet.ts": 3,
 };
-
-function walk(dir: string): string[] {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) =>
-      e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)],
-    );
-}
 
 const isComment = (line: string) => /^\s*(\/\/|\*|\/\*)/.test(line);
 
@@ -78,7 +80,7 @@ function declaring(file: string): string[] {
 
 describe("no new imperative state in the engine's scripts", () => {
   const counts = new Map<string, number>();
-  for (const f of walk(SRC)) {
+  for (const f of filesUnder(SRC)) {
     const rel = path.relative(SRC, f);
     if (DECLARED.some((d) => rel.startsWith(d))) continue;
     if (!/\.(ts|sh|bash)$/.test(rel)) continue;
@@ -93,7 +95,7 @@ describe("no new imperative state in the engine's scripts", () => {
         ([rel, n]) =>
           `${rel}: ${n} line(s) that start a container, make a network or volume, or write a host file (ceiling ${CEILING[rel] ?? 0}); declare it as a resource of a stage (runtime/compose/) instead`,
       );
-    expect(over).toEqual([]);
+    assert.deepEqual(over, []);
   });
 
   it("a ceiling comes down with the lines it counted", () => {
@@ -103,7 +105,7 @@ describe("no new imperative state in the engine's scripts", () => {
         ([rel, n]) =>
           `${rel}: ceiling ${n}, now ${counts.get(rel) ?? 0}: lower it`,
       );
-    expect(stale).toEqual([]);
+    assert.deepEqual(stale, []);
   });
 
   it("recognises each kind of line it refuses", () => {
@@ -116,13 +118,19 @@ describe("no new imperative state in the engine's scripts", () => {
       'printf x > "$DIR/token"',
       "tee /etc/thing.conf",
     ])
-      expect(PATTERNS.some(([, re]) => re.test(line))).toBe(true);
+      assert.equal(
+        PATTERNS.some(([, re]) => re.test(line)),
+        true,
+      );
     for (const line of [
       "docker exec -i c sh",
       "docker logs c",
       "docker inspect c",
       "docker ps -a",
     ])
-      expect(PATTERNS.some(([, re]) => re.test(line))).toBe(false);
+      assert.equal(
+        PATTERNS.some(([, re]) => re.test(line)),
+        false,
+      );
   });
 });

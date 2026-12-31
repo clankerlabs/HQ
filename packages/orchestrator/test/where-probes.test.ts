@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, it } from "node:test";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
 import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
-import { defaultWhereProbes } from "../src/where-probes.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { defaultWhereProbes } from "../src/where/where-probes.ts";
 
 /**
  * The real probes, against stand-ins on loopback: a TLS server whose certificate is its own CA, and an HTTP
@@ -13,7 +15,7 @@ import { defaultWhereProbes } from "../src/where-probes.js";
  * that re-signs TLS, or allows a list of hosts, is found here in the same words.
  */
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "where-probes-"));
+const dir = tempDir("where-probes-");
 const CA_FILE = path.join(dir, "ca.pem");
 const key = path.join(dir, "key.pem");
 
@@ -70,7 +72,7 @@ const listen = (s: net.Server): Promise<number> => {
   );
 };
 
-beforeAll(async () => {
+before(async () => {
   tlsServer = https.createServer(
     { key: fs.readFileSync(key), cert: fs.readFileSync(CA_FILE) },
     (_req, res) => res.end("{}"),
@@ -101,7 +103,7 @@ beforeAll(async () => {
   [tlsPort, proxyPort] = await Promise.all([listen(tlsServer), listen(proxy)]);
 });
 
-afterAll(async () => {
+after(async () => {
   for (const s of sockets) s.destroy();
   await Promise.all(
     [tlsServer, proxy].map((s) => new Promise<void>((r) => s.close(() => r()))),
@@ -122,19 +124,21 @@ const via = (extra: object = {}) => ({
 
 describe("a host, asked through a proxy", () => {
   it("answers through a proxy that re-signs with a CA the machine was given", async () => {
-    expect(
+    assert.deepEqual(
       await probes.reach("api.test", via({ caFile: CA_FILE }), 5000),
-    ).toEqual({
-      state: "answers",
-      via: "proxy",
-    });
-    expect(seen.connect).toEqual(["api.test:443"]);
+      {
+        state: "answers",
+        via: "proxy",
+      },
+    );
+    assert.deepEqual(seen.connect, ["api.test:443"]);
   });
 
   it("finds a CA the machine does not trust, and says so instead of answering", async () => {
     const a = await probes.reach("api.test", via(), 5000);
-    expect(a).toMatchObject({ state: "untrusted" });
-    expect((a as { reason: string }).reason).toMatch(
+    assertParts(a, { state: "untrusted" });
+    assert.match(
+      (a as { reason: string }).reason,
       /SELF_SIGNED|UNABLE_TO_VERIFY/,
     );
   });
@@ -148,13 +152,13 @@ describe("a host, asked through a proxy", () => {
       },
       5000,
     );
-    expect(seen.auth).toEqual([
+    assert.deepEqual(seen.auth, [
       `Basic ${Buffer.from("user:p@ss").toString("base64")}`,
     ]);
   });
 
   it("reports the proxy's refusal with its status", async () => {
-    expect(await probes.reach("blocked.test", via(), 5000)).toEqual({
+    assert.deepEqual(await probes.reach("blocked.test", via(), 5000), {
       state: "refused",
       status: 403,
     });
@@ -164,25 +168,26 @@ describe("a host, asked through a proxy", () => {
     const closed = net.createServer();
     const port = await listen(closed);
     await new Promise((r) => closed.close(r));
-    expect(
+    assert.deepEqual(
       await probes.reach(
         "api.test",
         { proxy: `http://127.0.0.1:${port}` },
         5000,
       ),
-    ).toEqual({ state: "unreachable", reason: "the proxy: ECONNREFUSED" });
+      { state: "unreachable", reason: "the proxy: ECONNREFUSED" },
+    );
   });
 
   it("gives up on a proxy that says nothing, after the deadline", async () => {
     proxyMode = "silent";
-    expect(await probes.reach("api.test", via(), 300)).toEqual({
+    assert.deepEqual(await probes.reach("api.test", via(), 300), {
       state: "timeout",
     });
   });
 
   it("does not take a proxy that is not HTTP for one", async () => {
     proxyMode = "garbage";
-    expect(await probes.reach("api.test", via(), 2000)).toEqual({
+    assert.deepEqual(await probes.reach("api.test", via(), 2000), {
       state: "unreachable",
       reason: "the proxy's answer is not HTTP",
     });
@@ -190,16 +195,17 @@ describe("a host, asked through a proxy", () => {
 
   it("says plainly that it does not speak a SOCKS or an https proxy", async () => {
     for (const scheme of ["socks5", "https"])
-      expect(
+      assert.deepEqual(
         await probes.reach(
           "api.test",
           { proxy: `${scheme}://127.0.0.1:1` },
           2000,
         ),
-      ).toEqual({
-        state: "unreachable",
-        reason: `the proxy is ${scheme}, which the probe does not speak`,
-      });
+        {
+          state: "unreachable",
+          reason: `the proxy is ${scheme}, which the probe does not speak`,
+        },
+      );
   });
 
   it("goes direct where NO_PROXY names the host (and finds a name that does not resolve)", async () => {
@@ -208,15 +214,15 @@ describe("a host, asked through a proxy", () => {
       via({ noProxy: "nothing.invalid" }),
       4000,
     );
-    expect(a).toEqual({ state: "unresolved" });
-    expect(seen.connect).toEqual([]);
+    assert.deepEqual(a, { state: "unresolved" });
+    assert.deepEqual(seen.connect, []);
   });
 });
 
 describe("the files and programs", () => {
   it("reads a text file, and answers undefined for one that is not there", () => {
-    expect(probes.readText(CA_FILE)).toContain("BEGIN CERTIFICATE");
-    expect(probes.readText(path.join(dir, "nope"))).toBeUndefined();
+    assert.ok(probes.readText(CA_FILE)?.includes("BEGIN CERTIFICATE"));
+    assert.equal(probes.readText(path.join(dir, "nope")), undefined);
   });
 
   it("runs a program with the given environment, and answers 127 for one that is not installed", async () => {
@@ -224,9 +230,10 @@ describe("the files and programs", () => {
       PATH: process.env.PATH,
       WHERE_PROBE: "seen",
     });
-    expect(
+    assert.equal(
       (await p.exec("sh", ["-c", 'printf %s "$WHERE_PROBE"'], 5000)).out,
-    ).toBe("seen");
-    expect((await p.exec("no-such-program-here", [], 5000)).code).toBe(127);
+      "seen",
+    );
+    assert.equal((await p.exec("no-such-program-here", [], 5000)).code, 127);
   });
 });

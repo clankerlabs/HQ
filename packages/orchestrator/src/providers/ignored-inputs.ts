@@ -1,6 +1,6 @@
-import { HETZNER_IGNORED_INPUTS } from "./machine/hetzner.js";
-import { AWS_IGNORED_INPUTS } from "./machine/aws.js";
-import { TUNNEL_IGNORED_INPUTS } from "./ingress/cloudflare-tunnel.js";
+import { HETZNER_IGNORED_INPUTS } from "./machine/hetzner.ts";
+import { AWS_IGNORED_INPUTS } from "./machine/aws.ts";
+import { TUNNEL_IGNORED_INPUTS } from "./ingress/cloudflare-tunnel.ts";
 
 /**
  * Inputs the cloud never returns on a read, so a resource read back from the

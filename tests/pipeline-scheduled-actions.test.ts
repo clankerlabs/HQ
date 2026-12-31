@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { loadAction } from "./helpers/run-workflow-step";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { loadAction } from "./helpers/run-workflow-step.ts";
 
 /**
  * The two scheduled checks a repository's rendered pipelines call: the `previews` action (preview
@@ -18,9 +20,8 @@ import { loadAction } from "./helpers/run-workflow-step";
  */
 const ACTIONS = ["previews", "drift"] as const;
 
-describe.each(ACTIONS)(
-  "the %s action is a composite with one credential",
-  (name) => {
+for (const name of ACTIONS)
+  describe(`the ${name} action is a composite with one credential`, () => {
     const { raw, doc, steps } = loadAction(name);
     const code = raw
       .split("\n")
@@ -28,33 +29,40 @@ describe.each(ACTIONS)(
       .join("\n");
 
     it("is composite, takes the state token as a required input and reads no secrets context", () => {
-      expect(doc.runs.using).toBe("composite");
-      expect(doc.inputs["state-token"]).toMatchObject({ required: true });
-      expect(doc.inputs["state-token"]).not.toHaveProperty("default");
-      expect(code).not.toMatch(/\bsecrets\./);
-      expect(code).not.toMatch(/id-token|permissions:/);
+      assert.equal(doc.runs.using, "composite");
+      assertParts(doc.inputs["state-token"], {
+        required: true,
+      });
+      assert.ok(!("default" in doc.inputs["state-token"]!));
+      assert.doesNotMatch(code, /\bsecrets\./);
+      assert.doesNotMatch(code, /id-token|permissions:/);
     });
 
     it("declares the standard defaults, and an account is an identifier with no default", () => {
-      expect(doc.inputs.config!.default).toBe("orchestrator.config.ts");
-      expect(doc.inputs["state-account"]!.default).toBe("");
+      assert.equal(doc.inputs.config!.default, "orchestrator.config.ts");
+      assert.equal(doc.inputs["state-account"]!.default, "");
     });
 
     it("every run step names its shell and runs under bash", () => {
       for (const s of steps.filter((x) => x.run !== undefined))
-        expect({ step: s.name, shell: s.shell }).toEqual({
-          step: s.name,
-          shell: "bash",
-        });
+        assert.deepEqual(
+          { step: s.name, shell: s.shell },
+          {
+            step: s.name,
+            shell: "bash",
+          },
+        );
     });
 
     it("uses nothing but a SHA-pinned upload step, and installs nothing", () => {
       const uses = steps.map((s) => s.uses).filter((u): u is string => !!u);
-      expect(uses.map((u) => u.split("@")[0])).toEqual(
+      assert.deepEqual(
+        uses.map((u) => u.split("@")[0]),
         name === "drift" ? ["actions/upload-artifact"] : [],
       );
-      for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
-      expect(raw).not.toMatch(
+      for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/);
+      assert.doesNotMatch(
+        raw,
         /pulumi|get\.[a-z]+\.com|curl[^\n]*\|\s*(sudo\s+)?(ba)?sh/i,
       );
     });
@@ -63,10 +71,10 @@ describe.each(ACTIONS)(
       const holders = steps.filter((s) =>
         JSON.stringify(s.env ?? {}).includes("inputs.state-token"),
       );
-      expect(holders).toHaveLength(1);
-      expect(holders[0]!.name).toMatch(/^orchestrator infra (previews|drift)/);
-      for (const s of steps) expect(s.run ?? "").not.toContain("state-token");
-      expect(code.match(/inputs\.state-token/g)).toHaveLength(1);
+      assert.equal(holders.length, 1);
+      assert.match(holders[0]!.name!, /^orchestrator infra (previews|drift)/);
+      for (const s of steps) assert.ok(!(s.run ?? "").includes("state-token"));
+      assert.equal(code.match(/inputs\.state-token/g)?.length, 1);
     });
 
     it("no run body interpolates an expression: inputs reach a script as env data", () => {
@@ -75,20 +83,22 @@ describe.each(ACTIONS)(
           .split("\n")
           .filter((l) => !/^\s*#/.test(l))
           .join("\n");
-        expect({ step: s.name, expr: /\$\{\{/.test(body) }).toEqual({
-          step: s.name,
-          expr: false,
-        });
+        assert.deepEqual(
+          { step: s.name, expr: /\$\{\{/.test(body) },
+          {
+            step: s.name,
+            expr: false,
+          },
+        );
       }
     });
-  },
-);
+  });
 
 type Step = { run?: string };
 
 /** Run a step's body with exactly this environment, in a scratch directory. */
 function exec(step: Step, env: Record<string, string>, cwd?: string) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scheduled-wf-"));
+  const dir = tempDir("scheduled-wf-");
   const files = {
     GITHUB_OUTPUT: path.join(dir, "output"),
     GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
@@ -102,7 +112,7 @@ function exec(step: Step, env: Record<string, string>, cwd?: string) {
     encoding: "utf8",
     env: {
       PATH: process.env.PATH,
-      FACTORY_ROOT: path.resolve(__dirname, ".."),
+      FACTORY_ROOT: path.resolve(import.meta.dirname, ".."),
       ...files,
       ...env,
     },
@@ -125,7 +135,7 @@ function sandbox(
   /** What `infra stage` says of every stage. */
   stage: Record<string, unknown> = {},
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scheduled-co-"));
+  const dir = tempDir("scheduled-co-");
   fs.mkdirSync(path.join(dir, ".orchestrator"));
   fs.writeFileSync(path.join(dir, "orchestrator.config.ts"), "");
   fs.writeFileSync(path.join(dir, "factory.yml"), "");
@@ -170,16 +180,17 @@ describe("the previews action, executed", () => {
       REPLICATOR_STATE_TOKEN: "token-value",
     };
     const list = exec(step, { ...env, REMOVE: "false" }, s.dir);
-    expect(list.status).toBe(0);
-    expect(s.argv()).toBe("infra previews --config orchestrator.config.ts\n");
+    assert.equal(list.status, 0);
+    assert.equal(s.argv(), "infra previews --config orchestrator.config.ts\n");
     fs.rmSync(path.join(s.dir, "argv.log"));
     const remove = exec(step, { ...env, REMOVE: "true" }, s.dir);
-    expect(remove.status).toBe(0);
-    expect(s.argv()).toBe(
+    assert.equal(remove.status, 0);
+    assert.equal(
+      s.argv(),
       "infra previews --config orchestrator.config.ts --remove --yes\n",
     );
     // the token is never on the command line the step prints
-    expect(list.out + remove.out).not.toContain("token-value");
+    assert.ok(!(list.out + remove.out).includes("token-value"));
   });
 
   it("a verb that fails fails the step (the pipe through tee does not hide it), and a missing token is refused", () => {
@@ -196,7 +207,7 @@ describe("the previews action, executed", () => {
       },
       s.dir,
     );
-    expect(r.status).not.toBe(0);
+    assert.notEqual(r.status, 0);
     const none = exec(
       step,
       {
@@ -206,8 +217,8 @@ describe("the previews action, executed", () => {
       },
       s.dir,
     );
-    expect(none.status).toBe(1);
-    expect(none.out).toContain("REPLICATOR_STATE_TOKEN");
+    assert.equal(none.status, 1);
+    assert.ok(none.out.includes("REPLICATOR_STATE_TOKEN"), none.out);
   });
 
   it("the input checks refuse a path outside the checkout, a remove that is not true or false and a short account", () => {
@@ -218,11 +229,12 @@ describe("the previews action, executed", () => {
       REMOVE: "false",
       STATE_ACCOUNT: "",
     };
-    expect(exec(step, base).status).toBe(0);
-    expect(
+    assert.equal(exec(step, base).status, 0);
+    assert.equal(
       exec(step, { ...base, REMOVE: "true", STATE_ACCOUNT: "a".repeat(32) })
         .status,
-    ).toBe(0);
+      0,
+    );
     for (const [over, message] of [
       [{ CONFIG: "../x.ts" }, /inside the caller/],
       [{ CONFIG: "/etc/x" }, /inside the caller/],
@@ -230,13 +242,13 @@ describe("the previews action, executed", () => {
       [{ STATE_ACCOUNT: "abc" }, /32-character/],
     ] as const) {
       const r = exec(step, { ...base, ...over });
-      expect(r.status).toBe(1);
-      expect(r.out).toMatch(message);
+      assert.equal(r.status, 1);
+      assert.match(r.out, message);
     }
   });
 
   it("removal is off unless the caller turns it on", () => {
-    expect(doc.inputs.remove!.default).toBe("false");
+    assert.equal(doc.inputs.remove!.default, "false");
   });
 });
 
@@ -256,10 +268,10 @@ describe("the drift action, executed", () => {
   it("checks every stage even after one drifted, names each summary <owner>__<repo>__<stage>.md with the time, and reports who drifted", () => {
     const s = sandbox({ production: 2 });
     const r = exec(named("orchestrator infra drift"), base(s), s.dir);
-    expect(r.status).toBe(0);
-    expect(r.output).toContain("drifted=production");
-    expect(r.output).toContain("failed=\n");
-    expect(s.argv().split("\n").filter(Boolean)).toEqual([
+    assert.equal(r.status, 0);
+    assert.ok(r.output.includes("drifted=production"), r.output);
+    assert.ok(r.output.includes("failed=\n"), r.output);
+    assert.deepEqual(s.argv().split("\n").filter(Boolean), [
       `infra drift --config orchestrator.config.ts --stage staging --summary-out ${r.dir}/drift/acme__web__staging.md`,
       `infra drift --config orchestrator.config.ts --stage production --summary-out ${r.dir}/drift/acme__web__production.md`,
     ]);
@@ -267,9 +279,9 @@ describe("the drift action, executed", () => {
       path.join(r.dir, "drift", "acme__web__production.md"),
       "utf8",
     );
-    expect(md).toContain("### app / production: drift");
-    expect(md).toMatch(/<!-- checked: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ -->/);
-    expect(r.out).not.toContain("token-value");
+    assert.ok(md.includes("### app / production: drift"), md);
+    assert.match(md, /<!-- checked: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ -->/);
+    assert.ok(!r.out.includes("token-value"), r.out);
   });
 
   it("a stage whose Terraform folder pins no version is a check that could not run, and the others are checked", () => {
@@ -278,9 +290,12 @@ describe("the drift action, executed", () => {
       { terraform: { dir: "infra", command: "tofu", version: null } },
     );
     const r = exec(named("orchestrator infra drift"), base(s), s.dir);
-    expect(r.output).toContain("failed=staging production");
-    expect(r.out).toContain(
-      "::error::the Terraform folder infra pins no exact version of tofu",
+    assert.ok(r.output.includes("failed=staging production"), r.output);
+    assert.ok(
+      r.out.includes(
+        "::error::the Terraform folder infra pins no exact version of tofu",
+      ),
+      r.out,
     );
   });
 
@@ -290,7 +305,7 @@ describe("the drift action, executed", () => {
       { terraform: { dir: "infra", command: "terraform", version: "1.17.3" } },
     );
     // Installed by an earlier stage of this run: nothing is downloaded again.
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "runner-"));
+    const temp = tempDir("runner-");
     const bin = path.join(temp, "terraform", "terraform-1.17.3");
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, "terraform"), "", { mode: 0o755 });
@@ -308,8 +323,8 @@ describe("the drift action, executed", () => {
       { ...base(s), RUNNER_TEMP: temp },
       s.dir,
     );
-    expect(r.output).toContain("failed=\n");
-    expect(r.out).toContain(`\n${bin}\n`);
+    assert.ok(r.output.includes("failed=\n"), r.output);
+    assert.ok(r.out.includes(`\n${bin}\n`), r.out);
   });
 
   it("a run that fails (exit 1) is a failure of its own, never mistaken for drift, and passes --policy only when given", () => {
@@ -319,21 +334,21 @@ describe("the drift action, executed", () => {
       { ...base(s), POLICY: "factory.yml" },
       s.dir,
     );
-    expect(r.output).toContain("failed=staging");
-    expect(r.output).toContain("drifted=\n");
-    expect(s.argv()).toContain("--policy factory.yml");
+    assert.ok(r.output.includes("failed=staging"), r.output);
+    assert.ok(r.output.includes("drifted=\n"), r.output);
+    assert.ok(s.argv().includes("--policy factory.yml"));
   });
 
   it("the final step fails the job on drift or on a check that could not run, and passes when clean", () => {
     const step = named("Fail the job when");
     const run = (env: Record<string, string>) => exec(step, env);
-    expect(run({ DRIFTED: "", FAILED: "" }).status).toBe(0);
+    assert.equal(run({ DRIFTED: "", FAILED: "" }).status, 0);
     const drift = run({ DRIFTED: "production", FAILED: "" });
-    expect(drift.status).not.toBe(0);
-    expect(drift.out).toContain("::error::drift in: production");
+    assert.notEqual(drift.status, 0);
+    assert.ok(drift.out.includes("::error::drift in: production"), drift.out);
     const failed = run({ DRIFTED: "", FAILED: "staging" });
-    expect(failed.status).not.toBe(0);
-    expect(failed.out).toContain("could not run for: staging");
+    assert.notEqual(failed.status, 0);
+    assert.ok(failed.out.includes("could not run for: staging"), failed.out);
   });
 
   it("writes the markdown to the job summary, keeps the summaries as an artifact, and opens no issue", () => {
@@ -353,19 +368,19 @@ describe("the drift action, executed", () => {
       },
       ran.dir,
     );
-    expect(r.summary).toContain("### app / production: drift");
+    assert.ok(r.summary.includes("### app / production: drift"), r.summary);
     const up = named("Keep the summaries");
-    expect(up.if).toBe("always()");
-    expect(up.with?.name).toBe("orchestrator-drift");
+    assert.equal(up.if, "always()");
+    assert.equal(up.with?.name, "orchestrator-drift");
     const code = loaded.raw
       .split("\n")
       .filter((l) => !/^\s*#/.test(l))
       .join("\n");
-    expect(code).not.toMatch(/gh issue|issues:\s*write|gh api/);
+    assert.doesNotMatch(code, /gh issue|issues:\s*write|gh api/);
   });
 
   it("takes the stages as a required input and checks each one is an identifier", () => {
-    expect(doc.inputs.stages!.required).toBe(true);
+    assert.equal(doc.inputs.stages!.required, true);
     const step = named("Check the inputs");
     const ok = {
       ...SAFE,
@@ -374,7 +389,7 @@ describe("the drift action, executed", () => {
       POLICY: "",
       STATE_ACCOUNT: "",
     };
-    expect(exec(step, ok).status).toBe(0);
+    assert.equal(exec(step, ok).status, 0);
     for (const [over, message] of [
       [{ STAGES: "" }, /stages is required/],
       [{ STAGES: "staging,,x" }, /identifier/],
@@ -384,15 +399,14 @@ describe("the drift action, executed", () => {
       [{ STATE_ACCOUNT: "zz" }, /32-character/],
     ] as const) {
       const r = exec(step, { ...ok, ...over });
-      expect(r.status).toBe(1);
-      expect(r.out).toMatch(message);
+      assert.equal(r.status, 1);
+      assert.match(r.out, message);
     }
   });
 });
 
-describe.each(ACTIONS)(
-  "the %s action holds no secret for a pull request",
-  (name) => {
+for (const name of ACTIONS)
+  describe(`the ${name} action holds no secret for a pull request`, () => {
     const step = loadAction(name).named("Check the inputs").step;
     const base = {
       ...SAFE,
@@ -403,22 +417,18 @@ describe.each(ACTIONS)(
       POLICY: "",
     };
 
-    it.each(["pull_request", "pull_request_target"])(
-      "refuses the %s event before anything else runs",
-      (event) => {
+    for (const event of ["pull_request", "pull_request_target"])
+      it(`refuses the ${event} event before anything else runs`, () => {
         const r = exec(step, { ...base, GITHUB_EVENT_NAME: event });
-        expect(r.status).toBe(1);
-        expect(r.out).toMatch(/not run for a pull request/);
-      },
-    );
+        assert.equal(r.status, 1);
+        assert.match(r.out, /not run for a pull request/);
+      });
 
-    it.each(["schedule", "workflow_dispatch", "push"])(
-      "accepts the %s event",
-      (event) => {
-        expect(exec(step, { ...base, GITHUB_EVENT_NAME: event }).status).toBe(
+    for (const event of ["schedule", "workflow_dispatch", "push"])
+      it(`accepts the ${event} event`, () => {
+        assert.equal(
+          exec(step, { ...base, GITHUB_EVENT_NAME: event }).status,
           0,
         );
-      },
-    );
-  },
-);
+      });
+  });

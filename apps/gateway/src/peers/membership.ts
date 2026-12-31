@@ -5,7 +5,7 @@ import { peerStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import type { GateAnswer } from "../auth/github-app.ts";
 import { githubSettings } from "../auth/settings.ts";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { inBatches } from "../shared/batches.ts";
 import { askMembership } from "./client.ts";
 import { type BoardPeer, type PeerSettings, peerSettings } from "./config.ts";

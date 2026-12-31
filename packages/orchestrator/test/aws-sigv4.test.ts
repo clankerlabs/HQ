@@ -1,4 +1,6 @@
-import { amzDate, signV4 } from "../src/providers/secrets/aws-sigv4.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { amzDate, signV4 } from "../src/providers/secrets/aws-sigv4.ts";
 
 /**
  * The signature against the vectors AWS publishes for Signature Version 4
@@ -14,7 +16,7 @@ const now = new Date("2015-08-30T12:36:00Z");
 
 describe("signV4", () => {
   it("formats the request date the way the signature wants", () => {
-    expect(amzDate(now)).toBe("20150830T123600Z");
+    assert.equal(amzDate(now), "20150830T123600Z");
   });
 
   it("matches the published `get-vanilla` vector", () => {
@@ -28,12 +30,13 @@ describe("signV4", () => {
       credentials,
       now,
     });
-    expect(headers.authorization).toBe(
+    assert.equal(
+      headers.authorization,
       "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
     );
-    expect(headers["x-amz-date"]).toBe("20150830T123600Z");
+    assert.equal(headers["x-amz-date"], "20150830T123600Z");
     // `host` is signed but left for the client to set from the URL.
-    expect(headers.host).toBeUndefined();
+    assert.equal(headers.host, undefined);
   });
 
   it("matches the documented `ListUsers` example: a query, a content type, the service's name", () => {
@@ -49,7 +52,8 @@ describe("signV4", () => {
       credentials,
       now,
     });
-    expect(headers.authorization).toBe(
+    assert.equal(
+      headers.authorization,
       "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/iam/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7",
     );
   });
@@ -65,9 +69,12 @@ describe("signV4", () => {
       credentials: { ...credentials, sessionToken: "TOKEN" },
       now,
     });
-    expect(a.headers["x-amz-security-token"]).toBe("TOKEN");
-    expect(a.headers.authorization).toContain(
-      "SignedHeaders=host;x-amz-date;x-amz-security-token;x-amz-target",
+    assert.equal(a.headers["x-amz-security-token"], "TOKEN");
+    assert.ok(
+      a.headers.authorization?.includes(
+        "SignedHeaders=host;x-amz-date;x-amz-security-token;x-amz-target",
+      ),
+      a.headers.authorization,
     );
     const b = signV4({
       method: "POST",
@@ -79,6 +86,6 @@ describe("signV4", () => {
       credentials: { ...credentials, sessionToken: "TOKEN" },
       now,
     });
-    expect(b.headers.authorization).not.toBe(a.headers.authorization);
+    assert.notEqual(b.headers.authorization, a.headers.authorization);
   });
 });

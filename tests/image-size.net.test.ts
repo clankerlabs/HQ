@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import * as path from "node:path";
-import { localRunner } from "../packages/orchestrator/src/transport/local.js";
-import { renderMachineImageBuild } from "../packages/orchestrator/src/host/images.js";
+import { ROOT } from "./helpers/repository.ts";
+import { localRunner } from "../packages/orchestrator/src/transport/local.ts";
+import { renderMachineImageBuild } from "../packages/orchestrator/src/host/images.ts";
 import {
   buildEgress,
   machineEgress,
-} from "../packages/orchestrator/src/pod/egress.js";
+} from "../packages/orchestrator/src/pod/egress.ts";
 
 /**
  * The slim base image (the `slim` stage of images/base/Dockerfile: the distro, Node and pnpm, git, sshd,
@@ -20,7 +22,6 @@ import {
  * `BASE_REGISTRY` names a mirror of the pinned Node image when Docker Hub's pull limit is in the way.
  */
 const LIMIT_BYTES = 300 * 1000 * 1000;
-const ROOT = path.resolve(__dirname, "..");
 const REF = `localhost/hq-size-test-${process.pid}/factory-base-slim:1`;
 
 const docker = (args: string[], input?: string) =>
@@ -36,7 +37,7 @@ if (!haveDocker)
   console.warn("image-size: no Docker, the slim image was not built");
 
 describe("the slim base image", () => {
-  afterAll(() => {
+  after(() => {
     if (haveDocker) docker(["image", "rm", "-f", REF]);
   });
 
@@ -76,8 +77,8 @@ describe("the slim base image", () => {
       console.log(
         `the slim base image: ${(bytes / 1e6).toFixed(0)} MB compressed`,
       );
-      expect(bytes).toBeGreaterThan(50 * 1000 * 1000);
-      expect(bytes).toBeLessThan(LIMIT_BYTES);
+      assert.ok(bytes > 50 * 1000 * 1000);
+      assert.ok(bytes < LIMIT_BYTES);
       // It runs, and what a Feature installs is not in it.
       const probe = spawnSync(
         "docker",
@@ -92,11 +93,13 @@ describe("the slim base image", () => {
         ],
         { encoding: "utf8" },
       );
-      expect({ status: probe.status, err: probe.stderr }).toEqual({
-        status: 0,
-        err: "",
-      });
+      assert.deepEqual(
+        { status: probe.status, err: probe.stderr },
+        {
+          status: 0,
+          err: "",
+        },
+      );
     },
-    1_800_000,
   );
 });

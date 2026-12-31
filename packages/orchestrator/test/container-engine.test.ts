@@ -1,19 +1,22 @@
-import { describe, it, expect } from "@jest/globals";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { shellArgv } from "../src/container/shell.js";
-import { chooseRuntime, frontEndpointsLine } from "../src/container/verify.js";
-import { machineEgressScript } from "../src/container/machine-egress.js";
-import { machineEgressPaths } from "../src/container/layout.js";
-import { diskFreeProbe, diskScript } from "../src/container/disk.js";
-import { experimentalHostNotes } from "../src/experimental.js";
-import { renderMachineDown } from "../src/host/machine-down.js";
-import { localRunner } from "../src/transport/local.js";
-import type { SshTarget } from "../src/transport/ssh.js";
-import { localHostCheck } from "../src/providers/machine/this-machine.js";
-import { machineProvider } from "../src/providers/machine/index.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { shellArgv } from "../src/container/shell.ts";
+import { chooseRuntime } from "../src/container/runtime-probe.ts";
+import { frontEndpointsLine } from "../src/container/front-network-probe.ts";
+import { machineEgressScript } from "../src/container/machine-egress.ts";
+import { machineEgressPaths } from "../src/container/layout.ts";
+import { diskFreeProbe, diskScript } from "../src/container/disk.ts";
+import { experimentalHostNotes } from "../src/validate/experimental.ts";
+import { renderMachineDown } from "../src/host/machine-down.ts";
+import { localRunner } from "../src/transport/local.ts";
+import type { SshTarget } from "../src/transport/ssh.ts";
+import { localHostCheck } from "../src/providers/machine/this-machine.ts";
+import { machineProvider } from "../src/providers/machine/index.ts";
 import {
   assertEngineFits,
   containerEngineOf,
@@ -27,9 +30,9 @@ import {
   sysboxRefusal,
   usernsProbe,
   withEngine,
-} from "../src/runtime/compose/engine.js";
-import { HostSpecSchema, type HostSpec } from "../src/schema/host.js";
-import { REPO_ROOT } from "./helpers/specs.js";
+} from "../src/runtime/compose/engine.ts";
+import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
+import { REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * The container engine of the compose runtime: Docker or Podman through one adapter
@@ -39,7 +42,7 @@ import { REPO_ROOT } from "./helpers/specs.js";
  * test, and a real shell running a script against a stub `podman`. UPDATE_GOLDEN=1 rewrites the
  * goldens.
  */
-const GOLDEN_DIR = path.join(__dirname, "fixtures", "golden");
+const GOLDEN_DIR = path.join(import.meta.dirname, "fixtures", "golden");
 
 function thisMachine(containerEngine?: "docker" | "podman"): HostSpec {
   const raw = yaml.parse(
@@ -100,26 +103,25 @@ function scripts(engine: "docker" | "podman"): string {
 }
 
 describe("the container engine of the compose runtime", () => {
-  it.each(["docker", "podman"] as const)(
-    "the scripts for %s are byte for byte their golden",
-    (engine) => {
+  for (const engine of ["docker", "podman"] as const)
+    it(`the scripts for ${engine} are byte for byte their golden`, () => {
       const file = path.join(GOLDEN_DIR, `container-engine.${engine}.sh`);
       const text = scripts(engine);
       if (process.env.UPDATE_GOLDEN) fs.writeFileSync(file, text);
-      expect(text).toBe(fs.readFileSync(file, "utf8"));
-    },
-  );
+      assert.equal(text, fs.readFileSync(file, "utf8"));
+    });
 
   it("Docker adds nothing: a script is what it was written as, and a spec that names no engine is Docker", () => {
     const script = "docker ps\ndocker compose -p a up -d\n";
-    expect(withEngine(script, "docker")).toBe(script);
-    expect(withEngine(script, undefined)).toBe(script);
-    expect(containerEngineOf(thisMachine()).id).toBe("docker");
-    expect(scripts("docker")).not.toMatch(/command podman|PODMAN_COMPOSE/);
+    assert.equal(withEngine(script, "docker"), script);
+    assert.equal(withEngine(script, undefined), script);
+    assert.equal(containerEngineOf(thisMachine()).id, "docker");
+    assert.doesNotMatch(scripts("docker"), /command podman|PODMAN_COMPOSE/);
   });
 
   it("Podman binds the word `docker` to `podman` for every command a script runs, children included", () => {
-    expect(withEngine("docker ps\n", "podman")).toBe(
+    assert.equal(
+      withEngine("docker ps\n", "podman"),
       `# container engine: podman (the host spec's containerEngine). The scripts speak the Docker CLI, which Podman's is.
 docker() {
   # Podman publishes a port on no one network, so it has no gateway priority to give.
@@ -136,7 +138,7 @@ docker ps
   describe("a script run by a real shell", () => {
     /** A `podman` that only says how it was called, first on the PATH of the script. */
     function withStubPodman<T>(fn: (bin: string) => Promise<T>): Promise<T> {
-      const bin = fs.mkdtempSync(path.join(os.tmpdir(), "stub-podman-"));
+      const bin = tempDir("stub-podman-");
       fs.writeFileSync(
         path.join(bin, "podman"),
         '#!/bin/sh\necho "podman-called: $*"\n',
@@ -154,7 +156,10 @@ docker ps
       const out = await withStubPodman(() =>
         localRunner.run(target("podman"), `${JOIN_NETWORK} "a b" traefik\n`),
       );
-      expect(out).toContain("podman-called: network connect a b traefik");
+      assert.ok(
+        out.includes("podman-called: network connect a b traefik"),
+        out,
+      );
     });
 
     it("a Docker target runs the script as written: no stub is asked", async () => {
@@ -164,8 +169,8 @@ docker ps
           "type docker >/dev/null 2>&1 || echo no-docker-here\ntype podman >/dev/null && echo podman-exists\n",
         ),
       );
-      expect(out).not.toContain("podman-called");
-      expect(out).toContain("podman-exists");
+      assert.ok(!out.includes("podman-called"), out);
+      assert.ok(out.includes("podman-exists"), out);
     });
 
     it("a Podman target's `docker` calls reach `podman` with the same arguments: plain, in $(...), in a pipe, in a child shell, and as `docker compose`", async () => {
@@ -182,7 +187,7 @@ docker ps
           ].join("\n"),
         ),
       );
-      expect(out.split("\n").filter(Boolean)).toEqual([
+      assert.deepEqual(out.split("\n").filter(Boolean), [
         "podman-called: info --format x",
         "sub: podman-called: inspect a",
         "piped podman-called: ps",
@@ -193,13 +198,13 @@ docker ps
   });
 
   it("a process the engine spawns itself names the engine's own program", () => {
-    expect(engineArgv(thisMachine("podman"), ["exec", "-i", "c"])).toEqual([
+    assert.deepEqual(engineArgv(thisMachine("podman"), ["exec", "-i", "c"]), [
       "podman",
       "exec",
       "-i",
       "c",
     ]);
-    expect(engineArgv(thisMachine(), ["exec", "-i", "c"])).toEqual([
+    assert.deepEqual(engineArgv(thisMachine(), ["exec", "-i", "c"]), [
       "docker",
       "exec",
       "-i",
@@ -211,19 +216,23 @@ docker ps
         { container: "c", user: "dev", dir: "/w", label: "r" },
         { tty: false, uid: 1000 },
       );
-    expect(shell(thisMachine("podman")).slice(0, 3)).toEqual([
+    assert.deepEqual(shell(thisMachine("podman")).slice(0, 3), [
       "podman",
       "exec",
       "-i",
     ]);
-    expect(shell(thisMachine()).slice(0, 3)).toEqual(["docker", "exec", "-i"]);
+    assert.deepEqual(shell(thisMachine()).slice(0, 3), [
+      "docker",
+      "exec",
+      "-i",
+    ]);
   });
 
   describe("the host spec", () => {
     it("takes `containerEngine: podman` on a host that is this machine, and a spec that does not say it is Docker's", () => {
-      expect(thisMachine("podman").containerEngine).toBe("podman");
-      expect(thisMachine().containerEngine).toBeUndefined();
-      expect(machineProvider(thisMachine("podman")).id).toBe("existing");
+      assert.equal(thisMachine("podman").containerEngine, "podman");
+      assert.equal(thisMachine().containerEngine, undefined);
+      assert.equal(machineProvider(thisMachine("podman")).id, "existing");
     });
 
     it("refuses an engine it does not know, an engine on a server, and an engine on a runtime that has none", () => {
@@ -233,13 +242,14 @@ docker ps
       };
       const refusal = (extra: Record<string, unknown>) => {
         const r = HostSpecSchema.safeParse(raw(extra));
-        expect(r.success).toBe(false);
+        assert.equal(r.success, false);
         return r.error!.issues.map((i) => i.message).join("\n");
       };
-      expect(refusal({ containerEngine: "rkt" })).toMatch(
+      assert.match(
+        refusal({ containerEngine: "rkt" }),
         /one of docker, podman/,
       );
-      expect(
+      assert.match(
         refusal({
           containerEngine: "podman",
           machine: { provider: "existing" },
@@ -248,25 +258,28 @@ docker ps
             ssh: { address: "203.0.113.7", user: "root" },
           },
         }),
-      ).toMatch(
         /`containerEngine: podman` is for a host that is this machine \(`transport.provider: local`\): a server reached over `ssh` gets Docker/,
       );
-      expect(
+      assert.match(
         refusal({
           containerEngine: "docker",
           runtime: "in-place",
           transport: { provider: "local" },
         }),
-      ).toMatch(/`containerEngine` is the engine of `runtime: compose`/);
+        /`containerEngine` is the engine of `runtime: compose`/,
+      );
     });
 
     it("`validate` notes that Podman has not run on real infrastructure here, and says nothing of Docker", () => {
-      expect(experimentalHostNotes(thisMachine("podman"))).toContain(
-        "`containerEngine: podman` is experimental: built and tested under mocks only, not yet run on real infrastructure (docs/known-limits.md)",
+      assert.ok(
+        experimentalHostNotes(thisMachine("podman")).includes(
+          "`containerEngine: podman` is experimental: built and tested under mocks only, not yet run on real infrastructure (docs/known-limits.md)",
+        ),
       );
-      expect(
+      assert.doesNotMatch(
         experimentalHostNotes(thisMachine("docker")).join("\n"),
-      ).not.toMatch(/containerEngine/);
+        /containerEngine/,
+      );
     });
   });
 
@@ -284,7 +297,7 @@ docker ps
     ];
 
     it("reads the facts of a machine, and a fact the probe lacks stays unknown", () => {
-      expect(probe(podmanUp)).toEqual({
+      assert.deepEqual(probe(podmanUp), {
         engine: "podman",
         present: ["podman"],
         answers: true,
@@ -294,62 +307,72 @@ docker ps
         provider: "docker-compose",
         portStart: 1024,
       });
-      expect(probe(["engine=docker", "answers=no"])).toEqual({
+      assert.deepEqual(probe(["engine=docker", "answers=no"]), {
         engine: "docker",
         present: [],
         answers: false,
       });
-      expect(probe(["port-start=unknown"]).portStart).toBeUndefined();
+      assert.equal(probe(["port-start=unknown"]).portStart, undefined);
     });
 
     it("the probe script asks the engine the host names, and changes nothing", () => {
       const text = engineProbe("podman");
-      expect(text).toContain("podman info --format '{{.Version.Version}}'");
-      expect(text).toContain("{{.Host.Security.Rootless}}");
-      expect(text).toContain("podman compose version");
-      expect(engineProbe("docker")).toContain(
-        "docker info --format '{{.ServerVersion}}'",
+      assert.ok(
+        text.includes("podman info --format '{{.Version.Version}}'"),
+        text,
       );
-      expect(text).not.toMatch(/\b(rm|install|apt|systemctl|sysctl -w)\b/);
+      assert.ok(text.includes("{{.Host.Security.Rootless}}"), text);
+      assert.ok(text.includes("podman compose version"), text);
+      assert.ok(
+        engineProbe("docker").includes(
+          "docker info --format '{{.ServerVersion}}'",
+        ),
+      );
+      assert.doesNotMatch(text, /\b(rm|install|apt|systemctl|sysctl -w)\b/);
     });
 
     it("a machine with the other engine is told to name it, not switched to it", () => {
-      expect(
+      assert.deepEqual(
         engineProblems(probe(["engine=podman", "present=docker"]), {
           ports: [],
         }),
-      ).toEqual([
-        "this machine has `docker` and no `podman`: set `containerEngine: docker` in the host spec, or install Podman",
-      ]);
-      expect(
-        engineProblems(probe(["engine=docker"]), { ports: [] })[0],
-      ).toMatch(/^no `docker` command on this machine: install Docker/);
+        [
+          "this machine has `docker` and no `podman`: set `containerEngine: docker` in the host spec, or install Podman",
+        ],
+      );
+      assert.match(
+        engineProblems(probe(["engine=docker"]), { ports: [] })[0]!,
+        /^no `docker` command on this machine: install Docker/,
+      );
     });
 
     it("no answer, an old release and a missing compose provider are each refused with their reason", () => {
-      expect(
+      assert.match(
         engineProblems(
           probe(["engine=podman", "present=podman", "answers=no"]),
           {
             ports: [],
           },
-        )[0],
-      ).toMatch(/`podman info` fails.*\/etc\/subuid/);
-      expect(
+        )[0]!,
+        /`podman info` fails.*\/etc\/subuid/,
+      );
+      assert.deepEqual(
         engineProblems(
           probe(podmanUp.map((l) => l.replace("4.9.3", "4.3.1"))),
           { ports: [] },
         ),
-      ).toEqual([
-        "Podman 4.3.1 is older than 4.9, the oldest this release was run with: update it",
-      ]);
-      expect(
+        [
+          "Podman 4.3.1 is older than 4.9, the oldest this release was run with: update it",
+        ],
+      );
+      assert.match(
         engineProblems(
           probe(podmanUp.map((l) => l.replace("compose=yes", "compose=no"))),
           { ports: [] },
-        )[0],
-      ).toMatch(/`podman compose` runs no `docker-compose`/);
-      expect(engineProblems(probe(podmanUp), { ports: [80] })).toEqual([]);
+        )[0]!,
+        /`podman compose` runs no `docker-compose`/,
+      );
+      assert.deepEqual(engineProblems(probe(podmanUp), { ports: [80] }), []);
     });
 
     it("a rootless engine cannot publish a port below 1024 unless the kernel allows it", () => {
@@ -357,25 +380,33 @@ docker ps
         l.replace("rootless=no", "rootless=yes"),
       );
       const [problem] = engineProblems(probe(rootless), { ports: [80] });
-      expect(problem).toContain(
-        "a rootless Podman publishes port 80 only when the kernel allows it",
+      assert.ok(
+        problem?.includes(
+          "a rootless Podman publishes port 80 only when the kernel allows it",
+        ),
+        problem,
       );
-      expect(problem).toContain("net.ipv4.ip_unprivileged_port_start` is 1024");
-      expect(problem).toContain(
-        "sysctl net.ipv4.ip_unprivileged_port_start=80",
+      assert.ok(
+        problem?.includes("net.ipv4.ip_unprivileged_port_start` is 1024"),
+        problem,
       );
-      expect(problem).toContain("`transport.local.port`");
-      expect(engineProblems(probe(rootless), { ports: [8080] })).toEqual([]);
-      expect(
+      assert.ok(
+        problem?.includes("sysctl net.ipv4.ip_unprivileged_port_start=80"),
+        problem,
+      );
+      assert.ok(problem?.includes("`transport.local.port`"), problem);
+      assert.deepEqual(engineProblems(probe(rootless), { ports: [8080] }), []);
+      assert.deepEqual(
         engineProblems(
           probe(
             rootless.map((l) => l.replace("port-start=1024", "port-start=0")),
           ),
           { ports: [80, 443] },
         ),
-      ).toEqual([]);
+        [],
+      );
       // Rootful has no such limit.
-      expect(engineProblems(probe(podmanUp), { ports: [80] })).toEqual([]);
+      assert.deepEqual(engineProblems(probe(podmanUp), { ports: [80] }), []);
     });
 
     it("`podman compose` with docker-compose needs Podman's API socket, and the probe says whether it listens", () => {
@@ -384,38 +415,46 @@ docker ps
         "socket=no",
         "provider=docker-compose",
       ]);
-      expect(facts).toMatchObject({
+      assertParts(facts, {
         socket: false,
         provider: "docker-compose",
       });
-      expect(engineProblems(facts, { ports: [] })).toEqual([
-        expect.stringContaining(
-          "`systemctl --user enable --now podman.socket`",
-        ),
-      ]);
+      const got = engineProblems(facts, { ports: [] });
+      assert.equal(got.length, 1);
+      assert.ok(
+        got[0]!.includes("`systemctl --user enable --now podman.socket`"),
+        got[0]!,
+      );
       // A listening socket needs nothing.
-      expect(engineProblems({ ...facts, socket: true }, { ports: [] })).toEqual(
+      assert.deepEqual(
+        engineProblems({ ...facts, socket: true }, { ports: [] }),
         [],
       );
-      expect(engineProbe("podman")).toContain("{{.Host.RemoteSocket.Exists}}");
-      expect(engineProbe("docker")).not.toContain("RemoteSocket");
+      assert.ok(
+        engineProbe("podman").includes("{{.Host.RemoteSocket.Exists}}"),
+      );
+      assert.ok(!engineProbe("docker").includes("RemoteSocket"));
     });
 
     it("the templates Podman answers differently: a label by inspect, a network's members by ps, the gateway of the `podman` network, no daemon that remaps ids", () => {
-      expect(defaultGatewayProbe("docker")).toContain(
-        "docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'",
+      assert.ok(
+        defaultGatewayProbe("docker").includes(
+          "docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'",
+        ),
       );
-      expect(defaultGatewayProbe("podman")).toContain(
-        "docker network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}'",
+      assert.ok(
+        defaultGatewayProbe("podman").includes(
+          "docker network inspect podman --format '{{range .Subnets}}{{.Gateway}}{{end}}'",
+        ),
       );
-      expect(usernsProbe("docker")).toContain("{{.SecurityOptions}}");
-      expect(usernsProbe("podman")).toBe("echo off");
+      assert.ok(usernsProbe("docker").includes("{{.SecurityOptions}}"));
+      assert.equal(usernsProbe("podman"), "echo off");
       // None of the three that Podman has no field for is in a script Podman runs.
       const text = scripts("podman");
-      expect(text).not.toContain("{{.Label ");
-      expect(text).not.toContain("{{.Containers}}");
-      expect(text).not.toContain(".SecurityOptions");
-      expect(text).not.toContain("network inspect bridge");
+      assert.ok(!text.includes("{{.Label "), text);
+      assert.ok(!text.includes("{{.Containers}}"), text);
+      assert.ok(!text.includes(".SecurityOptions"), text);
+      assert.ok(!text.includes("network inspect bridge"), text);
     });
 
     it("`podman-compose` is refused, not run on a guess: it names containers `<project>_<service>_1`, and the engine looks up `<project>-<service>-1`", () => {
@@ -427,19 +466,19 @@ docker ps
           ports: [],
         },
       );
-      expect(rest).toEqual([]);
-      expect(problem).toContain("runs `podman-compose`");
-      expect(problem).toContain("`<project>_<service>_1`");
-      expect(problem).toContain("install `docker-compose`");
+      assert.deepEqual(rest, []);
+      assert.ok(problem?.includes("runs `podman-compose`"), problem);
+      assert.ok(problem?.includes("`<project>_<service>_1`"), problem);
+      assert.ok(problem?.includes("install `docker-compose`"), problem);
       // Compose with no provider on the path at all is the same refusal, said without a name.
-      expect(
+      assert.ok(
         engineProblems(
           probe(podmanUp.filter((l) => !l.startsWith("provider="))),
           { ports: [] },
-        )[0],
-      ).toContain("runs no `docker-compose`");
+        )[0]?.includes("runs no `docker-compose`"),
+      );
       // Docker's own plugin names its containers the way the engine looks them up.
-      expect(
+      assert.deepEqual(
         engineProblems(
           probe([
             "engine=docker",
@@ -451,7 +490,8 @@ docker ps
             ports: [],
           },
         ),
-      ).toEqual([]);
+        [],
+      );
     });
 
     it("host up and host converge read the facts through the converge's own transport and refuse with every reason before creating anything", async () => {
@@ -478,44 +518,48 @@ docker ps
         };
       };
       const ok = fits(podmanUp);
-      await expect(ok.result).resolves.toBeUndefined();
-      expect(ok.ran).toEqual([engineProbe("podman")]);
+      assert.equal(await ok.result, undefined);
+      assert.deepEqual(ok.ran, [engineProbe("podman")]);
       // Rootless on a kernel that keeps port 80 for root, and podman-compose: both reasons, nothing created.
       const bad = fits(
         podmanUp
           .map((l) => l.replace("rootless=no", "rootless=yes"))
           .map((l) => l.replace("docker-compose", "podman-compose")),
       );
-      await expect(bad.result).rejects.toThrow(
-        /host local: this machine's Podman cannot run the host: .*podman-compose.*; a rootless Podman publishes port 80/,
-      );
+      await assert.rejects(bad.result, {
+        message:
+          /host local: this machine's Podman cannot run the host: .*podman-compose.*; a rootless Podman publishes port 80/,
+      });
       // A moved port is not stopped by the sysctl.
-      await expect(
-        fits(
+      assert.equal(
+        await fits(
           podmanUp.map((l) => l.replace("rootless=no", "rootless=yes")),
           "podman",
           8080,
         ).result,
-      ).resolves.toBeUndefined();
-      // No answer at all is the first reason, as for Docker.
-      await expect(fits(["engine=docker"], "docker").result).rejects.toThrow(
-        /no `docker` command on this machine/,
+        undefined,
       );
+      // No answer at all is the first reason, as for Docker.
+      await assert.rejects(fits(["engine=docker"], "docker").result, {
+        message: /no `docker` command on this machine/,
+      });
     });
 
     it("the host publishes the web port of a machine it runs on, 80 unless moved", () => {
-      expect(publishedPorts(thisMachine())).toEqual([80]);
-      expect(
+      assert.deepEqual(publishedPorts(thisMachine()), [80]);
+      assert.deepEqual(
         publishedPorts({
           transport: { provider: "local", local: { port: 8080 } },
         }),
-      ).toEqual([8080]);
-      expect(publishedPorts({ transport: { provider: "ssh" } })).toEqual([]);
+        [8080],
+      );
+      assert.deepEqual(publishedPorts({ transport: { provider: "ssh" } }), []);
     });
 
     it("sysbox is Docker's: a pod that asks for inner Docker runs without it under Podman, with the reason", () => {
-      expect(sysboxRefusal("docker")).toBeUndefined();
-      expect(sysboxRefusal("podman")).toBe(
+      assert.equal(sysboxRefusal("docker"), undefined);
+      assert.equal(
+        sysboxRefusal("podman"),
         "sysbox is not available under Podman: a repository's inner Docker needs a host whose containerEngine is docker",
       );
       const manifest = {
@@ -523,27 +567,31 @@ docker ps
         repo: { name: "acme/app" },
       } as Parameters<typeof chooseRuntime>[0];
       const log: string[] = [];
-      expect(
+      assert.equal(
         chooseRuntime(manifest, '{"sysbox-runc":{}}', (l) => log.push(l), {
           engine: "podman",
         }),
-      ).toBeUndefined();
-      expect(log).toEqual([
+        undefined,
+      );
+      assert.deepEqual(log, [
         "::warning::features.innerDocker is on in acme/app but sysbox is not available under Podman: a repository's inner Docker needs a host whose containerEngine is docker; running under the engine's own runtime, the inner Docker daemon will not start",
       ]);
-      expect(
+      assert.equal(
         chooseRuntime(manifest, '{"sysbox-runc":{}}', () => {}, {
           engine: "docker",
         }),
-      ).toBe("sysbox-runc");
+        "sysbox-runc",
+      );
     });
 
     it("the free-disk probe asks each engine for its own storage root", () => {
-      expect(diskFreeProbe("docker")).toContain("{{.DockerRootDir}}");
-      expect(diskFreeProbe("docker")).toContain("/var/lib/docker");
-      expect(diskFreeProbe("podman")).toContain("{{.Store.GraphRoot}}");
-      expect(diskFreeProbe("podman")).toContain("/var/lib/containers/storage");
-      expect(diskFreeProbe()).toBe(diskFreeProbe("docker"));
+      assert.ok(diskFreeProbe("docker").includes("{{.DockerRootDir}}"));
+      assert.ok(diskFreeProbe("docker").includes("/var/lib/docker"));
+      assert.ok(diskFreeProbe("podman").includes("{{.Store.GraphRoot}}"));
+      assert.ok(
+        diskFreeProbe("podman").includes("/var/lib/containers/storage"),
+      );
+      assert.equal(diskFreeProbe(), diskFreeProbe("docker"));
     });
   });
 });

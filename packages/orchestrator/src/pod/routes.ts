@@ -1,6 +1,6 @@
-import type { ContainerPlan } from "../plan.js";
-import type { ResolvedManifest, ResolvedPort } from "../schema/resolved.js";
-import type { PodRoute, RouteAuth } from "./model.js";
+import type { ContainerPlan } from "../plan/plan.ts";
+import type { ResolvedManifest, ResolvedPort } from "../schema/resolved.ts";
+import type { PodRoute, RouteAuth } from "./model.ts";
 
 /**
  * Who may reach a port's public hostname: the declared `auth`, else `none`

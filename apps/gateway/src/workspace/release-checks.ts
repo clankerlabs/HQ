@@ -20,20 +20,14 @@
 //
 // WHAT A RELEASE SAYS is other people's words. It is cut to a few lines, mentions nobody (so it sets no agent off) and is
 // quoted, so that an agent asked to do the task reads it as what somebody else wrote.
+import { isObject } from "@clankerlabs/common/core/values";
 import { RpcTarget } from "cloudflare:workers";
 import { type AskBoard, askBoardAs } from "../board/call.ts";
 import { sha256 } from "../shared/encoding.ts";
 import { clean } from "../shared/fields.ts";
 import { gateRepos } from "../shared/gate.ts";
 import { json, refusal } from "../shared/http.ts";
-import {
-  at,
-  isObject,
-  list,
-  parseJson,
-  readJson,
-  string,
-} from "../shared/json.ts";
+import { at, list, parseJson, readJson, string } from "../shared/json.ts";
 import { rows } from "../shared/sql.ts";
 import { hashMatches, hookNotFound, makerAdmitted } from "./hooks.ts";
 import type { WorkspaceHost } from "./host.ts";

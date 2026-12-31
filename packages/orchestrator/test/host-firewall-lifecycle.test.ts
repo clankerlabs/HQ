@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { hostFirewall } from "../src/host/host-firewall-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { hostFirewallLifecycle } from "../src/host/host-firewall-lifecycle.ts";
 
 /** Every (state, event) pair of the host firewall lifecycle is decided here. */
 describe("the host firewall lifecycle", () => {
@@ -21,7 +23,7 @@ describe("the host firewall lifecycle", () => {
   };
 
   it("decides every pair", () => {
-    const decided = expectTable(hostFirewall, {
+    const decided = expectTable(hostFirewallLifecycle, {
       unobserved: observing,
       confirmed: observing,
       off: observing,
@@ -36,30 +38,31 @@ describe("the host firewall lifecycle", () => {
       // The timer is left to roll the rules back; the next converge starts afresh.
       unconfirmed: observing,
     });
-    expect(decided).toBe(25);
+    assert.equal(decided, 25);
   });
 
   it("liveness: every state leaves by an observation or by the confirmation", () => {
-    for (const s of hostFirewall.stateNames) {
-      const events = Object.keys(hostFirewall.spec.states[s].on ?? {});
-      expect(
+    for (const s of hostFirewallLifecycle.stateNames) {
+      const events = Object.keys(hostFirewallLifecycle.spec.states[s].on ?? {});
+      assert.equal(
         events.some(
           (e) => e.startsWith("observe_") || e.startsWith("confirm_"),
         ),
-      ).toBe(true);
+        true,
+      );
     }
   });
 
   it("never reaches `confirmed` from `armed` without the fresh connection", () => {
-    const into = hostFirewall.stateNames.filter((s) =>
-      Object.entries(hostFirewall.spec.states[s].on ?? {}).some(
+    const into = hostFirewallLifecycle.stateNames.filter((s) =>
+      Object.entries(hostFirewallLifecycle.spec.states[s].on ?? {}).some(
         ([, t]) => (t as { to: string }).to === "confirmed" && s === "armed",
       ),
     );
-    expect(into).toEqual(["armed"]);
-    expect(Object.keys(hostFirewall.spec.states.armed.on ?? {})).toEqual([
-      "confirm_ok",
-      "confirm_failed",
-    ]);
+    assert.deepEqual(into, ["armed"]);
+    assert.deepEqual(
+      Object.keys(hostFirewallLifecycle.spec.states.armed.on ?? {}),
+      ["confirm_ok", "confirm_failed"],
+    );
   });
 });

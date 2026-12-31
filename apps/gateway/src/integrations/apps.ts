@@ -4,8 +4,9 @@
 //
 // `shared` is an account everyone there uses, otherwise it is the person's own. `starts` when the app is there to work by
 // itself, so connecting it turns its schedules on.
+import { isObject } from "@clankerlabs/common/core/values";
 import { clean } from "../shared/fields.ts";
-import { at, isObject, type JsonObject } from "../shared/json.ts";
+import { at, type JsonObject } from "../shared/json.ts";
 import {
   type Asked,
   ask,

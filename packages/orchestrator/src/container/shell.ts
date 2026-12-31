@@ -1,18 +1,16 @@
 import { spawn } from "node:child_process";
-import { engineArgv } from "../runtime/compose/engine.js";
 import * as os from "node:os";
-import { projectName } from "../plan.js";
-import { assertRuntimeBuilt } from "../runtime/index.js";
-import type { HostSpec } from "../schema/host.js";
-import type { ResolvedManifest } from "../schema/resolved.js";
-import { containerName } from "../runtime/compose/render.js";
 import * as path from "node:path";
-import { webOrigin } from "../schema/origin.js";
-import type { PodInput, VerbInput } from "./lifecycle.js";
-import type { Reach } from "./summary.js";
-
-const isPod = (input: VerbInput): input is PodInput =>
-  "kind" in input && input.kind === "pod";
+import { isPodInput } from "./container-input.ts";
+import { engineArgv } from "../runtime/compose/engine.ts";
+import { projectName } from "../plan/plan.ts";
+import { assertRuntimeBuilt } from "../runtime/index.ts";
+import type { HostSpec } from "../schema/host.ts";
+import type { ResolvedManifest } from "../schema/resolved.ts";
+import { containerName } from "../runtime/compose/render.ts";
+import { webOrigin } from "../schema/origin.ts";
+import type { PodInput, VerbInput } from "./container-input.ts";
+import type { Reach } from "./summary.ts";
 
 /**
  * `container shell`: a login shell in a developer's container, on a host that is this machine. There
@@ -54,7 +52,7 @@ export function shellMember(
   input: VerbInput,
   entry?: string,
 ): { target: ShellTarget; manifest: ResolvedManifest } {
-  if (!isPod(input)) {
+  if (!isPodInput(input)) {
     return {
       target: {
         container: containerName(projectName(input.manifest, input.user)),
@@ -130,12 +128,12 @@ export function reachFor(input: VerbInput, cwd: string = process.cwd()): Reach {
   const { spec } = input;
   const origin = (h: string) => webOrigin(spec, h);
   if (spec.transport.provider !== "local") return { origin };
-  const file = isPod(input) ? input.fleetPath : input.manifestPath;
+  const file = isPodInput(input) ? input.fleetPath : input.manifestPath;
   const rel = path.relative(cwd, file);
   const repo = rel && !rel.startsWith("..") ? rel : file;
   return {
     origin,
     shell: (entry) =>
-      `pnpm hq container shell --host ${spec.id} --user ${input.user} --repo ${repo}${isPod(input) ? ` --entry ${entry}` : ""}`,
+      `pnpm hq container shell --host ${spec.id} --user ${input.user} --repo ${repo}${isPodInput(input) ? ` --entry ${entry}` : ""}`,
   };
 }

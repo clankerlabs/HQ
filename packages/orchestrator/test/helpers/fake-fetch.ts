@@ -1,4 +1,4 @@
-import type { FetchLike } from "../../src/providers/ingress/cloudflare-tunnel.js";
+import type { FetchLike } from "../../src/providers/ingress/cloudflare-tunnel.ts";
 
 export interface Call {
   url: string;
@@ -78,3 +78,13 @@ export function fakeFetch(routes: Route[]): {
   };
   return { fetch, calls };
 }
+
+export const writes = (c: Call) =>
+  c.method !== "GET"
+    ? { body: { success: true, result: { id: "w" } } }
+    : undefined;
+
+export const mutations = (calls: Call[]) =>
+  calls
+    .filter((c) => c.method !== "GET")
+    .map((c) => `${c.method} ${c.url.split("/zones/")[1]}`);

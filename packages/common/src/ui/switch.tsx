@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { Switch as SwitchPrimitive } from "radix-ui";
 
-import { cn } from "./utils.js";
+import { cn } from "./utils.ts";
 
 // A track with a block that moves; the theme's `--radius-pill` says how round.
 function Switch({

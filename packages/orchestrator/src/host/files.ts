@@ -4,8 +4,8 @@ import {
   FLEET_DIR,
   discoverFleetFile,
   isCheckout,
-} from "../fleet/fleet-file.js";
-import { readToolsCompose } from "./tools.js";
+} from "../fleet/fleet-file.ts";
+import { readToolsCompose } from "./tools.ts";
 
 /**
  * The files `host converge` delivers: the ONE Traefik definition
@@ -25,7 +25,7 @@ import { readToolsCompose } from "./tools.js";
  * HQ folder (`.hq/` of a repository) holds `hosts/<id>.yml` and the fleet file (`factoryRoot`); the engine
  * checkout holds its own, like any other repository.
  */
-const OWN_CHECKOUT = path.resolve(__dirname, "..", "..", "..", "..");
+const OWN_CHECKOUT = path.resolve(import.meta.dirname, "..", "..", "..", "..");
 
 /** The top of the git work tree that holds `dir`, or `dir` itself outside one. */
 function workTreeTop(dir: string): string {

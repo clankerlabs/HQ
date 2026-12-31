@@ -1,4 +1,4 @@
-import { formatIssues } from "../issues.js";
+import { formatIssues } from "../validate/issues.ts";
 import {
   FleetSchema,
   globMatches,
@@ -7,7 +7,7 @@ import {
   type DiscoverRule,
   type Fleet,
   type FleetRepo,
-} from "../schema/fleet.js";
+} from "../schema/fleet.ts";
 
 /**
  * Discovery (`discover:` in the fleet file): rules that LIST repositories

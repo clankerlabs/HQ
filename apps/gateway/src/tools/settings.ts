@@ -4,7 +4,7 @@
 // Settings: GATEWAY_TOOLS_ORIGIN (its public address), GATEWAY_TOOLS_ADDRESS (where it answers on the containers' network,
 // the `TOOLS` binding), GATEWAY_TOOLS_SECRET (shared with it). Without them there is none.
 import { podSettings } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { parseManagers } from "../shared/names.ts";
 
 export interface ToolsSettings {

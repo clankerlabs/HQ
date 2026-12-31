@@ -10,7 +10,7 @@
 // What is worth an alert is decided by src/push/news.ts, on the board, as each message lands. The board asks first whether
 // the person may still use it and read that channel; only then is the note handed to the Auth object, which sends it.
 import { authStore } from "../auth/client.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { fail, json } from "../shared/http.ts";
 import { readObject, string } from "../shared/json.ts";
 import { parseDevice } from "./device.ts";

@@ -1,15 +1,17 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
  * A linked git worktree beside the checkout (docs/ade.md, "Several agents in one pod"): what a pod
  * sets up for a clone is held for the worktree too. Real git, a real credential helper
  * (images/bin/factory-git-credential) against a stub `curl`, real hooks. The coordinator's own
- * status, changes and sync are held for a worktree in packages/coordinator/test/worktree.test.mjs.
+ * status, changes and sync are held for a worktree in packages/coordinator/test/worktree.test.ts.
  */
-const ROOT = path.resolve(__dirname, "..", "..", "..");
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 const HELPER = path.join(ROOT, "images", "bin", "factory-git-credential");
 
 const CLEAN_ENV = Object.fromEntries(
@@ -56,9 +58,7 @@ const must = (r: ReturnType<typeof git>) => {
 
 /** A checkout on `parked` and a linked worktree of it on `work`, both under one scratch directory. */
 function rig() {
-  const dir = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "worktree-parity-")),
-  );
+  const dir = fs.realpathSync(tempDir("worktree-parity-"));
   const main = path.join(dir, "main");
   fs.mkdirSync(main);
   must(git(main, ["init", "-q", "-b", "parked"]));
@@ -111,32 +111,34 @@ describe("a linked worktree is set up as the checkout is", () => {
     it("is the clone's config: the worktree reads the same helper and the same useHttpPath", () => {
       const r = credRig();
       for (const cwd of [r.main, r.wt]) {
-        expect(must(git(cwd, ["config", "--get", "credential.helper"]))).toBe(
+        assert.equal(
+          must(git(cwd, ["config", "--get", "credential.helper"])),
           HELPER,
         );
-        expect(
+        assert.equal(
           must(git(cwd, ["config", "--get", "credential.useHttpPath"])),
-        ).toBe("true");
+          "true",
+        );
       }
       // Nothing was written into the worktree's own admin folder.
       const own = must(git(r.wt, ["rev-parse", "--git-dir"]));
-      expect(fs.existsSync(path.join(own, "config"))).toBe(false);
-      expect(fs.existsSync(path.join(own, "config.worktree"))).toBe(false);
+      assert.equal(fs.existsSync(path.join(own, "config")), false);
+      assert.equal(fs.existsSync(path.join(own, "config.worktree")), false);
     });
 
     it("answers git credential fill in the worktree exactly as in the checkout, for the repository git names", () => {
       const r = credRig();
       const a = r.fill(r.main, "o/a.git");
       const b = r.fill(r.wt, "o/a.git");
-      expect(a.code).toBe(0);
-      expect(a.out).toContain("password=fake-credential");
-      expect(b).toEqual(a);
+      assert.equal(a.code, 0);
+      assert.ok(a.out.includes("password=fake-credential"), a.out);
+      assert.deepEqual(b, a);
       // The broker was asked for the same repository both times, by the path git passed on.
       const calls = fs
         .readFileSync(r.log, "utf8")
         .split("\n")
         .filter((l) => l.includes("broker/git-credential"));
-      expect(calls).toEqual([
+      assert.deepEqual(calls, [
         "http://broker/git-credential?repo=o/a",
         "http://broker/git-credential?repo=o/a",
       ]);
@@ -147,9 +149,9 @@ describe("a linked worktree is set up as the checkout is", () => {
       // The helper is asked and answers nothing for a path that is not owner/name; git then has no password.
       const a = r.fill(r.main, "a/b/c.git");
       const b = r.fill(r.wt, "a/b/c.git");
-      expect(b.code).toBe(a.code);
-      expect(b.out).toBe(a.out);
-      expect(b.out).not.toContain("password=fake-credential");
+      assert.equal(b.code, a.code);
+      assert.equal(b.out, a.out);
+      assert.ok(!b.out.includes("password=fake-credential"), b.out);
     });
 
     it("an ignore line the pod writes into the clone's info/exclude holds for the worktree", () => {
@@ -162,7 +164,7 @@ describe("a linked worktree is set up as the checkout is", () => {
       );
       fs.mkdirSync(path.join(r.wt, ".pnpm-store"));
       fs.writeFileSync(path.join(r.wt, ".pnpm-store", "x"), "x\n");
-      expect(must(git(r.wt, ["status", "--porcelain"]))).toBe("");
+      assert.equal(must(git(r.wt, ["status", "--porcelain"])), "");
     });
   });
 
@@ -184,15 +186,15 @@ describe("a linked worktree is set up as the checkout is", () => {
         path.join(r.main, ".git", "hooks", "pre-commit"),
         `pwd >> '${mark}'\ngit rev-parse --abbrev-ref HEAD >> '${mark}'\n[ ! -e '${r.dir}/refuse' ]`,
       );
-      expect(commitIn(r.wt, "a.txt").code).toBe(0);
+      assert.equal(commitIn(r.wt, "a.txt").code, 0);
       // It ran in the worktree's directory, on the worktree's branch.
-      expect(fs.readFileSync(mark, "utf8")).toBe(`${r.wt}\nwork\n`);
+      assert.equal(fs.readFileSync(mark, "utf8"), `${r.wt}\nwork\n`);
       // And its refusal stops the commit there as it does in the checkout.
       fs.writeFileSync(path.join(r.dir, "refuse"), "");
       const refused = commitIn(r.wt, "b.txt");
-      expect(refused.code).not.toBe(0);
-      expect(commitIn(r.main, "c.txt").code).not.toBe(0);
-      expect(must(git(r.wt, ["log", "--format=%s", "-n1"]))).toBe("add a.txt");
+      assert.notEqual(refused.code, 0);
+      assert.notEqual(commitIn(r.main, "c.txt").code, 0);
+      assert.equal(must(git(r.wt, ["log", "--format=%s", "-n1"])), "add a.txt");
     });
 
     it("a hook of a tracked folder named by a relative core.hooksPath is checked out with the worktree and runs there", () => {
@@ -206,11 +208,12 @@ describe("a linked worktree is set up as the checkout is", () => {
       // A worktree added after the commit has the folder; one that exists gets it by merging.
       const later = path.join(r.dir, "later");
       must(git(r.main, ["worktree", "add", "-q", "-b", "later", later]));
-      expect(fs.existsSync(path.join(later, ".githooks", "pre-commit"))).toBe(
+      assert.equal(
+        fs.existsSync(path.join(later, ".githooks", "pre-commit")),
         true,
       );
-      expect(commitIn(later, "a.txt").code).toBe(0);
-      expect(fs.readFileSync(mark, "utf8")).toBe(`${later}\n`);
+      assert.equal(commitIn(later, "a.txt").code, 0);
+      assert.equal(fs.readFileSync(mark, "utf8"), `${later}\n`);
     });
 
     it("a GENERATED hook folder (husky's .husky/_) is not in a new worktree: its hooks run only after the install step is run there", () => {
@@ -224,23 +227,24 @@ describe("a linked worktree is set up as the checkout is", () => {
         hook(path.join(dir, ".husky", "_", "pre-commit"), `pwd >> '${mark}'`);
       generate(r.main);
       must(git(r.main, ["config", "core.hooksPath", ".husky/_"]));
-      expect(commitIn(r.main, "m.txt").code).toBe(0);
-      expect(fs.readFileSync(mark, "utf8")).toBe(`${r.main}\n`);
+      assert.equal(commitIn(r.main, "m.txt").code, 0);
+      assert.equal(fs.readFileSync(mark, "utf8"), `${r.main}\n`);
 
       const fresh = path.join(r.dir, "fresh");
       must(git(r.main, ["worktree", "add", "-q", "-b", "fresh", fresh]));
       // The setting is the clone's, so the worktree names the folder; the folder is not there.
-      expect(must(git(fresh, ["config", "--get", "core.hooksPath"]))).toBe(
+      assert.equal(
+        must(git(fresh, ["config", "--get", "core.hooksPath"])),
         ".husky/_",
       );
-      expect(fs.existsSync(path.join(fresh, ".husky", "_"))).toBe(false);
+      assert.equal(fs.existsSync(path.join(fresh, ".husky", "_")), false);
       // git runs no hook and says nothing: a commit goes through without it.
-      expect(commitIn(fresh, "f.txt").code).toBe(0);
-      expect(fs.readFileSync(mark, "utf8")).toBe(`${r.main}\n`);
+      assert.equal(commitIn(fresh, "f.txt").code, 0);
+      assert.equal(fs.readFileSync(mark, "utf8"), `${r.main}\n`);
       // The install step run in the worktree brings the folder, and the hook then runs there.
       generate(fresh);
-      expect(commitIn(fresh, "g.txt").code).toBe(0);
-      expect(fs.readFileSync(mark, "utf8")).toBe(`${r.main}\n${fresh}\n`);
+      assert.equal(commitIn(fresh, "g.txt").code, 0);
+      assert.equal(fs.readFileSync(mark, "utf8"), `${r.main}\n${fresh}\n`);
     });
   });
 });

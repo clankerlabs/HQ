@@ -5,7 +5,7 @@
 // src/workspace/release-checks.ts.
 import { publicOrigin } from "../auth/settings.ts";
 import { askBoardAs, postingIn } from "../board/call.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import CHECK from "../release-check/check.ts?text";
 import INDEX from "../release-check/index.ts?text";
 import MANIFEST from "../release-check/package.json?text";

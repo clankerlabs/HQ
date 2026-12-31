@@ -1,6 +1,6 @@
 // Who is behind a request: the holder of a gateway token, or of a socket's ticket.
 import { guestAccessFor, type PeerVia } from "../board/guests.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { bearer } from "../shared/http.ts";
 import { accessStillOk } from "./access.ts";
 import { authStore } from "./client.ts";

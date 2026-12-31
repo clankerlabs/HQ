@@ -135,6 +135,10 @@ An experimental feature has no such period. When it changes or goes, the changel
 A change to what this page calls stable is made only in a new major version, is refused with the new name in its
 message (no alias is kept), and is listed here with the steps in [UPGRADING.md](../UPGRADING.md).
 
+- **5.0.0, the host spec and the toolkit.** A host names the registry its images come from (`image.namespace`, with
+  `image.signedBy`): the default that borrowed this repository's is gone. The files of the replicator and of the static-site
+  toolkit end in `.ts`, and a static-site contract with an unknown key is refused. The base image's float is `factory-base:5`, and the
+  scripts inside a pod no longer read what an image older than 4.0 wrote.
 - **4.0.0, the host spec.** `state` holds its own settings (`backend`, `accountId`, `app`), and `terraform` names the
   Terraform folders that `machine` and `secrets` read.
 - **3.0.0, the host spec.** `compute` is replaced by `machine`, `runtime` and `transport`; the profile `own-server`

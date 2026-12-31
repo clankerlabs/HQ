@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { DEFAULT_CONVENTIONS, type Conventions } from "../schema/standard.js";
-import { loadStandard } from "../standard/load.js";
-import { searchDirsFor } from "../standard/run.js";
-import type { AppDefinition } from "../index.js";
+import { sha256 } from "../shared/values.ts";
+import { DEFAULT_CONVENTIONS, type Conventions } from "../schema/standard.ts";
+import { loadStandard } from "../standard/load.ts";
+import { searchDirsFor } from "../standard/run.ts";
+import type { AppDefinition } from "../index.ts";
 import {
   CROSS_OUTPUTS_ENV,
   FRAMEWORK_ROOT_ENV,
@@ -13,22 +14,22 @@ import {
   makeContext,
   outputEdges,
   stageProtects,
-} from "../index.js";
+} from "../index.ts";
 import {
   InfraDriver,
   type DiffEvent,
   type InfraIo,
   type StageDriver,
-} from "./driver.js";
-import { secretStore } from "./secret-store.js";
-import { TerraformDriver } from "./terraform-driver.js";
+} from "./driver.ts";
+import { secretStore } from "./secret-store.ts";
+import { TerraformDriver } from "./terraform-driver.ts";
 import {
   assertPolicy,
   checkStageCount,
   policyEnv,
   type PolicyOptions,
   type PolicyViolation,
-} from "./policy.js";
+} from "./policy.ts";
 import {
   bundleModule,
   engineModule,
@@ -36,19 +37,19 @@ import {
   prepareProgram,
   SECRETS_ENV,
   workdirFor,
-} from "./workdir.js";
-import { decodeSecretName } from "./names.js";
-import { maskInCi } from "../providers/secrets/types.js";
-import { unwrapValue } from "./secrets.js";
+} from "./workdir.ts";
+import { decodeSecretName } from "./names.ts";
+import { maskInCi } from "../providers/secrets/types.ts";
+import { unwrapValue } from "./secrets.ts";
 import {
   CloudflareState,
   STATE_TOKEN_ENV,
   assertStateAccount,
-} from "./state.js";
-import { engineRangeProblem } from "../engine-range.js";
-import { ENV_FILE_VARIABLE } from "./env-file.js";
-import { publishable, resolveCrossOutputs } from "./cross-outputs.js";
-import { outputsStore, type OutputsStore } from "./outputs-store.js";
+} from "./state.ts";
+import { engineRangeProblem } from "../replica/engine-range.ts";
+import { ENV_FILE_VARIABLE } from "./env-file.ts";
+import { publishable, resolveCrossOutputs } from "./cross-outputs.ts";
+import { outputsStore, type OutputsStore } from "./outputs-store.ts";
 
 /** The framework's own folder: a component that uploads a module the framework ships finds it here. */
 function frameworkRoot(): string {
@@ -58,7 +59,7 @@ function frameworkRoot(): string {
 /** Where a bundle read by THIS process goes: under the engine's own node_modules, which its `@pulumi/*` imports resolve from. */
 function bundleCache(): string {
   const dir = path.resolve(
-    __dirname,
+    import.meta.dirname,
     "..",
     "..",
     "node_modules",
@@ -83,12 +84,12 @@ export async function loadDefinition(
   const cache = bundleCache();
   const out = path.join(
     cache,
-    `${createHash("sha256").update(configPath).digest("hex").slice(0, 16)}-${Date.now()}.cjs`,
+    `${sha256(configPath).slice(0, 16)}-${Date.now()}.cjs`,
   );
-  // CommonJS: this process is CommonJS, so the bundle loads with require().
   await bundleModule(configPath, out);
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require(out) as { default?: AppDefinition };
+  const mod = createRequire(import.meta.filename)(out) as {
+    default?: AppDefinition;
+  };
   fs.rmSync(out, { force: true });
   if (!mod.default?.run && !mod.default?.terraform)
     throw new Error(
@@ -106,7 +107,7 @@ export interface RepoInfraOptions {
   log?: (line: string) => void;
   /** The Cloudflare account that holds the state bucket when the config does not say. */
   accountId?: string;
-  /** logical name -> provider id, for adopting live resources (the migration). Never written to disk. */
+  /** logical name -> provider id, for adopting live resources. Never written to disk. */
   imports?: Record<string, string>;
   policy?: PolicyOptions;
   /** Where the stages' published outputs are kept (default: the state account's bucket, over the state token). Injected by tests. */
@@ -327,7 +328,7 @@ export async function programEnv(
   return {
     // Where a relative file path in the config (a Worker's built module) is read from.
     [REPO_ROOT_ENV]: infra.repoRoot,
-    // Where the framework's shipped modules are (the mail service's bundle): the bundled program has no __dirname of its own.
+    // Where the framework's shipped modules are (the mail service's bundle): the bundled program has no import.meta.dirname of its own.
     [FRAMEWORK_ROOT_ENV]: frameworkRoot(),
     // The other apps' plain outputs this config declared (never a secret), read by `ctx.output`.
     ...(Object.keys(cross).length

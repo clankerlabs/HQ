@@ -1,10 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { run, type Io } from "../src/cli.js";
-import { applyStrict, renderDoctor } from "../src/doctor.js";
-import { initRepo } from "../src/init.js";
-import { repoDoctor } from "../src/repo-doctor.js";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
+import { applyStrict, renderDoctor } from "../src/doctor/doctor.ts";
+import { initRepo } from "../src/init/init.ts";
+import { repoDoctor } from "../src/doctor/repo-doctor.ts";
+import { edit } from "./helpers/files.ts";
 
 /**
  * `orchestrator doctor --dir` and the declared secrets: what the environments
@@ -16,7 +19,7 @@ const SHA = "a".repeat(40);
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 
 function scaffold(profile = "worker"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rds-"));
+  const dir = tempDir("rds-");
   const r = initRepo({
     dir,
     name: "shop",
@@ -29,12 +32,6 @@ function scaffold(profile = "worker"): string {
   return dir;
 }
 
-const edit = (dir: string, rel: string, f: (t: string) => string) =>
-  fs.writeFileSync(
-    path.join(dir, rel),
-    f(fs.readFileSync(path.join(dir, rel), "utf8")),
-  );
-
 const warnings = async (dir: string) =>
   (await repoDoctor({ dir, env: {} })).findings.filter((f) => f.level !== "ok");
 
@@ -43,8 +40,11 @@ describe("doctor: the declared secrets", () => {
     for (const profile of ["static-site", "worker", "site-and-worker"]) {
       const dir = scaffold(profile);
       const r = await repoDoctor({ dir, env: {} });
-      expect(r.findings.filter((f) => f.level !== "ok")).toEqual([]);
-      expect(r.findings.filter((f) => f.area === "secrets")).toHaveLength(1);
+      assert.deepEqual(
+        r.findings.filter((f) => f.level !== "ok"),
+        [],
+      );
+      assert.equal(r.findings.filter((f) => f.area === "secrets").length, 1);
     }
   });
 
@@ -57,10 +57,10 @@ describe("doctor: the declared secrets", () => {
       ),
     );
     const w = await warnings(dir);
-    expect(w).toHaveLength(1);
-    expect(w[0]).toMatchObject({ area: "secrets", level: "warn" });
-    expect(w[0]!.message).toContain("`apiToken`");
-    expect(w[0]!.files).toEqual([
+    assert.equal(w.length, 1);
+    assertParts(w[0], { area: "secrets", level: "warn" });
+    assert.ok(w[0]!.message.includes("`apiToken`"));
+    assert.deepEqual(w[0]!.files, [
       "orchestrator.config.ts",
       "orchestrator.config.ts",
     ]);
@@ -77,7 +77,8 @@ describe("doctor: the declared secrets", () => {
         .replace("    zoneId: {", "    zoneId: {\n      required: false,"),
     );
     const w = await warnings(dir);
-    expect(w.map((f) => f.message).join("\n")).toMatch(
+    assert.match(
+      w.map((f) => f.message).join("\n"),
       /reads `zoneId` with ctx.secret.*required: false/,
     );
   });
@@ -91,15 +92,15 @@ describe("doctor: the declared secrets", () => {
       ),
     );
     let w = await warnings(dir);
-    expect(w).toHaveLength(1);
-    expect(w[0]!.message).toContain("declares `stale`");
+    assert.equal(w.length, 1);
+    assert.ok(w[0]!.message.includes("declares `stale`"));
     fs.mkdirSync(path.join(dir, "scripts"));
     fs.writeFileSync(
       path.join(dir, "scripts", "deploy.sh"),
       "orchestrator infra secrets get stale --out /tmp/x --config c --stage s\n",
     );
     w = await warnings(dir);
-    expect(w).toEqual([]);
+    assert.deepEqual(w, []);
   });
 
   it("does not judge unused names when the config reads a name it computes", async () => {
@@ -115,7 +116,7 @@ describe("doctor: the declared secrets", () => {
           "  secrets: {\n    extra: { required: false },",
         ),
     );
-    expect(await warnings(dir)).toEqual([]);
+    assert.deepEqual(await warnings(dir), []);
   });
 
   it("ignores a name in a comment, and a secret read with the optional form is fine", async () => {
@@ -126,7 +127,7 @@ describe("doctor: the declared secrets", () => {
         '// ctx.secret("commented")\n  run(ctx) {\n    ctx.optionalSecret("zoneId");',
       ),
     );
-    expect(await warnings(dir)).toEqual([]);
+    assert.deepEqual(await warnings(dir), []);
   });
 
   it("warns once when secrets are read and the config has no block; says nothing when none are", async () => {
@@ -138,10 +139,10 @@ describe("doctor: the declared secrets", () => {
       ),
     );
     const w = await warnings(dir);
-    expect(w).toHaveLength(1);
-    expect(w[0]!.message).toContain("sessionKey, zoneId");
-    expect(w[0]!.message).toContain("no `secrets` block");
-    const bare = fs.mkdtempSync(path.join(os.tmpdir(), "rds-"));
+    assert.equal(w.length, 1);
+    assert.ok(w[0]!.message.includes("sessionKey, zoneId"));
+    assert.ok(w[0]!.message.includes("no `secrets` block"));
+    const bare = tempDir("rds-");
     initRepo({
       dir: bare,
       name: "shop",
@@ -149,11 +150,12 @@ describe("doctor: the declared secrets", () => {
       zone: "acme.dev",
       ref: SHA,
     });
-    expect(
+    assert.deepEqual(
       (await repoDoctor({ dir: bare, env: {} })).findings.filter(
         (f) => f.area === "secrets",
       ),
-    ).toEqual([]);
+      [],
+    );
   });
 });
 
@@ -167,17 +169,17 @@ describe("doctor --strict", () => {
 
   it("applyStrict turns a warning into a failure, and leaves a clean report alone", () => {
     const clean = { findings: [], ok: true };
-    expect(applyStrict(clean, true).ok).toBe(true);
+    assert.equal(applyStrict(clean, true).ok, true);
     const warn = {
       findings: [
         { area: "repo" as const, level: "warn" as const, message: "w" },
       ],
       ok: true,
     };
-    expect(applyStrict(warn, false)).toBe(warn);
+    assert.equal(applyStrict(warn, false), warn);
     const strict = applyStrict(warn, true);
-    expect(strict.ok).toBe(false);
-    expect(renderDoctor(strict)).toContain("--strict, 1 warning(s)");
+    assert.equal(strict.ok, false);
+    assert.ok(renderDoctor(strict).includes("--strict, 1 warning(s)"));
   });
 
   it("over the CLI: exit 0 with a warning, exit 1 under --strict, 0 again when clean", async () => {
@@ -189,18 +191,19 @@ describe("doctor --strict", () => {
       ),
     );
     let h = io();
-    expect(await run(["doctor", "--dir", dir], h.i)).toBe(0);
+    assert.equal(await run(["doctor", "--dir", dir], h.i), 0);
     h = io();
-    expect(await run(["doctor", "--dir", dir, "--strict"], h.i)).toBe(1);
-    expect(h.out.join("\n")).toContain("--strict");
+    assert.equal(await run(["doctor", "--dir", dir, "--strict"], h.i), 1);
+    assert.ok(h.out.join("\n").includes("--strict"));
     const clean = scaffold();
     h = io();
-    expect(await run(["doctor", "--dir", clean, "--strict"], h.i)).toBe(0);
+    assert.equal(await run(["doctor", "--dir", clean, "--strict"], h.i), 0);
     h = io();
-    expect(
+    assert.equal(
       await run(["doctor", "--dir", clean, "--strict", "--json"], h.i),
-    ).toBe(0);
-    expect(JSON.parse(h.out.join("\n"))).toMatchObject({
+      0,
+    );
+    assertParts(JSON.parse(h.out.join("\n")), {
       ok: true,
       strict: { warnings: 0 },
     });
@@ -217,7 +220,7 @@ describe("doctor --strict", () => {
       ["doctor", "--dir", dir, "--strict"],
     ]) {
       const h = io();
-      expect(await run(argv, h.i)).toBe(1);
+      assert.equal(await run(argv, h.i), 1);
     }
   });
 });

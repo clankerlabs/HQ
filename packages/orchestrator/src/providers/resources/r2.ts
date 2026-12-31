@@ -1,5 +1,5 @@
 import * as cloudflare from "@pulumi/cloudflare";
-import type { ProviderContext } from "../context.js";
+import type { ProviderContext } from "../context.ts";
 
 /**
  * `resources.r2[]` — buckets the host PROVIDES on its stack, `{ protect: true }`

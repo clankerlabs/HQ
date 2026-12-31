@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { defaultDeps, type HostEngineDeps } from "../host/engine.js";
+import { defaultDeps, type HostEngineDeps } from "../host/deps.ts";
 
 /**
  * The CONTAINER ENGINE's external seams. Everything the host engine already

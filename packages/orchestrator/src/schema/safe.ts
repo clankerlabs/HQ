@@ -1,4 +1,4 @@
-import { EGRESS_BUNDLE_NAMES } from "../pod/egress.js";
+import { EGRESS_BUNDLE_NAMES } from "../pod/egress.ts";
 import { z } from "zod";
 
 /**

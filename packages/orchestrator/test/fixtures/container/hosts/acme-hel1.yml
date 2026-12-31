@@ -27,6 +27,8 @@ state:
   accountId: 1234567890abcdef1234567890abcdef
   app: acme-hosts
 image:
+  namespace: ghcr.io/clankerlabs
+  signedBy: acme/hq@main
   pull:
     tokenFrom: secret:ghcrPullToken
 resources:

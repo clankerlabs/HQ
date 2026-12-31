@@ -1,8 +1,12 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { assertParts } from "@clankerlabs/common/testing";
 import * as pulumi from "@pulumi/pulumi";
-import { orchestrator } from "../src/index.js";
-import { installMocks, resolve, runProgram } from "./helpers/pulumi-mock.js";
+import { resolve, runProgram } from "./helpers/pulumi-monitor.ts";
+import { orchestrator } from "../src/index.ts";
+import { installMocks } from "./helpers/pulumi-mock.ts";
 
-beforeAll(async () => {
+before(async () => {
   await installMocks();
 });
 
@@ -16,7 +20,7 @@ const SECRET_MARKER = "1b47061264138c4ac30d75fd1eb44270";
 /** The inner value of a secret input; fails when the input was NOT sent as a secret. */
 function secretValue(v: unknown): unknown {
   const wrapped = v as Record<string, unknown>;
-  expect(wrapped[SPECIAL_KEY]).toBe(SECRET_MARKER);
+  assert.equal(wrapped[SPECIAL_KEY], SECRET_MARKER);
   return wrapped.value;
 }
 const RANGES = ["173.245.48.0/20", "2400:cb00::/32"];
@@ -46,18 +50,23 @@ describe("Server", () => {
       new orchestrator.Server("origin", args);
       return {};
     });
-    expect(run.byName("origin-ssh-key").type).toBe(
+    assert.equal(
+      run.byName("origin-ssh-key").type,
       "hcloud:index/sshKey:SshKey",
     );
-    expect(run.byName("origin-firewall").type).toBe(
+    assert.equal(
+      run.byName("origin-firewall").type,
       "hcloud:index/firewall:Firewall",
     );
-    expect(run.byName("origin-server").type).toBe("hcloud:index/server:Server");
-    expect(run.byName("origin-ssh-key").inputs).toMatchObject({
+    assert.equal(
+      run.byName("origin-server").type,
+      "hcloud:index/server:Server",
+    );
+    assertParts(run.byName("origin-ssh-key").inputs, {
       name: "origin-key",
       publicKey: "ssh-ed25519 AAAA test",
     });
-    expect(run.byName("origin-firewall").inputs).toMatchObject({
+    assertParts(run.byName("origin-firewall").inputs, {
       name: "origin-firewall",
     });
   });
@@ -68,18 +77,24 @@ describe("Server", () => {
       return {};
     });
     const rules = rulesOf(run.byName("origin-firewall").inputs);
-    expect(rules.map((r) => `${r.protocol}:${r.port ?? "-"}`)).toEqual([
-      "icmp:-",
-      "tcp:80",
-      "tcp:443",
-    ]);
-    expect(rules.every((r) => r.direction === "in")).toBe(true);
-    expect(rules.find((r) => r.protocol === "icmp")?.sourceIps).toEqual(
+    assert.deepEqual(
+      rules.map((r) => `${r.protocol}:${r.port ?? "-"}`),
+      ["icmp:-", "tcp:80", "tcp:443"],
+    );
+    assert.equal(
+      rules.every((r) => r.direction === "in"),
+      true,
+    );
+    assert.deepEqual(
+      rules.find((r) => r.protocol === "icmp")?.sourceIps,
       EVERYWHERE,
     );
     for (const port of ["80", "443"])
-      expect(rules.find((r) => r.port === port)?.sourceIps).toEqual(RANGES);
-    expect(rules.some((r) => r.port === "22")).toBe(false);
+      assert.deepEqual(rules.find((r) => r.port === port)?.sourceIps, RANGES);
+    assert.equal(
+      rules.some((r) => r.port === "22"),
+      false,
+    );
   });
 
   it("opens 22 to the world only when ssh is true", async () => {
@@ -90,7 +105,10 @@ describe("Server", () => {
     const ssh = rulesOf(run.byName("origin-firewall").inputs).find(
       (r) => r.port === "22",
     );
-    expect(ssh).toMatchObject({ protocol: "tcp", sourceIps: EVERYWHERE });
+    assertParts(ssh, {
+      protocol: "tcp",
+      sourceIps: EVERYWHERE,
+    });
   });
 
   it("accepts the ranges as an Output, the way a provider lookup returns them", async () => {
@@ -101,18 +119,20 @@ describe("Server", () => {
       });
       return {};
     });
-    expect(
+    assert.deepEqual(
       rulesOf(run.byName("origin-firewall").inputs).find(
         (r) => r.port === "443",
       )?.sourceIps,
-    ).toEqual(RANGES);
+      RANGES,
+    );
   });
 
   it("refuses an empty range list instead of closing the origin", () => {
-    expect(
+    assert.throws(
       () =>
         new orchestrator.Server("origin", { ...args, cloudflareRanges: [] }),
-    ).toThrow(/cloudflareRanges is empty/);
+      { message: /cloudflareRanges is empty/ },
+    );
   });
 
   it("passes image, size, place, first-boot script, labels, key and firewall to the server", async () => {
@@ -125,7 +145,7 @@ describe("Server", () => {
       return {};
     });
     const s = run.byName("origin-server").inputs;
-    expect(s).toMatchObject({
+    assertParts(s, {
       name: "origin",
       serverType: "cx22",
       image: "ubuntu-24.04",
@@ -139,6 +159,8 @@ describe("Server", () => {
         "managed-by": "hq-infra",
       },
     });
+    assert.equal((s.sshKeys as unknown[]).length, 1);
+    assert.equal((s.firewallIds as unknown[]).length, 1);
   });
 
   it("takes a custom image and provider-side name", async () => {
@@ -150,15 +172,15 @@ describe("Server", () => {
       });
       return {};
     });
-    expect(run.byName("origin-server").inputs).toMatchObject({
+    assertParts(run.byName("origin-server").inputs, {
       image: "debian-12",
       name: "demo-app-next",
     });
-    expect(run.byName("origin-firewall").inputs).toMatchObject({
+    assertParts(run.byName("origin-firewall").inputs, {
       name: "demo-app-next-firewall",
     });
     // The logical names do not follow the provider-side name.
-    expect(run.resources.map((r) => r.name)).toContain("origin-server");
+    assert.ok(run.resources.map((r) => r.name).includes("origin-server"));
   });
 
   it("protects the server by default and only the server", async () => {
@@ -167,10 +189,10 @@ describe("Server", () => {
       new orchestrator.Server("scratch", { ...args, protect: false });
       return {};
     });
-    expect(run.byName("origin-server").protect).toBe(true);
-    expect(run.byName("origin-ssh-key").protect).toBe(false);
-    expect(run.byName("origin-firewall").protect).toBe(false);
-    expect(run.byName("scratch-server").protect).toBe(false);
+    assert.equal(run.byName("origin-server").protect, true);
+    assert.equal(run.byName("origin-ssh-key").protect, false);
+    assert.equal(run.byName("origin-firewall").protect, false);
+    assert.equal(run.byName("scratch-server").protect, false);
   });
 
   it("exposes the address as its one output", async () => {
@@ -178,7 +200,7 @@ describe("Server", () => {
       const s = new orchestrator.Server("origin", args);
       return { ip: s.ip };
     });
-    expect(await resolve(outputs.ip)).toBe("203.0.113.7");
+    assert.equal(await resolve(outputs.ip), "203.0.113.7");
   });
 });
 
@@ -198,14 +220,14 @@ describe("Hyperdrive", () => {
       return {};
     });
     const c = run.byName("db-config");
-    expect(c.type).toBe("cloudflare:index/hyperdriveConfig:HyperdriveConfig");
-    expect(c.inputs).toMatchObject({
+    assert.equal(c.type, "cloudflare:index/hyperdriveConfig:HyperdriveConfig");
+    assertParts(c.inputs, {
       accountId: "acct",
       name: "db",
       caching: { disabled: true },
     });
     // The password makes the whole origin a secret, so it is sent wrapped.
-    expect(secretValue(c.inputs.origin)).toEqual({
+    assert.deepEqual(secretValue(c.inputs.origin), {
       scheme: "postgres",
       host: "db.example.com",
       port: 5432,
@@ -226,12 +248,12 @@ describe("Hyperdrive", () => {
       });
       return {};
     });
-    expect(run.byName("db-config").inputs).toMatchObject({
+    assertParts(run.byName("db-config").inputs, {
       name: "demo-db-next",
       originConnectionLimit: 20,
       caching: { disabled: false, maxAge: 60, staleWhileRevalidate: 15 },
     });
-    expect(secretValue(run.byName("db-config").inputs.origin)).toMatchObject({
+    assertParts(secretValue(run.byName("db-config").inputs.origin), {
       port: 6543,
     });
   });
@@ -244,7 +266,7 @@ describe("Hyperdrive", () => {
       });
       return {};
     });
-    expect(secretValue(run.byName("db-config").inputs.origin)).toMatchObject({
+    assertParts(secretValue(run.byName("db-config").inputs.origin), {
       password: "from-another-resource",
     });
   });
@@ -262,8 +284,8 @@ describe("Hyperdrive", () => {
       });
       return {};
     });
-    expect(run.byName("a-config").protect).toBe(true);
-    expect(run.byName("b-config").protect).toBe(false);
+    assert.equal(run.byName("a-config").protect, true);
+    assert.equal(run.byName("b-config").protect, false);
   });
 
   it("outputs the id and the name and never the password", async () => {
@@ -278,8 +300,8 @@ describe("Hyperdrive", () => {
       id: await resolve(outputs.id),
       name: await resolve(outputs.name),
     });
-    expect(seen).toContain("db-config-id");
-    expect(seen).not.toContain("hunter2-unmistakable");
+    assert.ok(seen.includes("db-config-id"), seen);
+    assert.ok(!seen.includes("hunter2-unmistakable"), seen);
   });
 });
 
@@ -294,16 +316,17 @@ describe("SecretsStore in a store another stack owns", () => {
       });
       return {};
     });
-    expect(
+    assert.equal(
       run.resources.some(
         (r) => r.type === "cloudflare:index/secretsStore:SecretsStore",
       ),
-    ).toBe(false);
+      false,
+    );
     const secret = run.resources.find(
       (r) =>
         r.type === "cloudflare:index/secretsStoreSecret:SecretsStoreSecret",
     )!;
-    expect(secret.inputs.storeId).toBe("store-from-prod");
+    assert.equal(secret.inputs.storeId, "store-from-prod");
   });
 });
 
@@ -317,18 +340,23 @@ describe("SecretsStore", () => {
     });
     const store = run.byName("kms-store");
     const secret = run.byName("kms-secret");
-    expect(store.type).toBe("cloudflare:index/secretsStore:SecretsStore");
-    expect(secret.type).toBe(
+    assert.equal(store.type, "cloudflare:index/secretsStore:SecretsStore");
+    assert.equal(
+      secret.type,
       "cloudflare:index/secretsStoreSecret:SecretsStoreSecret",
     );
-    expect(store.inputs).toMatchObject({ accountId: "acct", name: "kms" });
-    expect(secret.inputs).toMatchObject({
+    assertParts(store.inputs, {
+      accountId: "acct",
+      name: "kms",
+    });
+    assertParts(secret.inputs, {
       accountId: "acct",
       storeId: "kms-store-id",
       name: "KMS_MASTER_KEY",
       scopes: ["workers"],
     });
-    expect(secretValue(secret.inputs.value)).toBe("kek-value");
+    assert.equal((secret.inputs.scopes as unknown[]).length, 1);
+    assert.equal(secretValue(secret.inputs.value), "kek-value");
   });
 
   it("accepts the value as an Output and sends it as a secret", async () => {
@@ -340,10 +368,11 @@ describe("SecretsStore", () => {
       });
       return {};
     });
-    expect(secretValue(run.byName("kms-secret").inputs.value)).toBe(
+    assert.equal(
+      secretValue(run.byName("kms-secret").inputs.value),
       "minted-elsewhere",
     );
-    expect(run.byName("kms-store").inputs).toMatchObject({
+    assertParts(run.byName("kms-store").inputs, {
       name: "demo-kms-next",
     });
   });
@@ -358,10 +387,10 @@ describe("SecretsStore", () => {
       });
       return {};
     });
-    expect(run.byName("kms-store").protect).toBe(true);
-    expect(run.byName("kms-secret").protect).toBe(true);
-    expect(run.byName("tmp-store").protect).toBe(false);
-    expect(run.byName("tmp-secret").protect).toBe(false);
+    assert.equal(run.byName("kms-store").protect, true);
+    assert.equal(run.byName("kms-secret").protect, true);
+    assert.equal(run.byName("tmp-store").protect, false);
+    assert.equal(run.byName("tmp-secret").protect, false);
   });
 
   it("outputs the store id and the secret's name and never the value", async () => {
@@ -376,9 +405,9 @@ describe("SecretsStore", () => {
       storeId: await resolve(outputs.storeId),
       secretName: await resolve(outputs.secretName),
     });
-    expect(seen).toContain("kms-store-id");
-    expect(seen).toContain("KMS_MASTER_KEY");
-    expect(seen).not.toContain("kek-unmistakable");
+    assert.ok(seen.includes("kms-store-id"), seen);
+    assert.ok(seen.includes("KMS_MASTER_KEY"), seen);
+    assert.ok(!seen.includes("kek-unmistakable"), seen);
   });
 
   it("takes a generated secret straight from the framework", async () => {
@@ -387,6 +416,6 @@ describe("SecretsStore", () => {
       new orchestrator.SecretsStore("kms", { ...args, value: kek.value });
       return {};
     });
-    expect(run.byName("kms-secret").inputs).toHaveProperty("value");
+    assert.ok("value" in run.byName("kms-secret").inputs);
   });
 });

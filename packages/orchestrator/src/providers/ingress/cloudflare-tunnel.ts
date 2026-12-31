@@ -1,8 +1,8 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as random from "@pulumi/random";
-import type { ProviderContext } from "../context.js";
-import { shellQuote } from "../../host/shell.js";
+import type { ProviderContext } from "../context.ts";
+import { shellQuote } from "../../host/shell.ts";
 import {
   CLOUDFLARED_ARGS,
   CLOUDFLARED_FLAGS,
@@ -11,7 +11,7 @@ import {
   CLOUDFLARED_GATEWAY_CONTAINER,
   CLOUDFLARED_IMAGE_PINNED,
   gatewayTunnelName,
-} from "../../host/layout.js";
+} from "../../host/layout.ts";
 
 /**
  * `ingress.provider: cloudflare-tunnel` — a named tunnel with REMOTE

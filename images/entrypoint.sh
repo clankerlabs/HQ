@@ -56,15 +56,18 @@
 # SOURCEABLE: with FACTORY_ENTRYPOINT_SOURCED set, the file defines its
 # functions and returns before `main`, so the pure parts (manifest reads,
 # the tailscale argument list, the env-file renderer, hook parsing) run
-# under jest with a fixture and no container.
+# under test with a fixture and no container.
 [ -z "${BASH_VERSION:-}" ] && exec bash "$0" "$@"
 set -euo pipefail
 
 TAG="[factory]"
-log()   { echo "$TAG $*"; }
-warn()  { echo "$TAG WARNING: $*" >&2; }
-err()   { echo "$TAG ERROR: $*" >&2; }
-fatal() { echo "$TAG FATAL: $*" >&2; exit 1; }
+log() { echo "$TAG $*"; }
+warn() { echo "$TAG WARNING: $*" >&2; }
+err() { echo "$TAG ERROR: $*" >&2; }
+fatal() {
+  echo "$TAG FATAL: $*" >&2
+  exit 1
+}
 
 # Where the image puts things. Overridable for tests only.
 FACTORY_ROOT="${FACTORY_ROOT:-/opt/factory}"
@@ -173,7 +176,7 @@ factory_read_config() {
   # reads the pod file instead); a member carries the pod file and its port.
   CFG_POD_ROLE="${FACTORY_POD_ROLE:-}"
   case "$CFG_POD_ROLE" in
-    ""|repo) ;;
+    "" | repo) ;;
     net) fatal "FACTORY_POD_ROLE=net reached main(); the dispatch at the bottom of this file routes it to main_net" ;;
     *) fatal "FACTORY_POD_ROLE is '$CFG_POD_ROLE'; the engine sets net, repo or nothing" ;;
   esac
@@ -198,7 +201,7 @@ factory_read_config() {
   CFG_ENV_FILE="$(mf '.env.file')"
   case "$CFG_ENV_FILE" in
     /*) CFG_ENV_PATH="$CFG_ENV_FILE" ;;
-    *)  CFG_ENV_PATH="$CFG_REPO_DIR/$CFG_ENV_FILE" ;;
+    *) CFG_ENV_PATH="$CFG_REPO_DIR/$CFG_ENV_FILE" ;;
   esac
 
   CFG_SSH_KEYSOURCE="$(mf '.access.ssh.keySource')"
@@ -225,7 +228,6 @@ factory_read_config() {
     # A pod's members share one network namespace: each member's own cluster listens on its own port.
     CFG_PG_PORT="$(mf '.services.postgres.port // 5432')"
   fi
-  CFG_PROCFILE="$(mf '.services.procfile')"
   CFG_TMUX_SESSION="$(mf '.services.tmuxSession')"
 
   CFG_INNER_DOCKER="$(mf '.features.innerDocker')"
@@ -249,7 +251,7 @@ factory_read_config() {
       CFG_COORD_REPO="$(pf_opt '.coordination.path')"
     fi
     [ -n "$CFG_COORD_SPACE" ] || CFG_COORD_SPACE="$(mf '.coordination.space')"
-    [ -n "$CFG_COORD_SPACE" ] || CFG_COORD_SPACE="$(basename "$CFG_REPO_DIR" | tr 'A-Z' 'a-z')"
+    [ -n "$CFG_COORD_SPACE" ] || CFG_COORD_SPACE="$(basename "$CFG_REPO_DIR" | tr '[:upper:]' '[:lower:]')"
     [ -n "$CFG_COORD_REPO" ] || CFG_COORD_REPO="$CFG_REPO_DIR"
     CFG_COORD_ACTOR_LABEL="$(mf '.coordination.actorLabel')"
     assert_rendered "coordination.actorLabel" "$CFG_COORD_ACTOR_LABEL"
@@ -257,16 +259,15 @@ factory_read_config() {
 
   CFG_SYNC_BRANCH="$(mf_opt '.sync.branch')"
   [ -n "$CFG_SYNC_BRANCH" ] || CFG_SYNC_BRANCH="$CFG_REPO_BRANCH"
-  CFG_AUTO_SYNC_SECONDS="$(mf '.sync.autoSyncSeconds')"
 }
 
 factory_dump_config() {
   local v
   for v in CFG_USER CFG_HOSTNAME CFG_REPO_DIR CFG_REPO_USER CFG_REPO_BRANCH CFG_REPO_URL \
-           CFG_ENV_FILE CFG_ENV_PATH CFG_SSH_KEYSOURCE CFG_SSHID_USER CFG_TS_HOSTNAME \
-           CFG_POSTGRES CFG_PG_DATABASES CFG_PROCFILE CFG_TMUX_SESSION CFG_INNER_DOCKER CFG_MOSH \
-           CFG_COORDINATION CFG_COORD_SPACE CFG_COORD_REPO CFG_COORD_ACTOR_LABEL \
-           CFG_SYNC_BRANCH CFG_AUTO_SYNC_SECONDS CFG_POD_ROLE CFG_POD_FILE CFG_SSH_PORT; do
+    CFG_ENV_FILE CFG_ENV_PATH CFG_SSH_KEYSOURCE CFG_SSHID_USER CFG_TS_HOSTNAME \
+    CFG_POSTGRES CFG_PG_DATABASES CFG_TMUX_SESSION CFG_INNER_DOCKER CFG_MOSH \
+    CFG_COORDINATION CFG_COORD_SPACE CFG_COORD_REPO CFG_COORD_ACTOR_LABEL \
+    CFG_SYNC_BRANCH CFG_POD_ROLE CFG_POD_FILE CFG_SSH_PORT; do
     printf '%s=%s\n' "$v" "${!v:-}"
   done
 }
@@ -375,8 +376,8 @@ start_tailscale() {
     log "pod member: the tailnet device is the pod's (${CFG_TS_HOSTNAME:-net}); no tailscaled in this container"
     return 0
   fi
-  start_tailscaled_process ||
-    fatal "tailscaled did not become ready within 15s"
+  start_tailscaled_process \
+    || fatal "tailscaled did not become ready within 15s"
   if [ -z "${TAILSCALE_AUTH_KEY:-}" ]; then
     warn "TAILSCALE_AUTH_KEY not set; Tailscale not configured (no ssh to this container over the tailnet)"
     return 0
@@ -400,7 +401,7 @@ start_tailscale_net() {
     log "no TAILSCALE_AUTH_KEY: using the persisted tailnet state for $CFG_TS_HOSTNAME (the engine mints a key only when the device is not online)"
     return 0
   fi
-  if ! ( tailscale_join ); then
+  if ! (tailscale_join); then
     warn "tailnet join as $CFG_TS_HOSTNAME failed; the pod is up, the watchdog keeps retrying"
   fi
   return 0
@@ -463,8 +464,8 @@ supervise_tailscale() {
       --accept-dns=false \
       --stateful-filtering=false >/dev/null 2>&1; then
       if [ -n "${TAILSCALE_AUTH_KEY:-}" ]; then
-        factory_tailscale_up "$CFG_TS_HOSTNAME" >/dev/null 2>&1 || \
-          warn "Tailscale reconnect failed; the next watchdog cycle will retry"
+        factory_tailscale_up "$CFG_TS_HOSTNAME" >/dev/null 2>&1 \
+          || warn "Tailscale reconnect failed; the next watchdog cycle will retry"
       else
         warn "Tailscale reconnect needs an auth key, but none is configured"
       fi
@@ -498,7 +499,7 @@ prepare_caches() {
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in
-      /var/cache/hq/*/*|*..*) fatal "cache path $p is not a directory of /var/cache/hq" ;;
+      /var/cache/hq/*/* | *..*) fatal "cache path $p is not a directory of /var/cache/hq" ;;
       /var/cache/hq/?*) ;;
       *) fatal "cache path $p is not a directory of /var/cache/hq" ;;
     esac
@@ -571,8 +572,11 @@ factory_sudo_mode() {
   case "$v" in
     full) echo full ;;
     narrow) echo narrow ;;
-    ""|none|setup) echo none ;; # setup: the setup commands alone (setup_identity)
-    *) warn "FACTORY_SUDO='$v' is not full, narrow, setup or none; treating it as narrow"; echo narrow ;;
+    "" | none | setup) echo none ;; # setup: the setup commands alone (setup_identity)
+    *)
+      warn "FACTORY_SUDO='$v' is not full, narrow, setup or none; treating it as narrow"
+      echo narrow
+      ;;
   esac
 }
 
@@ -585,7 +589,10 @@ factory_tailnet_mode() {
   case "$v" in
     allow) echo allow ;;
     "") echo deny ;;
-    *) [ "$v" = deny ] || warn "FACTORY_TAILNET='$v' is not deny or allow; treating it as deny"; echo deny ;;
+    *)
+      [ "$v" = deny ] || warn "FACTORY_TAILNET='$v' is not deny or allow; treating it as deny"
+      echo deny
+      ;;
   esac
 }
 
@@ -594,7 +601,7 @@ sudoers_grant_all() {
   local u="$1" line
   line="$u ALL=(ALL) NOPASSWD:ALL"
   mkdir -p "$FACTORY_SUDOERS_DIR"
-  grep -qxF "$line" "$FACTORY_SUDOERS_USERS" 2>/dev/null || printf '%s\n' "$line" >> "$FACTORY_SUDOERS_USERS"
+  grep -qxF "$line" "$FACTORY_SUDOERS_USERS" 2>/dev/null || printf '%s\n' "$line" >>"$FACTORY_SUDOERS_USERS"
   chmod 0440 "$FACTORY_SUDOERS_USERS"
 }
 
@@ -609,13 +616,19 @@ sudoers_narrow_render() {
   for entry in $(factory_setting FACTORY_SUDO_ALLOW | tr ',' ' '); do
     case "$entry" in
       /*) ;;
-      *) warn "FACTORY_SUDO_ALLOW: '$entry' is not an absolute path; ignored"; continue ;;
+      *)
+        warn "FACTORY_SUDO_ALLOW: '$entry' is not an absolute path; ignored"
+        continue
+        ;;
     esac
     case "$entry" in
-      *[!A-Za-z0-9_./+-]*|*..*|*//*) warn "FACTORY_SUDO_ALLOW: '$entry' holds a character sudoers would read as syntax; ignored"; continue ;;
+      *[!A-Za-z0-9_./+-]* | *..* | *//*)
+        warn "FACTORY_SUDO_ALLOW: '$entry' holds a character sudoers would read as syntax; ignored"
+        continue
+        ;;
     esac
     base="${entry##*/}"
-    if printf '%s' "$base" | grep -Eqx "$FACTORY_SUDO_ALLOW_REFUSED"; then
+    if grep -Eqx "$FACTORY_SUDO_ALLOW_REFUSED" <<<"$base"; then
       warn "FACTORY_SUDO_ALLOW: '$entry' runs other programs as root; ignored"
       continue
     fi
@@ -638,7 +651,7 @@ sudoers_narrow_render() {
 # (a password-less one or not): the check behind FACTORY_SUDO=none. A user with
 # no rule gets "is not allowed to run sudo" and no "may run the following".
 sudo_grants_any() {
-  sudo -n -l -U "$1" 2>&1 | grep -Eq 'may run the following commands|\(ALL( *: *ALL)?\)'
+  grep -Eq 'may run the following commands|\(ALL( *: *ALL)?\)' <<<"$(sudo -n -l -U "$1" 2>&1)"
 }
 
 # drop_docker_group MODE -- the docker group is root by another name (`docker
@@ -651,7 +664,7 @@ drop_docker_group() {
     return 0
   fi
   for u in developer "$CFG_REPO_USER"; do
-    if id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then gpasswd -d "$u" docker >/dev/null 2>&1 || true; fi
+    if [[ " $(id -nG "$u" 2>/dev/null) " == *" docker "* ]]; then gpasswd -d "$u" docker >/dev/null 2>&1 || true; fi
   done
 }
 
@@ -659,7 +672,7 @@ drop_docker_group() {
 # password (some other rule: an older image's line in /etc/sudoers, a derived
 # image's own). Read from sudo itself, so no rule is missed by a text match.
 sudo_grants_all() {
-  sudo -n -l -U "$1" 2>/dev/null | grep -Eq '\(ALL( *: *ALL)?\) +(NOPASSWD: *)?ALL$'
+  grep -Eq '\(ALL( *: *ALL)?\) +(NOPASSWD: *)?ALL$' <<<"$(sudo -n -l -U "$1" 2>/dev/null)"
 }
 
 # apply_sudo_policy -- idempotent, run for the repo user on every start and every
@@ -693,7 +706,10 @@ apply_sudo_policy() {
     return 0
   fi
   tmp="$FACTORY_SUDOERS_NARROW.tmp"
-  sudoers_narrow_render "$CFG_REPO_USER" > "$tmp" || { rm -f "$tmp"; fatal "FACTORY_SUDO=narrow: the sudoers list could not be rendered"; }
+  sudoers_narrow_render "$CFG_REPO_USER" >"$tmp" || {
+    rm -f "$tmp"
+    fatal "FACTORY_SUDO=narrow: the sudoers list could not be rendered"
+  }
   chmod 0440 "$tmp"
   # A sudoers file that does not parse stops sudo for root too (every `sudo -u`
   # of this script), so it is checked before it can be read.
@@ -785,9 +801,12 @@ setup_identity() {
   mode="$(factory_setting FACTORY_SUDO)"
   case "$mode" in
     setup | full)
-      if [ -r "$FACTORY_IMAGE_RUNS" ] && jq -e '.root == true' "$FACTORY_IMAGE_RUNS" >/dev/null; then echo root
-      elif [ "$mode" = setup ]; then echo sudo
-      else echo developer; fi ;;
+      if [ -r "$FACTORY_IMAGE_RUNS" ] && jq -e '.root == true' "$FACTORY_IMAGE_RUNS" >/dev/null; then
+        echo root
+      elif [ "$mode" = setup ]; then
+        echo sudo
+      else echo developer; fi
+      ;;
     *) echo developer ;;
   esac
 }
@@ -797,7 +816,8 @@ setup_prefix() {
   local held caps="" i
   case "$1" in
     root)
-      SETUP_PREFIX=(env "HOME=$CFG_HOME" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=*") ;;
+      SETUP_PREFIX=(env "HOME=$CFG_HOME" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=*")
+      ;;
     sudo)
       held=$((16#$(sed -n 's/^CapPrm:[[:space:]]*//p' /proc/self/status)))
       for ((i = 0; i < 63; i++)); do
@@ -805,7 +825,8 @@ setup_prefix() {
       done
       SETUP_PREFIX=(setpriv --reuid "$CFG_REPO_USER" --regid "$CFG_REPO_USER" --init-groups
         --inh-caps "${caps#,}" --ambient-caps "${caps#,}"
-        env "HOME=$CFG_HOME" "USER=$CFG_REPO_USER" "LOGNAME=$CFG_REPO_USER") ;;
+        env "HOME=$CFG_HOME" "USER=$CFG_REPO_USER" "LOGNAME=$CFG_REPO_USER")
+      ;;
     *) SETUP_PREFIX=(-u "$CFG_REPO_USER" -H) ;;
   esac
 }
@@ -843,11 +864,12 @@ shell_env_of_setup() {
 write_ssh_keysource() {
   local d="$FACTORY_STATE_DIR/ssh"
   mkdir -p "$d"
-  printf '%s\n' "$CFG_SSH_KEYSOURCE" > "$d/keysource"
-  printf '%s\n' "$CFG_USER" > "$d/login"
-  printf '%s\n' "$CFG_SSHID_USER" > "$d/sshid"
-  jq -r ".access.ssh.users[\"$CFG_USER\"].keys // [] | .[]" "$FACTORY_MANIFEST" > "$d/keys"
-  chmod 755 "$d"; chmod 644 "$d"/*
+  printf '%s\n' "$CFG_SSH_KEYSOURCE" >"$d/keysource"
+  printf '%s\n' "$CFG_USER" >"$d/login"
+  printf '%s\n' "$CFG_SSHID_USER" >"$d/sshid"
+  jq -r ".access.ssh.users[\"$CFG_USER\"].keys // [] | .[]" "$FACTORY_MANIFEST" >"$d/keys"
+  chmod 755 "$d"
+  chmod 644 "$d"/*
 }
 
 # AllowUsers is written at boot rather than baked, because repo.user is a
@@ -903,7 +925,7 @@ write_sshd_pod_conf() {
       fatal "the pod's shared host keys are not in $hk after 15s; the pod's net container mints them (ensure_pod_hostkeys) -- is it running?"
     fi
   fi
-  factory_sshd_pod_conf > "$d/factory.conf"
+  factory_sshd_pod_conf >"$d/factory.conf"
 }
 
 # ── the ssh keys' lifecycle ───────────────────────────────────────────
@@ -954,7 +976,7 @@ ssh_keys_transition() {
 # directory, then a rename), world-readable: the reader runs as `nobody`.
 ssh_keys_put() {
   local f="$1"
-  printf '%s' "$2" > "$f.tmp.$$"
+  printf '%s' "$2" >"$f.tmp.$$"
   chmod 644 "$f.tmp.$$"
   mv -f "$f.tmp.$$" "$f"
 }
@@ -967,7 +989,10 @@ ssh_keys_apply() {
   cur="$(state_read "$d/keys.state")"
   case "$cur" in
     UNSET | FRESH | STALE | EMPTY_SOURCE) ;;
-    *) cur=UNSET; rm -f "$d/keys.state" ;;
+    *)
+      cur=UNSET
+      rm -f "$d/keys.state"
+      ;;
   esac
   now="$(date +%s)"
   # env -u: a sourced entrypoint (sync, tests) must not make the command return at once.
@@ -1025,9 +1050,9 @@ ssh_keys_apply() {
 # only the last good answer for when it cannot, never a second source of keys.
 prefetch_authorized_keys() {
   local d="$FACTORY_STATE_DIR/ssh"
-  # shellcheck disable=SC1090
-  . "${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
-  mkdir -p "$d"; chmod 755 "$d"
+  state_lib_load
+  mkdir -p "$d"
+  chmod 755 "$d"
   (
     flock 9 || exit 1
     ssh_keys_apply
@@ -1044,7 +1069,7 @@ supervise_ssh_keys() {
 
 # sshd_listening PORT -- true once something listens on that TCP port.
 sshd_listening() {
-  ss -tln 2>/dev/null | grep -Eq "(^|:)$1[[:space:]]"
+  grep -Eq "(^|:)$1[[:space:]]" <<<"$(ss -tln 2>/dev/null)"
 }
 
 start_sshd() {
@@ -1178,7 +1203,7 @@ egress_lockdown_apply() {
   if [ "$proxy_on" = 1 ] && [ "$tool" = iptables ] && [ -n "${FACTORY_POD_JUMP_TARGETS:-}" ]; then
     local target jump_ip jump_port
     local -a jump_list
-    IFS=, read -r -a jump_list <<< "$FACTORY_POD_JUMP_TARGETS"
+    IFS=, read -r -a jump_list <<<"$FACTORY_POD_JUMP_TARGETS"
     for target in "${jump_list[@]}"; do
       [[ "$target" =~ ^([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]{1,5})$ ]] || return 1
       jump_ip="${BASH_REMATCH[1]}"
@@ -1197,7 +1222,7 @@ egress_lockdown_apply() {
     local front_if front_port
     local -a front_ports
     front_if="$(egress_front_iface "$proxy_ip")" || return 1
-    IFS=, read -r -a front_ports <<< "$FACTORY_EGRESS_FRONT_PORTS"
+    IFS=, read -r -a front_ports <<<"$FACTORY_EGRESS_FRONT_PORTS"
     for front_port in "${front_ports[@]}"; do
       [[ "$front_port" =~ ^[0-9]{1,5}$ ]] && [ "$front_port" -ge 1 ] && [ "$front_port" -le 65535 ] || return 1
       "$tool" -A "$chain" -o "$front_if" -p tcp --dport "$front_port" -j RETURN || return 1
@@ -1254,7 +1279,7 @@ apply_egress_lockdown() {
     who="only the pod's own daemons (root, group $FACTORY_INFRA_GID) exempt"
   fi
   if egress_lockdown_apply iptables "${FACTORY_EGRESS_PROXY_IP:-}" 100.64.0.0/10 "$proxy_on" "$deny" \
-     && egress_lockdown_apply ip6tables "" fd7a:115c:a1e0::/48 "$proxy_on" "$deny"; then
+    && egress_lockdown_apply ip6tables "" fd7a:115c:a1e0::/48 "$proxy_on" "$deny"; then
     if [ "$proxy_on" = 1 ] && [ "$deny" = 0 ]; then
       if [ "${FACTORY_INFRA_ACTIVE:-0}" = 1 ]; then
         log "egress lockdown: new connections only to $FACTORY_EGRESS_PROXY_IP (the proxy) and the tailnet; $who"
@@ -1294,7 +1319,7 @@ install_egress_ca() {
   [ -f "$FACTORY_EGRESS_CA" ] || return 0
   trust_egress_ca "$FACTORY_EGRESS_CA" \
     || fatal "the pod's egress proxy is on but its CA could not be installed into the trust store"
-  printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE PIP_CERT"\n' > "$FACTORY_EGRESS_SUDOERS.tmp" \
+  printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE PIP_CERT"\n' >"$FACTORY_EGRESS_SUDOERS.tmp" \
     && chmod 0440 "$FACTORY_EGRESS_SUDOERS.tmp" \
     && mv -f "$FACTORY_EGRESS_SUDOERS.tmp" "$FACTORY_EGRESS_SUDOERS" \
     || warn "sudoers env_keep for the egress CA could not be written"
@@ -1337,7 +1362,7 @@ install_machine_egress() {
     log "the machine's CA installed into the trust store"
   fi
   [ -n "${HTTPS_PROXY:-}${https_proxy:-}${ca}" ] || return 0
-  printf 'Defaults env_keep += "%s %s"\n' "$FACTORY_PROXY_VARS" "$FACTORY_MACHINE_CA_VARS" > "$FACTORY_MACHINE_SUDOERS.tmp" \
+  printf 'Defaults env_keep += "%s %s"\n' "$FACTORY_PROXY_VARS" "$FACTORY_MACHINE_CA_VARS" >"$FACTORY_MACHINE_SUDOERS.tmp" \
     && chmod 0440 "$FACTORY_MACHINE_SUDOERS.tmp" \
     && mv -f "$FACTORY_MACHINE_SUDOERS.tmp" "$FACTORY_MACHINE_SUDOERS" \
     || fatal "sudoers env_keep for the machine's proxy could not be written"
@@ -1364,9 +1389,9 @@ machine_egress_shell_lines() {
 
 write_git_credentials() {
   local broker=no
-  [ -n "${FACTORY_BROKER_URL:-}" ] &&
-    [ -n "${FACTORY_BROKER_REPOS:-}" ] &&
-    [ -n "${FACTORY_BROKER_SECRET:-}" ] && broker=yes
+  [ -n "${FACTORY_BROKER_URL:-}" ] \
+    && [ -n "${FACTORY_BROKER_REPOS:-}" ] \
+    && [ -n "${FACTORY_BROKER_SECRET:-}" ] && broker=yes
   if [ -e "$TOKEN_SECRET" ]; then
     [ "$broker" = no ] || fatal "this container was handed both a broker capability and a git token at $TOKEN_SECRET: a pod gets its git credential from one of them (the host spec's \`gateway:\` or its \`git.tokenEnv\`), never both"
     write_git_token
@@ -1376,12 +1401,18 @@ write_git_credentials() {
   # The signed repository header is comma-separated owner/name values. Keep
   # shell syntax, line breaks, and empty list entries out of the sourced file.
   case "${FACTORY_BROKER_REPOS}" in
-    *[!A-Za-z0-9_./,-]*|,*|*,|*,,*) warn "the broker repository list is malformed; this pod has no git credential"; return 0 ;;
+    *[!A-Za-z0-9_./,-]* | ,* | *, | *,,*)
+      warn "the broker repository list is malformed; this pod has no git credential"
+      return 0
+      ;;
   esac
   # The broker reads broker.env line by line as KEY='value', so a value holding a quote
   # would end its line early; such a value is refused, never escaped.
   case "${FACTORY_BROKER_URL}${FACTORY_BROKER_SUBJECT:-}${FACTORY_BROKER_SECRET}${FACTORY_BROKER_EXPIRY:-}${FACTORY_BROKER_ACCESS_ID:-}${FACTORY_BROKER_ACCESS_SECRET:-}" in
-    *\'*) warn "the broker credential holds a quote; this pod has no git credential"; return 0 ;;
+    *\'*)
+      warn "the broker credential holds a quote; this pod has no git credential"
+      return 0
+      ;;
   esac
   mkdir -p "$(dirname "$BROKER_FILE")"
   # Created 0600 BEFORE any value is written, and left owned by root: no window in which the
@@ -1389,21 +1420,24 @@ write_git_credentials() {
   (
     umask 077
     printf "FACTORY_BROKER_URL='%s'\nFACTORY_BROKER_REPOS='%s'\nFACTORY_BROKER_SUBJECT='%s'\nFACTORY_BROKER_SECRET='%s'\n" \
-      "$FACTORY_BROKER_URL" "$FACTORY_BROKER_REPOS" "${FACTORY_BROKER_SUBJECT:-}" "$FACTORY_BROKER_SECRET" > "$BROKER_FILE"
+      "$FACTORY_BROKER_URL" "$FACTORY_BROKER_REPOS" "${FACTORY_BROKER_SUBJECT:-}" "$FACTORY_BROKER_SECRET" >"$BROKER_FILE"
     # The capability's expiry proof, when the engine minted one: the broker sends it
     # beside the capability. Absent (an engine from before it), it sends nothing.
     if [ -n "${FACTORY_BROKER_EXPIRY:-}" ]; then
-      printf "FACTORY_BROKER_EXPIRY='%s'\n" "$FACTORY_BROKER_EXPIRY" >> "$BROKER_FILE"
+      printf "FACTORY_BROKER_EXPIRY='%s'\n" "$FACTORY_BROKER_EXPIRY" >>"$BROKER_FILE"
     fi
     # The Cloudflare Access service token that admits this pod to the gateway:
     # both halves or neither. Absent, the broker sends no Access header.
     if [ -n "${FACTORY_BROKER_ACCESS_ID:-}" ] && [ -n "${FACTORY_BROKER_ACCESS_SECRET:-}" ]; then
       printf "FACTORY_BROKER_ACCESS_ID='%s'\nFACTORY_BROKER_ACCESS_SECRET='%s'\n" \
-        "$FACTORY_BROKER_ACCESS_ID" "$FACTORY_BROKER_ACCESS_SECRET" >> "$BROKER_FILE"
+        "$FACTORY_BROKER_ACCESS_ID" "$FACTORY_BROKER_ACCESS_SECRET" >>"$BROKER_FILE"
     fi
   )
   chmod 600 "$BROKER_FILE"
-  start_broker || { warn "the pod's broker did not come up; this pod has no git credential"; return 0; }
+  start_broker || {
+    warn "the pod's broker did not come up; this pod has no git credential"
+    return 0
+  }
   GIT_CRED_FILE="$BROKER_SOCKET"
 }
 
@@ -1445,10 +1479,13 @@ write_git_token() {
   local f="$CFG_HOME/.config/factory/git-token" token
   token="$(cat "$TOKEN_SECRET")" || fatal "the git token at $TOKEN_SECRET could not be read"
   case "$token" in
-    ""|*[!\!-~]*) fatal "the git token at $TOKEN_SECRET is not one token (printable characters, no space or line break)" ;;
+    "" | *[!\!-~]*) fatal "the git token at $TOKEN_SECRET is not one token (printable characters, no space or line break)" ;;
   esac
   mkdir -p "$(dirname "$f")"
-  ( umask 077; printf '%s\n' "$token" > "$f" )
+  (
+    umask 077
+    printf '%s\n' "$token" >"$f"
+  )
   chmod 600 "$f"
   chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_HOME/.config" "$CFG_HOME/.config/factory" "$f"
   GIT_CRED_FILE="$f"
@@ -1473,7 +1510,7 @@ git_set_credential() {
   [ -n "${GIT_CRED_FILE:-}" ] || return 0
   sudo -u "$CFG_REPO_USER" git -C "$1" config credential.helper "$GIT_CRED_HELPER"
   sudo -u "$CFG_REPO_USER" git -C "$1" config credential.useHttpPath true
-  [ -z "${GIT_USER_NAME:-}" ]  || sudo -u "$CFG_REPO_USER" git -C "$1" config user.name "$GIT_USER_NAME"
+  [ -z "${GIT_USER_NAME:-}" ] || sudo -u "$CFG_REPO_USER" git -C "$1" config user.name "$GIT_USER_NAME"
   [ -z "${GIT_USER_EMAIL:-}" ] || sudo -u "$CFG_REPO_USER" git -C "$1" config user.email "$GIT_USER_EMAIL"
 }
 
@@ -1494,9 +1531,14 @@ git_clone_as_user() {
 
 normalise_repo_url() {
   local u="$1"
-  u="${u#http://}"; u="${u#https://}"; u="${u#ssh://}"
-  u="${u#git@}"; u="${u#*@}"
-  u="${u/:/\/}"; u="${u%/}"; u="${u%.git}"
+  u="${u#http://}"
+  u="${u#https://}"
+  u="${u#ssh://}"
+  u="${u#git@}"
+  u="${u#*@}"
+  u="${u/:/\/}"
+  u="${u%/}"
+  u="${u%.git}"
   printf '%s\n' "$u" | tr '[:upper:]' '[:lower:]'
 }
 
@@ -1532,15 +1574,27 @@ repo_origin_read() {
 # table in the header, pinned by repo-origin.test.ts.
 repo_origin_classify() {
   local want first second
-  [ -n "$1" ] || { echo UNREADABLE; return 0; }
+  [ -n "$1" ] || {
+    echo UNREADABLE
+    return 0
+  }
   want="$(normalise_repo_url "$CFG_REPO_URL")"
   first="$(normalise_repo_url "$1")"
-  [ "$first" != "$want" ] || { echo MATCH; return 0; }
-  [ -n "${2:-}" ] || { echo UNREADABLE; return 0; }
+  [ "$first" != "$want" ] || {
+    echo MATCH
+    return 0
+  }
+  [ -n "${2:-}" ] || {
+    echo UNREADABLE
+    return 0
+  }
   second="$(normalise_repo_url "$2")"
-  if [ "$second" = "$want" ]; then echo MATCH
-  elif [ "$second" = "$first" ]; then echo MISMATCH
-  else echo UNREADABLE
+  if [ "$second" = "$want" ]; then
+    echo MATCH
+  elif [ "$second" = "$first" ]; then
+    echo MISMATCH
+  else
+    echo UNREADABLE
   fi
 }
 
@@ -1588,8 +1642,8 @@ clone_replacement_repo() {
   # with more force: the volume has ALREADY been emptied by the time this
   # runs, so a bare abort under `set -e` would end the boot with no line
   # saying the checkout is gone and the clone is what failed.
-  git_clone_as_user "$CFG_REPO_URL" "$CFG_REPO_DIR" "$CFG_REPO_BRANCH" ||
-    fatal "clone of $CFG_REPO_URL (branch $CFG_REPO_BRANCH) failed after removing the replaced checkout; the repo volume is now empty and the next boot will clone it fresh"
+  git_clone_as_user "$CFG_REPO_URL" "$CFG_REPO_DIR" "$CFG_REPO_BRANCH" \
+    || fatal "clone of $CFG_REPO_URL (branch $CFG_REPO_BRANCH) failed after removing the replaced checkout; the repo volume is now empty and the next boot will clone it fresh"
   log "replaced the foreign checkout in $CFG_REPO_DIR"
 }
 
@@ -1609,8 +1663,8 @@ refresh_repo_branch() {
   remote="$(sudo -u "$CFG_REPO_USER" git -C "$CFG_REPO_DIR" rev-parse "origin/$CFG_REPO_BRANCH")"
   head="$(sudo -u "$CFG_REPO_USER" git -C "$CFG_REPO_DIR" rev-parse HEAD)"
   [ "$head" = "$remote" ] && return 0
-  if ! sudo -u "$CFG_REPO_USER" git -C "$CFG_REPO_DIR" diff --quiet ||
-     ! sudo -u "$CFG_REPO_USER" git -C "$CFG_REPO_DIR" diff --cached --quiet; then
+  if ! sudo -u "$CFG_REPO_USER" git -C "$CFG_REPO_DIR" diff --quiet \
+    || ! sudo -u "$CFG_REPO_USER" git -C "$CFG_REPO_DIR" diff --cached --quiet; then
     log "pull skipped (tracked local changes prevent advancing to origin/$CFG_REPO_BRANCH)"
     return 0
   fi
@@ -1633,7 +1687,8 @@ clone_repo() {
     [ -n "$CFG_REPO_URL" ] || fatal "no clone URL: REPO_URL is unset and the manifest has no repo.url"
     log "cloning $CFG_REPO_URL into $CFG_REPO_DIR (branch $CFG_REPO_BRANCH)"
     # The volume may pre-exist as an empty directory owned by root.
-    mkdir -p "$CFG_REPO_DIR"; chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_REPO_DIR"
+    mkdir -p "$CFG_REPO_DIR"
+    chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_REPO_DIR"
     # `--branch repo.defaultBranch`: a manifest naming a branch the repo does
     # not have is a config error, and failing here names it; a clone that
     # took whatever HEAD was would leave `factory-sync` fetching a branch that
@@ -1667,11 +1722,14 @@ clone_repo() {
 # NEVER `reset --hard` -- the hand-written script this replaces threw local
 # commits away. A failure is a WARNING naming the entry; the member boots.
 factory_workspace_entries() { # -> name<TAB>path<TAB>url<TAB>ref, one per workspace
-  local q='.repos[]? | select(.kind == "workspace") | [.name, (.path // ($ws + "/" + .name)), (.url // ("https://github.com/" + .slug)), (.fleet.ref // "")] | @tsv'
-  jq -r --arg ws "$FACTORY_WORKSPACES_DIR" "$q" "$CFG_POD_FILE"
+  local q='.repos[]? | select(.kind == "workspace") | [.name, .path, .url, (.fleet.ref // "")] | @tsv'
+  jq -r "$q" "$CFG_POD_FILE"
 }
 
-is_sha40() { case "$1" in *[!0-9a-f]*|"") return 1 ;; esac; [ "${#1}" -eq 40 ]; }
+is_sha40() {
+  case "$1" in *[!0-9a-f]* | "") return 1 ;; esac
+  [ "${#1}" -eq 40 ]
+}
 
 git_tree_clean() { [ -z "$(sudo -u "$CFG_REPO_USER" git -C "$1" status --porcelain 2>/dev/null)" ]; }
 
@@ -1680,7 +1738,8 @@ git_tree_clean() { [ -z "$(sudo -u "$CFG_REPO_USER" git -C "$1" status --porcela
 sync_workspace() {
   local name="$1" dir="$2" url="$3" ref="$4"
   if [ ! -d "$dir/.git" ]; then
-    mkdir -p "$dir"; chown "$CFG_REPO_USER:$CFG_REPO_USER" "$dir"
+    mkdir -p "$dir"
+    chown "$CFG_REPO_USER:$CFG_REPO_USER" "$dir"
     if is_sha40 "$ref"; then
       git_clone_as_user "$url" "$dir" || return 1
       sudo -u "$CFG_REPO_USER" git -C "$dir" cat-file -e "$ref^{commit}" 2>/dev/null \
@@ -1726,7 +1785,10 @@ clone_workspaces() {
   local root="$FACTORY_WORKSPACES_DIR" n
   ensure_workspaces_root
   n="$(jq -r '[.repos[]? | select(.kind == "workspace")] | length' "$CFG_POD_FILE" 2>/dev/null || echo 0)"
-  [ "$n" -gt 0 ] || { log "no workspace repos in the pod"; return 0; }
+  [ "$n" -gt 0 ] || {
+    log "no workspace repos in the pod"
+    return 0
+  }
   log "syncing $n workspace repo(s) under $root"
   (
     if ! flock -w 300 9; then
@@ -1753,106 +1815,6 @@ clone_workspaces() {
 # at once against the same volume. The image carries the file as data.
 FACTORY_WORKSPACES_TEMPLATES="${FACTORY_WORKSPACES_TEMPLATES:-$FACTORY_ROOT/workspace}"
 
-# What earlier images wrote at the root, by the sha256 of each shipped
-# version. A file is removed ONLY when it is byte-identical to one of them (the
-# generated AGENTS.md: when it carries the generator's own first line); any
-# other is somebody's edit and stays. Every version the factory ever shipped
-# for a file belongs in its list (the image no longer carries the bytes).
-FACTORY_SHIPPED_ROOT_CLAUDE_MD="cf4352729e940a301f836b292464051d5847c85b26fed05ff8d33284e4d590ed fc9d998abee9eec76a42920b973f3ba8b8e9169cfc804f7870cd59ebf23bfeca 1e009dfdebbce8b460b734a8e6037272ad26c08dc1a484b811a31a8e1a823a41 cb1d1ed0053b0f73bf0710fcdce91936acfe97fc478831379575d7f40dd3230e 344a540e527331235ebf465f5a36c448d8bb08b9f3db17f66374cf02ddabaa96 1ce410336bc8a2be93c3dac0845955e23c79cbc2bcd345eba6919dd25a0811ae e2ab7fc86773d0eb7e36673465159f0875d8cbf40797e040130a6e9fc8b2a89d c24abb4057f6d2e6111ffd134a0bbb78fa9dca9a63691b25bb1cee67f8cbc893 b6251c616d24ed62c5a02bb83a24c0878885c64b9c691304cdfa94249b0e6a51"
-FACTORY_SHIPPED_ROOT_SETTINGS="33efad18dabec93c75833f4af5d05cd4c65e566487dab99d9e2a5282e4778cd3 91291a9cd6d704459551ee0c54ca9840e0e85ce7125542ff3b60eb9f41b78da9"
-FACTORY_SHIPPED_ROOT_SUBAGENT="c36ec9a787d0cbd50a3e02caf565f816235d88a4f46b497925e043ff83612100"
-FACTORY_ROOT_AGENTS_MD_MARKER="<!-- GENERATED by the factory entrypoint from the pod record at every boot"
-
-# retire_root_file FILE SHA256... -- remove FILE when its sha256 is listed;
-# otherwise leave it and say so. An absent file is silent.
-retire_root_file() {
-  local f="$1" sums=" $2 " sum
-  [ -e "$f" ] || [ -L "$f" ] || return 0
-  if [ -L "$f" ] || [ ! -f "$f" ]; then
-    log "  $f is not a file the factory wrote; left alone"
-    return 0
-  fi
-  sum="$(sha256sum "$f" | cut -d' ' -f1)"
-  case "$sums" in
-    *" $sum "*) rm -f "$f" && log "  removed $f (the factory's own, unedited; the HQ carries the agent rules now)" ;;
-    *) log "  $f differs from what the factory wrote; left alone (it is yours)" ;;
-  esac
-}
-
-# retire_root_agent_files ROOT -- the one-time cleanup of the agent files an
-# earlier image seeded at the shared root: the rules (CLAUDE.md and the
-# CLAUDE.md.factory-<N> copies beside an edited one), the subagent, the
-# settings, the generated AGENTS.md. Idempotent: a second boot finds nothing
-# of the factory's and removes nothing.
-retire_root_agent_files() {
-  local root="$1" f
-  retire_root_file "$root/CLAUDE.md" "$FACTORY_SHIPPED_ROOT_CLAUDE_MD"
-  for f in "$root"/CLAUDE.md.factory-*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    retire_root_file "$f" "$FACTORY_SHIPPED_ROOT_CLAUDE_MD"
-  done
-  # The shipped subagent is found by the version header the image put in it
-  # (no name is written here); any other subagent is the user's, untouched.
-  for f in "$root"/.claude/agents/*.md; do
-    [ -f "$f" ] && [ ! -L "$f" ] && grep -q 'factory-workspaces-template:' "$f" || continue
-    retire_root_file "$f" "$FACTORY_SHIPPED_ROOT_SUBAGENT"
-  done
-  retire_root_file "$root/.claude/settings.json" "$FACTORY_SHIPPED_ROOT_SETTINGS"
-  f="$root/AGENTS.md"
-  if [ -f "$f" ] && [ ! -L "$f" ]; then
-    if head -n 1 "$f" | grep -qF -- "$FACTORY_ROOT_AGENTS_MD_MARKER"; then
-      rm -f "$f" && log "  removed $f (the factory generated it; the HQ carries the agent rules now)"
-    else
-      log "  $f does not carry the factory's marker; left alone (it is yours)"
-    fi
-  fi
-  rmdir "$root/.claude/agents" 2>/dev/null || true
-}
-
-# ── retired coordination tools ────────────────────────────────────────────────
-# CLANKER.NET coordinates through its own gateway (factory-gateway) and nothing
-# else. Earlier images wrote other tools' MCP servers and skill links into
-# files that outlive an image -- the shared root's volume, the agent's home,
-# a single container's repository -- and "written when absent" never took them
-# out again. $FACTORY_WORKSPACES_TEMPLATES/retired.json lists them (the list
-# is empty when nothing is retired); every boot removes them, and nothing
-# else: a user's own servers and links are kept.
-FACTORY_RETIRED="${FACTORY_RETIRED:-$FACTORY_WORKSPACES_TEMPLATES/retired.json}"
-
-retired_names() { # KIND (mcpServers|skills) -> one name per line
-  jq -r --arg k "$1" '.[$k][]? // empty' "$FACTORY_RETIRED" 2>/dev/null
-}
-
-# drop_retired_mcp FILE -- every retired server out of a JSON MCP config, in
-# place: the top-level `mcpServers` and, in ~/.claude.json, each project's.
-# Ownership and mode are kept (the bytes are rewritten, the inode is not). A
-# file that is not JSON, or a symlink, is left as it is.
-drop_retired_mcp() {
-  local f="$1" names
-  [ -f "$f" ] && [ ! -L "$f" ] || return 0
-  names="$(jq -c '.mcpServers // []' "$FACTORY_RETIRED" 2>/dev/null)" || return 0
-  jq -e . "$f" >/dev/null 2>&1 || return 0
-  if jq -e --argjson n "$names" '[.. | objects | select(has("mcpServers")) | .mcpServers | objects | keys[] | select(IN($n[]))] | length > 0' "$f" >/dev/null 2>&1; then
-    if jq --argjson n "$names" '(.. | objects | select(has("mcpServers")) | .mcpServers | objects) |= with_entries(select(.key | IN($n[]) | not))' "$f" > "$f.factory-tmp"; then
-      cat "$f.factory-tmp" > "$f"
-      log "  removed retired coordination servers from $f"
-    fi
-    rm -f "$f.factory-tmp"
-  fi
-}
-
-# drop_retired_skill_links DIR -- the retired skills' links out of a skills
-# directory. Links only: a real directory by that name is someone's own.
-drop_retired_skill_links() {
-  local d="$1" s
-  [ -d "$d" ] || return 0
-  for s in $(retired_names skills); do
-    if [ -L "$d/$s" ]; then
-      rm -f "$d/$s" && log "  removed the retired skill link $d/$s"
-    fi
-  done
-}
-
 # factory_env_value NAME -- the value NAME will hold in this member's agents'
 # environment, printed on stdout (never logged): the process environment
 # first, then the engine's env file (FACTORY_ENV_FILE, /opt/factory/env),
@@ -1867,13 +1829,19 @@ drop_retired_skill_links() {
 # Exit 1 when no source holds a non-empty value.
 factory_env_value() {
   local name="$1" src v
-  case "$name" in ""|[0-9]*|*[!A-Za-z0-9_]*) return 1 ;; esac
+  case "$name" in "" | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;; esac
   v="$(printenv "$name" 2>/dev/null || true)"
-  if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
+  if [ -n "$v" ]; then
+    printf '%s' "$v"
+    return 0
+  fi
   for src in "${FACTORY_ENV_FILE:-}" "${CFG_ENV_PATH:-}"; do
     [ -n "$src" ] && [ -f "$src" ] && [ -r "$src" ] || continue
     v="$(factory_env_file_value "$src" "$name")" || continue
-    if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
+    if [ -n "$v" ]; then
+      printf '%s' "$v"
+      return 0
+    fi
   done
   return 1
 }
@@ -1885,8 +1853,12 @@ factory_env_file_value() {
   local src="$1" name="$2" line raw="" found=1 out="" q="" c i n
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line#export }"
-    case "$line" in "$name="*) raw="${line#"$name="}"; found=0 ;; esac
-  done < "$src"
+    case "$line" in "$name="*)
+      raw="${line#"$name="}"
+      found=0
+      ;;
+    esac
+  done <"$src"
   [ "$found" = 0 ] || return 1
   n=${#raw}
   i=0
@@ -1899,7 +1871,10 @@ factory_env_file_value() {
         q=""
       elif [ "$c" = '\' ] && [ $((i + 1)) -lt "$n" ]; then
         case "${raw:i+1:1}" in
-          '\'|'"'|'$'|'`') i=$((i + 1)); out+="${raw:i:1}" ;;
+          '\' | '"' | '$' | '`')
+            i=$((i + 1))
+            out+="${raw:i:1}"
+            ;;
           *) out+="$c" ;;
         esac
       else
@@ -1907,8 +1882,11 @@ factory_env_file_value() {
       fi
     else
       case "$c" in
-        "'"|'"') q="$c" ;;
-        '\') i=$((i + 1)); out+="${raw:i:1}" ;;
+        "'" | '"') q="$c" ;;
+        '\')
+          i=$((i + 1))
+          out+="${raw:i:1}"
+          ;;
         *) out+="$c" ;;
       esac
     fi
@@ -1937,24 +1915,36 @@ setup_http_mcp_servers() {
     name="$(jq -r '.name' <<<"$entry")"
     url="$(jq -r '.url' <<<"$entry")"
     bearer="$(jq -r '.bearer' <<<"$entry")"
-    case "$name" in gateway|preview|""|*[!a-z0-9-]*) warn "agents.http: refusing server name '$name'"; continue ;; esac
-    case "$bearer" in ""|*[!A-Za-z0-9_]*) warn "agents.http[$name]: bearer is not an env name"; continue ;; esac
+    case "$name" in gateway | preview | "" | *[!a-z0-9-]*)
+      warn "agents.http: refusing server name '$name'"
+      continue
+      ;;
+    esac
+    case "$bearer" in "" | *[!A-Za-z0-9_]*)
+      warn "agents.http[$name]: bearer is not an env name"
+      continue
+      ;;
+    esac
     value="$(factory_env_value "$bearer" || true)"
     if [ -n "$value" ]; then
-      case "$url" in https://*) ;; *) warn "agents.http[$name]: url is not https ($url); not configured"; continue ;; esac
-      if [ ! -e "$file" ]; then printf '{"mcpServers":{}}\n' > "$file"; fi
+      case "$url" in https://*) ;; *)
+        warn "agents.http[$name]: url is not https ($url); not configured"
+        continue
+        ;;
+      esac
+      if [ ! -e "$file" ]; then printf '{"mcpServers":{}}\n' >"$file"; fi
       if jq --arg n "$name" --arg url "$url" --arg h "Bearer \${$bearer}" -e '.mcpServers[$n] == {type:"http", url:$url, headers:{Authorization:$h}}' "$file" >/dev/null 2>&1; then
         continue
       fi
-      if jq --arg n "$name" --arg url "$url" --arg h "Bearer \${$bearer}" '.mcpServers = ((.mcpServers // {}) + {($n): {type:"http", url:$url, headers:{Authorization:$h}}})' "$file" > "$file.factory-tmp" 2>/dev/null \
-         && cat "$file.factory-tmp" > "$file"; then
+      if jq --arg n "$name" --arg url "$url" --arg h "Bearer \${$bearer}" '.mcpServers = ((.mcpServers // {}) + {($n): {type:"http", url:$url, headers:{Authorization:$h}}})' "$file" >"$file.factory-tmp" 2>/dev/null \
+        && cat "$file.factory-tmp" >"$file"; then
         log "  MCP server $name ($url) in $file: the credential rides as \${$bearer}"
       else
         warn "could not add the MCP server $name to $file (non-fatal)"
       fi
       rm -f "$file.factory-tmp"
     elif [ -e "$file" ] && jq --arg n "$name" -e '.mcpServers[$n]' "$file" >/dev/null 2>&1; then
-      if jq --arg n "$name" 'del(.mcpServers[$n])' "$file" > "$file.factory-tmp" 2>/dev/null && cat "$file.factory-tmp" > "$file"; then
+      if jq --arg n "$name" 'del(.mcpServers[$n])' "$file" >"$file.factory-tmp" 2>/dev/null && cat "$file.factory-tmp" >"$file"; then
         log "  MCP server $name removed from $file ($bearer is not set)"
       fi
       rm -f "$file.factory-tmp"
@@ -1987,8 +1977,8 @@ factory_repo_projects() {
   local path url slug member
   member="$(mf '.repo.name')"
   {
-    jq -r --arg ws "$FACTORY_WORKSPACES_DIR" '.repos[]? | [(.path // ($ws + "/" + .name)), (.url // ("https://github.com/" + .slug))] | @tsv' "$CFG_POD_FILE"
-    jq -r --arg m "$member" --arg d "$CFG_REPO_DIR" '.repos[]? | select(.kind == "container" and .name == $m) | [$d, (.url // ("https://github.com/" + .slug))] | @tsv' "$CFG_POD_FILE"
+    jq -r '.repos[]? | [.path, .url] | @tsv' "$CFG_POD_FILE"
+    jq -r --arg m "$member" --arg d "$CFG_REPO_DIR" '.repos[]? | select(.kind == "container" and .name == $m) | [$d, .url] | @tsv' "$CFG_POD_FILE"
   } | while IFS=$'\t' read -r path url; do
     case "$path" in /*) ;; *) continue ;; esac
     slug="$(factory_repo_header_slug "$url")" || continue
@@ -2015,7 +2005,10 @@ setup_claude_repo_http_mcp() {
   mf_has '.agents.http' || return 0
   command -v claude >/dev/null 2>&1 || return 0
   local f="$CFG_HOME/.claude.json" entry name url bearer header value on pairs new cur
-  [ ! -L "$f" ] || { warn "$f is a symlink; the per-repository MCP entries are not written"; return 0; }
+  [ ! -L "$f" ] || {
+    warn "$f is a symlink; the per-repository MCP entries are not written"
+    return 0
+  }
   pairs="$(factory_repo_projects | jq -n -R '[inputs | split("\t") | select(length == 2)]')" || return 0
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
@@ -2023,19 +2016,30 @@ setup_claude_repo_http_mcp() {
     url="$(jq -r '.url' <<<"$entry")"
     bearer="$(jq -r '.bearer' <<<"$entry")"
     header="$(jq -r '.repositoryHeader // empty' <<<"$entry")"
-    case "$name" in gateway|preview|""|*[!a-z0-9-]*) continue ;; esac
-    case "$bearer" in ""|*[!A-Za-z0-9_]*) continue ;; esac
+    case "$name" in gateway | preview | "" | *[!a-z0-9-]*) continue ;; esac
+    case "$bearer" in "" | *[!A-Za-z0-9_]*) continue ;; esac
     case "$url" in https://*) ;; *) continue ;; esac
     case "$header" in
       "") ;;
-      [A-Za-z]*) case "$header" in *[!A-Za-z0-9-]*) warn "agents.http[$name]: repositoryHeader '$header' is not a header name"; continue ;; esac ;;
-      *) warn "agents.http[$name]: repositoryHeader '$header' is not a header name"; continue ;;
+      [A-Za-z]*) case "$header" in *[!A-Za-z0-9-]*)
+        warn "agents.http[$name]: repositoryHeader '$header' is not a header name"
+        continue
+        ;;
+      esac ;;
+      *)
+        warn "agents.http[$name]: repositoryHeader '$header' is not a header name"
+        continue
+        ;;
     esac
     value="$(factory_env_value "$bearer" || true)"
-    on=false; [ -n "$value" ] && [ -n "$header" ] && on=true
+    on=false
+    [ -n "$value" ] && [ -n "$header" ] && on=true
     cur='{}'
     if [ -e "$f" ]; then
-      jq -e 'type == "object"' "$CFG_HOME/.claude.json" >/dev/null 2>&1 || { warn "$f is not a JSON object; the per-repository MCP entry $name is not written"; continue; }
+      jq -e 'type == "object"' "$CFG_HOME/.claude.json" >/dev/null 2>&1 || {
+        warn "$f is not a JSON object; the per-repository MCP entry $name is not written"
+        continue
+      }
       cur="$(cat "$CFG_HOME/.claude.json")"
     elif [ "$on" = false ]; then
       continue
@@ -2047,14 +2051,20 @@ setup_claude_repo_http_mcp() {
         if (.value | type) == "object" and ((.value.mcpServers // null) | type) == "object" and ((.value.mcpServers[$n] // null) | type) == "object" and (.value.mcpServers[$n] | ours)
         then .value.mcpServers |= del(.[$n]) else . end) else . end)
       | if $on then reduce $pairs[] as $q (.; .projects[$q[0]].mcpServers[$n] = {type: "http", url: $url, headers: {Authorization: $auth, ($h): $q[1]}}) else . end' 2>/dev/null)" \
-      || { warn "could not compute the per-repository MCP entry $name (non-fatal)"; continue; }
+      || {
+        warn "could not compute the per-repository MCP entry $name (non-fatal)"
+        continue
+      }
     if [ -e "$CFG_HOME/.claude.json" ] && [ "$(jq -cS . "$CFG_HOME/.claude.json" 2>/dev/null)" = "$(jq -cS . <<<"$new")" ]; then
       continue
     fi
     if [ ! -e "$f" ]; then
-      (umask 077; : > "$f") && chown "$CFG_REPO_USER:$CFG_REPO_USER" "$f" 2>/dev/null || true
+      (
+        umask 077
+        : >"$f"
+      ) && chown "$CFG_REPO_USER:$CFG_REPO_USER" "$f" 2>/dev/null || true
     fi
-    if printf '%s\n' "$new" > "$f"; then
+    if printf '%s\n' "$new" >"$f"; then
       if [ "$on" = true ]; then
         log "  claude: MCP server $name per repository ($(jq -r 'length' <<<"$pairs") project paths; $header; the credential rides as \${$bearer})"
       else
@@ -2071,25 +2081,24 @@ EOF_HTTP
 setup_workspaces_root() {
   [ "${CFG_POD_ROLE:-}" = "repo" ] || return 0
   local root="$FACTORY_WORKSPACES_DIR" t="$FACTORY_WORKSPACES_TEMPLATES" f
-  [ -d "$t" ] || { warn "no templates at $t; the shared root gets no tool-server file"; return 0; }
+  [ -d "$t" ] || {
+    warn "no templates at $t; the shared root gets no tool-server file"
+    return 0
+  }
   ensure_workspaces_root
   (
     if ! flock -w 300 9; then
       warn "another member holds $root/.factory.lock (300s); the shared root is left as it is this boot"
       exit 0
     fi
-    # What earlier images wrote here and nobody edited goes, once.
-    retire_root_agent_files "$root"
     # .mcp.json: the gateway server always there under coordination, the
-    # retired ones never, the user's own kept.
-    drop_retired_mcp "$root/.mcp.json"
-    drop_retired_skill_links "$root/.claude/skills"
+    # user's own kept.
     if [ "$CFG_COORDINATION" = "yes" ]; then
       if [ ! -e "$root/.mcp.json" ]; then
         cp "$t/mcp.json" "$root/.mcp.json"
       elif jq -e 'type == "object" and ((.mcpServers // {}) | type) == "object" and (.mcpServers.gateway | not)' "$root/.mcp.json" >/dev/null 2>&1; then
-        jq --slurpfile tpl "$t/mcp.json" '.mcpServers = ((.mcpServers // {}) + {gateway: $tpl[0].mcpServers.gateway})' "$root/.mcp.json" > "$root/.mcp.json.factory-tmp" \
-          && cat "$root/.mcp.json.factory-tmp" > "$root/.mcp.json" && log "  added the gateway server to $root/.mcp.json"
+        jq --slurpfile tpl "$t/mcp.json" '.mcpServers = ((.mcpServers // {}) + {gateway: $tpl[0].mcpServers.gateway})' "$root/.mcp.json" >"$root/.mcp.json.factory-tmp" \
+          && cat "$root/.mcp.json.factory-tmp" >"$root/.mcp.json" && log "  added the gateway server to $root/.mcp.json"
         rm -f "$root/.mcp.json.factory-tmp"
       fi
     fi
@@ -2108,10 +2117,10 @@ setup_workspaces_root() {
 # `name`.
 factory_hook_field() {
   case "$2" in
-    run)   jq -r 'if type == "string" then . else .run end' <<< "$1" ;;
-    name)  jq -r 'if type == "string" then . else (.name // .run) end' <<< "$1" ;;
-    fatal) jq -r 'if type == "string" then "true" else ((if .fatal == null then true else .fatal end) | tostring) end' <<< "$1" ;;
-    *)     return 1 ;;
+    run) jq -r 'if type == "string" then . else .run end' <<<"$1" ;;
+    name) jq -r 'if type == "string" then . else (.name // .run) end' <<<"$1" ;;
+    fatal) jq -r 'if type == "string" then "true" else ((if .fatal == null then true else .fatal end) | tostring) end' <<<"$1" ;;
+    *) return 1 ;;
   esac
 }
 
@@ -2122,7 +2131,10 @@ wait_compose_services() {
   local name port end=$((SECONDS + ${COMPOSE_WAIT:-90}))
   while IFS=$'\t' read -r name port; do
     until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
-      [ "$SECONDS" -lt "$end" ] || { warn "the service $name does not answer on $port yet"; break; }
+      [ "$SECONDS" -lt "$end" ] || {
+        warn "the service $name does not answer on $port yet"
+        break
+      }
       sleep 1
     done
   done < <(jq -r '.services.compose // [] | .[] | select(.oneshot | not) | . as $s | .ports[] | [$s.name, (. | tostring)] | @tsv' "$FACTORY_MANIFEST")
@@ -2141,11 +2153,11 @@ run_image_entrypoints() {
 # hook that fails ends the provision (a silently half-provisioned
 # container is worse than a refused one); a non-fatal one warns and continues.
 run_hooks() {
-  local list="$1" from="${2:-$FACTORY_MANIFEST}" n i hook run name fatal rc logf slug identity
+  local hooks="$1" from="${2:-$FACTORY_MANIFEST}" n i hook run name fatal rc logf slug identity
   [ -r "$from" ] || return 0
-  n="$(jq -r "$list | length" "$from")"
+  n="$(jq -r "$hooks | length" "$from")"
   [ "$n" -gt 0 ] || return 0
-  log "running $n hook(s) from $list"
+  log "running $n hook(s) from $hooks"
   if ! mkdir -p "$FACTORY_HOOKS_DIR" 2>/dev/null || [ ! -w "$FACTORY_HOOKS_DIR" ]; then
     # Observability, never a reason not to boot: /run is root's in a
     # container; a sourced test runs unprivileged -- and on a live member
@@ -2158,14 +2170,14 @@ run_hooks() {
   setup_prefix "$identity"
   shell_env_of_setup "$identity"
   for ((i = 0; i < n; i++)); do
-    hook="$(jq -c "$list[$i]" "$from")"
+    hook="$(jq -c "${hooks}[$i]" "$from")"
     run="$(factory_hook_field "$hook" run)"
     name="$(factory_hook_field "$hook" name)"
     fatal="$(factory_hook_field "$hook" fatal)"
     log "  hook: $name"
     # The hook's output still streams to the container log; the tail of it
     # is kept for the report when the hook fails.
-    slug="$(printf '%s' "${2:+image-}${list#.hooks.}-$i" | tr -c 'A-Za-z0-9._-' '_')"
+    slug="$(printf '%s' "${2:+image-}${hooks#.hooks.}-$i" | tr -c 'A-Za-z0-9._-' '_')"
     logf="$FACTORY_HOOKS_DIR/$slug.log"
     # Inside `if`, so `set -e` does not end the script on a failing hook
     # before the status is read (pipefail makes the pipeline's status the
@@ -2174,13 +2186,13 @@ run_hooks() {
     if ! as_setup "$run" 2>&1 | tee "$logf"; then rc="${PIPESTATUS[0]}"; fi
     if [ "$rc" -eq 0 ]; then
       rm -f "$logf"
-      printf '%s\t%s\tok\t0\n' "${list#.hooks.}" "$name" >> "$FACTORY_HOOKS_REPORT"
+      printf '%s\t%s\tok\t0\n' "${hooks#.hooks.}" "$name" >>"$FACTORY_HOOKS_REPORT"
       log "  ok:   $name"
     else
-      tail -n "$FACTORY_HOOK_LOG_LINES" "$logf" > "$logf.tail" && mv -f "$logf.tail" "$logf"
-      printf '%s\t%s\tfailed\t%s\n' "${list#.hooks.}" "$name" "$rc" >> "$FACTORY_HOOKS_REPORT"
+      tail -n "$FACTORY_HOOK_LOG_LINES" "$logf" >"$logf.tail" && mv -f "$logf.tail" "$logf"
+      printf '%s\t%s\tfailed\t%s\n' "${hooks#.hooks.}" "$name" "$rc" >>"$FACTORY_HOOKS_REPORT"
       if [ "$fatal" = "true" ]; then
-        fatal "hook '$name' failed ($list, exit $rc)"
+        fatal "hook '$name' failed ($hooks, exit $rc)"
       fi
       warn "hook '$name' failed (non-fatal, exit $rc; last $FACTORY_HOOK_LOG_LINES lines in $logf)"
     fi
@@ -2206,9 +2218,12 @@ start_local_postgres() {
   pg_conftool "$FACTORY_PG_MAJOR" main set port "${CFG_PG_PORT:-5432}" >/dev/null 2>&1 || return 1
   service postgresql start >/dev/null 2>&1 || pg_ctlcluster "$FACTORY_PG_MAJOR" main start >/dev/null 2>&1 || return 1
   local _
-  for _ in $(seq 1 15); do pg_isready -h localhost -p "${CFG_PG_PORT:-5432}" >/dev/null 2>&1 && break; sleep 1; done
+  for _ in $(seq 1 15); do
+    pg_isready -h localhost -p "${CFG_PG_PORT:-5432}" >/dev/null 2>&1 && break
+    sleep 1
+  done
   pg_isready -h localhost -p "${CFG_PG_PORT:-5432}" >/dev/null 2>&1 || return 1
-  pg_sql -c "SELECT 1 FROM pg_roles WHERE rolname='$FACTORY_PG_ROLE'" 2>/dev/null | grep -q 1 \
+  grep -q 1 <<<"$(pg_sql -c "SELECT 1 FROM pg_roles WHERE rolname='$FACTORY_PG_ROLE'" 2>/dev/null)" \
     || printf "CREATE ROLE %s WITH LOGIN PASSWORD '%s' CREATEDB;\n" "$FACTORY_PG_ROLE" "$FACTORY_PG_PASSWORD" | pg_sql >/dev/null 2>&1 || return 1
   local db owner
   for db in $CFG_PG_DATABASES; do
@@ -2228,7 +2243,10 @@ start_local_postgres() {
 }
 
 setup_postgres() {
-  [ "$CFG_POSTGRES" = "yes" ] || { log "services.postgres absent; no local database"; return 0; }
+  [ "$CFG_POSTGRES" = "yes" ] || {
+    log "services.postgres absent; no local database"
+    return 0
+  }
   if ! start_local_postgres; then
     echo "$TAG FATAL: local Postgres would not start." >&2
     echo "$TAG   this container has no other database -- there is deliberately no" >&2
@@ -2271,8 +2289,8 @@ factory_render_env_file() {
     echo "# --- services.postgres.exports (container-local cluster) ---"
     jq -r '.services.postgres.exports | to_entries[] | "\(.key)\t\(.value)"' "$FACTORY_MANIFEST" \
       | while IFS=$'\t' read -r name db; do
-          echo "$name=$(sq "$(factory_pg_url "$db")")"
-        done
+        echo "$name=$(sq "$(factory_pg_url "$db")")"
+      done
   fi
   if [ "$CFG_COORDINATION" = "yes" ]; then
     echo "# --- coordination (gateway) ---"
@@ -2286,7 +2304,7 @@ factory_render_env_file() {
 
 write_env_file() {
   mkdir -p "$(dirname "$CFG_ENV_PATH")"
-  factory_render_env_file > "$CFG_ENV_PATH"
+  factory_render_env_file >"$CFG_ENV_PATH"
   chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_ENV_PATH"
   chmod 600 "$CFG_ENV_PATH"
   log "env file written: $CFG_ENV_PATH"
@@ -2323,11 +2341,20 @@ gateway_root() {
 
 setup_coordination() {
   command -v factory-gateway >/dev/null 2>&1 \
-    || { warn "factory-gateway is not in this image; skipping coordination"; return 1; }
+    || {
+      warn "factory-gateway is not in this image; skipping coordination"
+      return 1
+    }
   command -v coordinator >/dev/null 2>&1 \
-    || { warn "the coordinator CLI is not in this image; skipping coordination"; return 1; }
+    || {
+      warn "the coordinator CLI is not in this image; skipping coordination"
+      return 1
+    }
   case "$CFG_COORD_ACTOR_LABEL" in
-    ""|*[!A-Za-z0-9_-]*) warn "coordination.actorLabel '$CFG_COORD_ACTOR_LABEL' is not a gateway agent label (letters, digits, _ and -)"; return 1 ;;
+    "" | *[!A-Za-z0-9_-]*)
+      warn "coordination.actorLabel '$CFG_COORD_ACTOR_LABEL' is not a gateway agent label (letters, digits, _ and -)"
+      return 1
+      ;;
   esac
   # A pod member writes nothing into its repository: the server is the shared
   # root's (/workspace/.mcp.json, setup_workspaces_root), so no repository of
@@ -2335,7 +2362,7 @@ setup_coordination() {
   # root, so its checkout gets the file -- when absent, never over the
   # repository's own.
   if [ "${CFG_POD_ROLE:-}" != "repo" ] && [ ! -e "$CFG_REPO_DIR/.mcp.json" ]; then
-    factory_mcp_json "$CFG_COORD_SPACE" > "$CFG_REPO_DIR/.mcp.json"
+    factory_mcp_json "$CFG_COORD_SPACE" >"$CFG_REPO_DIR/.mcp.json"
     chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_REPO_DIR/.mcp.json"
   fi
   return 0
@@ -2354,7 +2381,7 @@ track_pod_repos() {
   local name url ref n=0 line
   while IFS=$'\t' read -r name url ref; do
     case "$name$url$ref" in
-      ""|*[!A-Za-z0-9._/:@+~-]*) continue ;;
+      "" | *[!A-Za-z0-9._/:@+~-]*) continue ;;
     esac
     [ -n "$name" ] && [ -n "$url" ] || continue
     [ -n "$ref" ] || ref="main"
@@ -2364,7 +2391,7 @@ track_pod_repos() {
       warn "could not register $name with the gateway workspace $CFG_COORD_SPACE (signed out, or the server is unreachable); the rest are left for the next boot"
       return 1
     fi
-  done < <(jq -r '.repos[]? | [.name, (.url // ("https://github.com/" + .slug)), (.fleet.ref // "main")] | @tsv' "$CFG_POD_FILE")
+  done < <(jq -r '.repos[]? | [.name, .url, (.fleet.ref // "main")] | @tsv' "$CFG_POD_FILE")
   log "gateway workspace $CFG_COORD_SPACE tracks $n repositories"
   return 0
 }
@@ -2409,44 +2436,9 @@ setup_agents() {
   setup_claude_gateway
   setup_claude_preview
   setup_claude_repo_http_mcp
-  drop_retired_tools
   [ "$(mf '.agents.codex')" = "true" ] && setup_codex
   [ "$(mf '.agents.antigravity')" = "true" ] && setup_antigravity
   return 0
-}
-
-# drop_retired_tools -- this container's own copies of the retired tools: the
-# agent's user-scope Claude config, codex's, and the repository's skill links
-# and .mcp.json when the factory wrote them (an untracked file). A TRACKED
-# .mcp.json naming one is the repository's to fix: warned, never edited.
-drop_retired_tools() {
-  local s
-  drop_retired_mcp "$CFG_HOME/.claude.json"
-  drop_retired_skill_links "$CFG_HOME/$FACTORY_CODEX_HOME_REL/skills"
-  drop_retired_skill_links "$CFG_HOME/.claude/skills"
-  if [ -f "$CFG_REPO_DIR/.mcp.json" ]; then
-    if git -C "$CFG_REPO_DIR" ls-files --error-unmatch .mcp.json >/dev/null 2>&1; then
-      for s in $(retired_names mcpServers); do
-        jq -e --arg s "$s" '.mcpServers[$s]' "$CFG_REPO_DIR/.mcp.json" >/dev/null 2>&1 \
-          && warn "the repository's .mcp.json names the retired coordination server '$s': remove it there; the pod coordinates through factory-gateway"
-      done
-    else
-      drop_retired_mcp "$CFG_REPO_DIR/.mcp.json"
-    fi
-  fi
-  for s in $(retired_names skills); do
-    if [ -L "$CFG_REPO_DIR/.claude/skills/$s" ] \
-      && ! git -C "$CFG_REPO_DIR" ls-files --error-unmatch ".claude/skills/$s" >/dev/null 2>&1; then
-      rm -f "$CFG_REPO_DIR/.claude/skills/$s" && log "  removed the retired skill link $CFG_REPO_DIR/.claude/skills/$s"
-    fi
-  done
-  if command -v codex >/dev/null 2>&1; then
-    for s in $(retired_names mcpServers); do
-      if codex_toml_has "$CFG_HOME/$FACTORY_CODEX_HOME_REL/config.toml" "[mcp_servers.$s]"; then
-        as_user "codex mcp remove '$s'" >/dev/null 2>&1 && log "  codex: removed the retired server $s" || warn "codex mcp remove $s failed (non-fatal)"
-      fi
-    done
-  fi
 }
 
 # The board's tool server for an agent started by hand, at Claude Code's USER scope, as
@@ -2530,8 +2522,8 @@ setup_codex() {
     name="$(jq -r '.name' <<<"$entry")"
     url="$(jq -r '.url' <<<"$entry")"
     bearer="$(jq -r '.bearer' <<<"$entry")"
-    case "$name" in gateway|preview|""|*[!a-z0-9-]*) continue ;; esac
-    case "$bearer" in ""|*[!A-Za-z0-9_]*) continue ;; esac
+    case "$name" in gateway | preview | "" | *[!a-z0-9-]*) continue ;; esac
+    case "$bearer" in "" | *[!A-Za-z0-9_]*) continue ;; esac
     value="$(factory_env_value "$bearer" || true)"
     if [ -n "$value" ]; then
       if codex_toml_has "$toml" "[mcp_servers.$name]"; then
@@ -2612,7 +2604,7 @@ setup_antigravity() {
 
 # ── shell + tmux ─────────────────────────────────────────────────────────────
 write_shell_config() {
-  cat > "$CFG_HOME/.tmux.conf" << 'TMUXEOF'
+  cat >"$CFG_HOME/.tmux.conf" <<'TMUXEOF'
 set -g mouse on
 set -g history-limit 50000
 set -g default-terminal "screen-256color"
@@ -2632,7 +2624,7 @@ TMUXEOF
   # The right of the status bar names the developer and the REPO this
   # container runs (`alice@host`), not the pane title (a
   # container id -- every member of a pod looked the same).
-  printf 'set -g status-right " #[bold]%s@%s#[default] %%H:%%M %%d-%%b-%%y"\n' "$CFG_USER" "$(mf '.repo.name')" >> "$CFG_HOME/.tmux.conf"
+  printf 'set -g status-right " #[bold]%s@%s#[default] %%H:%%M %%d-%%b-%%y"\n' "$CFG_USER" "$(mf '.repo.name')" >>"$CFG_HOME/.tmux.conf"
   chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_HOME/.tmux.conf"
 
   # One managed block, rewritten each boot (an append-once block could
@@ -2642,7 +2634,10 @@ TMUXEOF
   # from which every repo of the pod is a session of its own (prefix s).
   # The fallback creates that session when factory-start could not.
   local attach="$CFG_TMUX_SESSION" attach_dir="$CFG_REPO_DIR"
-  if [ "$CFG_POD_ROLE" = "repo" ]; then attach="workspaces"; attach_dir="$FACTORY_WORKSPACES_DIR"; fi
+  if [ "$CFG_POD_ROLE" = "repo" ]; then
+    attach="workspaces"
+    attach_dir="$FACTORY_WORKSPACES_DIR"
+  fi
   local rc="$CFG_HOME/.bashrc" begin="# >>> factory >>>" end="# <<< factory <<<"
   touch "$rc"
   # The directory exists before any hook or shell looks for it (Debian's own
@@ -2650,7 +2645,7 @@ TMUXEOF
   mkdir -p "$CFG_HOME/.local/bin"
   chown "$CFG_REPO_USER:$CFG_REPO_USER" "$CFG_HOME/.local" "$CFG_HOME/.local/bin"
   sed -i "/^$begin\$/,/^$end\$/d" "$rc"
-  cat >> "$rc" << BASHRC
+  cat >>"$rc" <<BASHRC
 $begin
 # Written by /opt/factory/entrypoint.sh: the env file in every login shell,
 # and tmux on ssh (the pod root in a member).
@@ -2681,12 +2676,18 @@ start_inner_docker() {
     warn "features.innerDocker is on but this container is not under sysbox-runc; inner dockerd skipped"
     return 0
   fi
-  command -v dockerd >/dev/null 2>&1 || { warn "dockerd not in this image; inner Docker unavailable"; return 0; }
+  command -v dockerd >/dev/null 2>&1 || {
+    warn "dockerd not in this image; inner Docker unavailable"
+    return 0
+  }
   dockerd >/var/log/dockerd.log 2>&1 &
   DOCKERD_PID=$!
   local ok=0 _
   for _ in $(seq 1 20); do
-    docker version >/dev/null 2>&1 && { ok=1; break; }
+    docker version >/dev/null 2>&1 && {
+      ok=1
+      break
+    }
     kill -0 "$DOCKERD_PID" 2>/dev/null || break
     sleep 1
   done
@@ -2726,7 +2727,7 @@ factory_read_pod_config() {
   CFG_FRONT_PORT="$(pf_opt '.pod.frontDoor.port')"
   [ -n "$CFG_FRONT_PORT" ] || CFG_FRONT_PORT=22
   CFG_FRONT_TARGET="$(pf '.pod.frontDoor.target')"
-  case "$CFG_FRONT_TARGET" in *[!0-9]*|"") fatal "pod.frontDoor.target is '$CFG_FRONT_TARGET', not a member's ssh port" ;; esac
+  case "$CFG_FRONT_TARGET" in *[!0-9]* | "") fatal "pod.frontDoor.target is '$CFG_FRONT_TARGET', not a member's ssh port" ;; esac
   # What factory-pod-front / factory-pod-select read from the environment.
   export FACTORY_POD_STATE_DIR FACTORY_POD_REQUESTS_DIR FACTORY_POD_FRONT_PORT="$CFG_FRONT_PORT"
 }
@@ -2802,12 +2803,11 @@ recover_selection() {
 
 # pod_select_next -- the OLDEST request file waiting, or nothing. One file per
 # request, `select.<id>.request` (<id> = a nanosecond timestamp then the
-# requester's pid, so name order is the order they were asked), plus the single
-# slot `select.request` an older member writes. A regular file only: a symlink,
-# a directory or a fifo is never read.
+# requester's pid, so name order is the order they were asked). A regular file
+# only: a symlink, a directory or a fifo is never read.
 pod_select_next() {
   local f
-  for f in "$FACTORY_POD_REQUESTS_DIR"/select.[0-9]*.request "$FACTORY_POD_REQUESTS_DIR/select.request"; do
+  for f in "$FACTORY_POD_REQUESTS_DIR"/select.[0-9]*.request; do
     if [ -f "$f" ] && [ ! -L "$f" ]; then
       printf '%s\n' "$f"
       return 0
@@ -2818,22 +2818,23 @@ pod_select_next() {
 
 # pod_select_serve REQUEST-FILE -- answer one request: read it (after renaming
 # it away, so a request landing meanwhile is never deleted unread), apply it,
-# and write ITS answer: select.results/<id>.json (this requester's own), and the
-# single select.result an older member reads. Returns 1 only when the request
-# could not even be claimed.
+# and write ITS answer: select.results/<id>.json (this requester's own). Returns 1
+# only when the request could not even be claimed.
 pod_select_serve() {
-  local req="$1" busy id name at out rc left tmp resdir="$FACTORY_POD_STATE_DIR/select.results"
+  local req="$1" busy id name at out rc left resdir="$FACTORY_POD_STATE_DIR/select.results"
   busy="$req.busy.$$"
   mv -f "$req" "$busy" 2>/dev/null || return 1
   id="$(jq -r '.id // empty' "$busy" 2>/dev/null || true)"
   name="$(jq -r '.name // empty' "$busy" 2>/dev/null || true)"
   at="$(jq -r '.requestedAt // empty' "$busy" 2>/dev/null || true)"
   rm -f "$busy"
-  left=$(( $( { [ -n "$at" ] && date -d "$at" +%s; } 2>/dev/null || date +%s ) + ${FACTORY_SELECT_WAIT:-30} - 2 - $(date +%s) ))
+  left=$(($({ [ -n "$at" ] && date -d "$at" +%s; } 2>/dev/null || date +%s) + ${FACTORY_SELECT_WAIT:-30} - 2 - $(date +%s)))
   if [ -z "$name" ]; then
-    out="select request without a name"; rc=2
+    out="select request without a name"
+    rc=2
   elif [ "$left" -le 0 ]; then
-    out="stale select request for $name (the requester gave up before the pod lock was free)"; rc=2
+    out="stale select request for $name (the requester gave up before the pod lock was free)"
+    rc=2
     warn "$out"
   else
     log "select request: $name (lock wait up to ${left}s)"
@@ -2842,20 +2843,18 @@ pod_select_serve() {
     rc=0
     out="$(FACTORY_POD_LOCK_WAIT="$left" factory-pod-select "$name" 2>&1)" || rc=$?
   fi
-  if tmp="$(mktemp -p "$FACTORY_POD_STATE_DIR" .select.result.XXXXXX 2>/dev/null)" \
+  # The id names a file: only what factory-select makes is one.
+  case "$id" in
+    '' | *[!A-Za-z0-9._-]* | .*) id="" ;;
+  esac
+  if [ -n "$id" ] && [ "${#id}" -le 80 ] \
     && jq -n --arg id "$id" --arg name "$name" --arg out "$out" --argjson rc "$rc" \
       --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       '{id: $id, name: $name, ok: ($rc == 0), code: $rc, message: $out, appliedAt: $at}' \
-      > "$tmp" && chmod 644 "$tmp"; then
-    case "$id" in
-      '' | *[!A-Za-z0-9._-]* | .*) ;;
-      *) if [ "${#id}" -le 80 ] && cp "$tmp" "$resdir/.$id.tmp" 2>/dev/null; then
-           mv -f "$resdir/.$id.tmp" "$resdir/$id.json" 2>/dev/null || rm -f "$resdir/.$id.tmp"
-         fi ;;
-    esac
-    mv -f "$tmp" "$FACTORY_POD_STATE_DIR/select.result" || { rm -f "$tmp"; warn "could not write select.result; an older requester times out"; }
+      >"$resdir/.$id.tmp" && chmod 644 "$resdir/.$id.tmp"; then
+    mv -f "$resdir/.$id.tmp" "$resdir/$id.json"
   else
-    rm -f "${tmp:-}" 2>/dev/null || true
+    rm -f "$resdir/.$id.tmp" 2>/dev/null || true
     warn "could not write the answer to request $id; the requester times out"
   fi
   log "select result ($rc): $out"
@@ -2866,11 +2865,8 @@ pod_select_serve() {
 # its own pod-requests/select.<id>.request; this loop (poll, 1s -- no inotify
 # dependency) applies the requests ONE AT A TIME, oldest first, through
 # factory-pod-select under the pod flock, and answers each in its own
-# pod-state/select.results/<id>.json carrying the request's id (and, for an
-# older member that waits on the single slot, pod-state/select.result). It
-# announces the queue by writing pod-state/select.protocol = 2 first, which is
-# what tells a member's factory-select to use it. Never returns; every iteration
-# survives any failure of the applier.
+# pod-state/select.results/<id>.json carrying the request's id. Never returns;
+# every iteration survives any failure of the applier.
 #
 # The applier's wait for the pod flock is bounded by the REQUESTER's
 # remaining patience (FACTORY_SELECT_WAIT, the same default factory-select
@@ -2878,8 +2874,8 @@ pod_select_serve() {
 # requester gave up (a provision or fleet-sync holds the lock that long),
 # and a request older than that window is answered "stale" without running
 # the applier at all. A request is a regular file (never a symlink) and
-# is renamed before it is read. Answers are written through mktemp in the
-# root-only state dir and pruned after an hour.
+# is renamed before it is read. Answers are written in the root-only state dir
+# and pruned after an hour.
 # ssh_guard_refresh -- a member added to the record after net booted (a fleet
 # sync, an on-demand start) has an sshd port the boot's guard did not name:
 # re-write the guard (factory-pod-front --guard) when the record's set of ssh
@@ -2905,9 +2901,6 @@ pod_select_loop() {
   mkdir -p "$resdir" 2>/dev/null && chmod 755 "$resdir" 2>/dev/null || true
   # Claims a crashed loop left half-way are not requests any more.
   rm -f "$FACTORY_POD_REQUESTS_DIR"/select.*.busy.* 2>/dev/null || true
-  if printf '2\n' > "$FACTORY_POD_STATE_DIR/.select.protocol.tmp" 2>/dev/null; then
-    mv -f "$FACTORY_POD_STATE_DIR/.select.protocol.tmp" "$FACTORY_POD_STATE_DIR/select.protocol" 2>/dev/null || true
-  fi
   while :; do
     req="$(pod_select_next)"
     if [ -n "$req" ]; then
@@ -2969,7 +2962,7 @@ mark_bootstrap() {
 # state_lib_load -- source images/lib/state.sh once.
 state_lib_load() {
   if ! command -v state_move >/dev/null 2>&1; then
-    # shellcheck disable=SC1090
+    # shellcheck source=images/lib/state.sh
     . "${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
   fi
 }
@@ -2981,7 +2974,10 @@ state_lib_load() {
 write_factory_start_status() {
   local status="$1" out="$2"
   mkdir -p "$(dirname "$FACTORY_START_STATUS")"
-  { echo "status=$status"; printf '%s\n' "$out"; } > "$FACTORY_START_STATUS"
+  {
+    echo "status=$status"
+    printf '%s\n' "$out"
+  } >"$FACTORY_START_STATUS"
   chmod 644 "$FACTORY_START_STATUS"
 }
 
@@ -3093,7 +3089,8 @@ main() {
   # not a copy, so the record is never stale: the engine and the applier
   # rewrite the mounted file IN PLACE and the :ro mount follows the inode.
   mkdir -p "$FACTORY_STATE_DIR"
-  cp "$FACTORY_MANIFEST" "$FACTORY_STATE_DIR/manifest.json"; chmod 644 "$FACTORY_STATE_DIR/manifest.json"
+  cp "$FACTORY_MANIFEST" "$FACTORY_STATE_DIR/manifest.json"
+  chmod 644 "$FACTORY_STATE_DIR/manifest.json"
   if [ "$CFG_POD_ROLE" = "repo" ]; then
     ln -sfn "$CFG_POD_FILE" "$FACTORY_STATE_DIR/pod.json"
   fi
@@ -3155,7 +3152,7 @@ main() {
   # A name under `localhost` is this machine's loopback, served over plain HTTP (the engine's webOrigin).
   case "$CFG_HOSTNAME" in
     "") ;;
-    localhost|*.localhost) echo " hostname   : http://$CFG_HOSTNAME" ;;
+    localhost | *.localhost) echo " hostname   : http://$CFG_HOSTNAME" ;;
     *) echo " hostname   : https://$CFG_HOSTNAME" ;;
   esac
   if [ "$CFG_POD_ROLE" = "repo" ]; then

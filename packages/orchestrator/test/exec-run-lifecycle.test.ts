@@ -1,10 +1,12 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as os from "node:os";
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { execRunLifecycle } from "../src/providers/machine/exec-run-lifecycle.js";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { execRunLifecycle } from "../src/providers/machine/exec-run-lifecycle.ts";
 import {
   EXEC_MAX_OUTPUT_BYTES,
   spawnProgram,
-} from "../src/providers/machine/exec.js";
+} from "../src/providers/machine/exec.ts";
 
 describe("the exec run lifecycle", () => {
   const no = { refused: "no-transition" } as const;
@@ -23,7 +25,7 @@ describe("the exec run lifecycle", () => {
       "timed-out": none,
       overflowed: none,
     });
-    expect(decided).toBe(5 * 4);
+    assert.equal(decided, 5 * 4);
   });
 });
 
@@ -36,13 +38,14 @@ describe("a run of the program, ended each way", () => {
   };
 
   it("exited: its code and its output", async () => {
-    expect(
+    assert.deepEqual(
       await spawnProgram({
         ...base,
         command: "sh",
         args: ["-c", "echo out; echo err >&2; exit 3"],
       }),
-    ).toEqual({ end: "exited", code: 3, stdout: "out\n", stderr: "err\n" });
+      { end: "exited", code: 3, stdout: "out\n", stderr: "err\n" },
+    );
   });
 
   it("spawn-failed: the program is not there, and says so in the system's words", async () => {
@@ -51,8 +54,8 @@ describe("a run of the program, ended each way", () => {
       command: "no-such-program-clanker",
       args: [],
     });
-    expect(r.end).toBe("spawn-failed");
-    expect("spawnError" in r && r.spawnError).toMatch(/ENOENT/);
+    assert.ok(r.end === "spawn-failed");
+    assert.match(r.spawnError, /ENOENT/);
   });
 
   it("overflowed: more than an answer may be, stopped, with what was kept", async () => {
@@ -64,8 +67,8 @@ describe("a run of the program, ended each way", () => {
         `process.stdout.write("x".repeat(${EXEC_MAX_OUTPUT_BYTES + 10}))`,
       ],
     });
-    expect(r.end).toBe("overflowed");
-    expect(r.stdout.length).toBeLessThanOrEqual(EXEC_MAX_OUTPUT_BYTES);
+    assert.equal(r.end, "overflowed");
+    assert.ok(r.stdout.length <= EXEC_MAX_OUTPUT_BYTES);
   });
 
   it("timed-out: stopped at the deadline", async () => {
@@ -75,6 +78,6 @@ describe("a run of the program, ended each way", () => {
       args: ["-c", "sleep 30"],
       timeoutMs: 300,
     });
-    expect(r.end).toBe("timed-out");
+    assert.equal(r.end, "timed-out");
   });
 });

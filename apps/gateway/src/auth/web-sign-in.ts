@@ -1,7 +1,7 @@
 // The web (redirect) sign-in inside the Auth object: Better Auth's start and callback (src/auth/web-auth.ts), the bridge
 // that turns its short session into one of this gateway's tokens, and the sweep of what an abandoned sign-in leaves.
 import { transition } from "@clankerlabs/common/core/lifecycle";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { sha256 } from "../shared/encoding.ts";
 import { errorAnswer, fail, json } from "../shared/http.ts";
 import { readObject } from "../shared/json.ts";

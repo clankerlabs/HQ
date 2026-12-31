@@ -1,8 +1,8 @@
-import type { HostSpec } from "../../schema/host.js";
+import type { HostSpec } from "../../schema/host.ts";
 
 /**
  * The names the compose runtime gives what it declares in the host's stack (`host.ts`), apart from the
- * resources themselves so the ownership check (`assertStackOwned`, host/engine.ts) can read them
+ * resources themselves so the ownership check (`assertStackOwned`, host/stack.ts) can read them
  * without loading a provider. The logical names are the Docker names: a preview of `host down` names what it removes.
  */
 export const HOST_NETWORK = "traefik-public";

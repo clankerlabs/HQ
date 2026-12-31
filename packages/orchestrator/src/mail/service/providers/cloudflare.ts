@@ -1,7 +1,7 @@
-import { buildMime, MimeError } from "../mime.js";
-import type { MailDeps, MailEnv } from "../types.js";
-import { ProviderError } from "./error.js";
-import type { MailProvider } from "./index.js";
+import { buildMime, MimeError } from "../mime.ts";
+import type { MailDeps, MailEnv } from "../types.ts";
+import { ProviderError } from "./error.ts";
+import type { MailProvider } from "./index.ts";
 
 /**
  * The Worker's own `send_email` binding: a raw MIME message per recipient.

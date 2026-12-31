@@ -1,6 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
-import { checkRegion } from "../policy.js";
-import { withPriorType } from "./prior-type.js";
+import { checkRegion } from "../app/policy.ts";
 
 /**
  * A serverless Postgres project at the database provider, created through its
@@ -230,12 +229,7 @@ export class Postgres extends pulumi.ComponentResource {
     args: PostgresArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:Postgres",
-      name,
-      {},
-      withPriorType("Postgres", opts),
-    );
+    super("orchestrator:index:Postgres", name, {}, opts);
     checkRegion("Postgres", name, args.region ?? "aws-eu-central-1");
     const database = args.database ?? "app";
     const project = new NeonProject(

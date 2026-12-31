@@ -5,7 +5,7 @@
 @source "../../../packages/common/src/ui";
 
 /* What a pack may leave unsaid, before the pack so that it wins. */
-@import "./brand-defaults.css";
+@import "./app/brand-defaults.css";
 
 /* The brand pack (vite.config.ts picks it from replica.json): colours, fonts, radii, label tokens. */
 @import "@brand/theme.css";

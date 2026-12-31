@@ -21,6 +21,7 @@ if [ "${1:-}" = --rewrite ]; then
 fi
 COREPACK_HOME=/opt/factory/node/corepack PATH="$node:$PATH" "$@"
 # A command pnpm made names the folder of HQ's tools; every other file there is the repository's.
+# shellcheck disable=SC2013 # file names with no spaces
 for file in $(grep -lIs /opt/factory/tools/ /usr/local/bin/*); do
   [ -L "$file" ] || rewrite "$file"
 done

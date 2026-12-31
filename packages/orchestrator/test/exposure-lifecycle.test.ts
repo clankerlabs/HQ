@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { exposure } from "../src/host/exposure-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { exposureLifecycle } from "../src/host/exposure-lifecycle.ts";
 
 /** Every (state, event) pair of the exposure lifecycle is decided here. */
 describe("the exposure lifecycle", () => {
@@ -12,7 +14,7 @@ describe("the exposure lifecycle", () => {
   const no = { refused: "no-transition" } as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(exposure, {
+    const decided = expectTable(exposureLifecycle, {
       unobserved: {
         observe_closed: closed,
         observe_open_reachable: close,
@@ -43,13 +45,13 @@ describe("the exposure lifecycle", () => {
         close_failed: no,
       },
     });
-    expect(decided).toBe(20);
+    assert.equal(decided, 20);
   });
 
   it("liveness: the way out of every state is an observation, never a stored flag", () => {
-    for (const s of exposure.stateNames) {
-      const on = exposure.spec.states[s].on ?? {};
-      expect(Object.keys(on)).toContain("observe_closed");
+    for (const s of exposureLifecycle.stateNames) {
+      const on = exposureLifecycle.spec.states[s].on ?? {};
+      assert.ok(Object.keys(on).includes("observe_closed"));
     }
   });
 });

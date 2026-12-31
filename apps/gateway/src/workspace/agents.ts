@@ -1,14 +1,9 @@
 // The agents of a workspace: every one that sends heartbeats, with its state of each repository, its card, its own log and
 // what it ran.
+import { isObject } from "@clankerlabs/common/core/values";
 import { plainText } from "../shared/text.ts";
 import { json, Refused } from "../shared/http.ts";
-import {
-  at,
-  isObject,
-  type JsonObject,
-  list,
-  parseJson,
-} from "../shared/json.ts";
+import { at, type JsonObject, list, parseJson } from "../shared/json.ts";
 import { WORKSPACE_NAME } from "../shared/names.ts";
 import { rows } from "../shared/sql.ts";
 import { type Activity, activityOf, count } from "./activity.ts";

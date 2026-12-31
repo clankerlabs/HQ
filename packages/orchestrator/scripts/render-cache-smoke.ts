@@ -2,27 +2,27 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { provisionPod } from "../src/container/lifecycle.js";
+import { provisionPod } from "../src/container/pod-provision.ts";
 import {
   ARCH_PROBE,
   CACHE_LABEL,
   cachePruneScript,
-} from "../src/container/cache.js";
+} from "../src/container/cache.ts";
 import {
   containerFake,
   defaultPodEntries,
   findScript,
   heredocFile,
   podInputFor,
-} from "../test/container/helpers.js";
-import { shellQuote } from "../src/host/shell.js";
-import { memberFile } from "../test/helpers/pod-read.js";
+} from "../test/container/helpers.ts";
+import { shellQuote } from "../src/host/shell.ts";
+import { memberFile } from "../test/helpers/pod-read.ts";
 
 /**
  * Package-manager cache volumes (schema/cache.ts, container/cache.ts), rendered for a smoke
  * that installs through them:
  *
- *   tsx scripts/render-cache-smoke.ts <outdir>
+ *   node scripts/render-cache-smoke.ts <outdir>
  *
  * (`CACHE_SMOKE_CA=<bundle>` when the machine's egress re-signs TLS: the stand-ins trust it.)
  *
@@ -52,14 +52,14 @@ import { memberFile } from "../test/helpers/pod-read.js";
 const USERS = ["alice", "bob"] as const;
 const HELLO_SHA = "1".repeat(40);
 const FIXTURES = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "..",
   "test",
   "fixtures",
   "cache-smoke",
 );
 const ENTRYPOINT = path.resolve(
-  __dirname,
+  import.meta.dirname,
   "..",
   "..",
   "..",

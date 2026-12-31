@@ -1,5 +1,5 @@
-import { memberEgressTokens } from "../../container/egress.js";
-import type { ResolvedManifest } from "../../schema/resolved.js";
+import { memberEgressTokens } from "../../container/egress.ts";
+import type { ResolvedManifest } from "../../schema/resolved.ts";
 
 /**
  * What a repository's dev-container file says about its secrets, sorted by who holds the value in a

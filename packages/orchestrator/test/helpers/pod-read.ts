@@ -1,17 +1,17 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import type { FleetRead, FleetRepoResolved } from "../../src/fleet/read.js";
-import { parseDevcontainer } from "../../src/fleet/parse-devcontainer.js";
 import { z } from "zod";
-import { applyAllow, FleetAllowSchema } from "../../src/schema/allow.js";
-import { grantFor } from "./allow.js";
+import type { FleetRead, FleetRepoResolved } from "../../src/fleet/read.ts";
+import { parseDevcontainer } from "../../src/fleet/parse-devcontainer.ts";
+import { applyAllow, FleetAllowSchema } from "../../src/schema/allow.ts";
+import { grantFor } from "./allow.ts";
 import {
   assignSshPorts,
   PodSchema,
   type FleetPod,
-} from "../../src/schema/fleet.js";
-import { HostSpecSchema, type HostSpec } from "../../src/schema/host.js";
+} from "../../src/schema/fleet.ts";
+import { HostSpecSchema, type HostSpec } from "../../src/schema/host.ts";
 
 /**
  * A hand-built POD read for the pure pod functions —
@@ -23,7 +23,7 @@ import { HostSpecSchema, type HostSpec } from "../../src/schema/host.js";
  * positional rule.
  */
 const ACME_HOST = path.join(
-  __dirname,
+  import.meta.dirname,
   "..",
   "fixtures",
   "manifests",
@@ -107,7 +107,7 @@ export function memberFile(
         ...orchestrator,
         // Each member's image is one its own repository builds on the engine's.
         image: {
-          base: "ghcr.io/clankerlabs/factory-base:4",
+          base: "ghcr.io/clankerlabs/factory-base:5",
           ...(orchestrator.image as Record<string, unknown> | undefined),
         },
       },

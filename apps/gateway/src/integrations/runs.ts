@@ -6,12 +6,13 @@
 // STARTING ONCE. The `Idempotency-Key` goes on as the run's own `key` (hashed with the login, so two people never share
 // one), and the integration answers the run that key started the first time; the announcement's id is the run's, and the
 // board answers a repeated id with the message that landed. So a repeat starts nothing and posts nothing.
+import { isObject } from "@clankerlabs/common/core/values";
 import { authStore } from "../auth/client.ts";
 import { type AskBoard, postingIn } from "../board/call.ts";
 import { utf8, sha256 } from "../shared/encoding.ts";
 import { clean } from "../shared/fields.ts";
 import { fail, json } from "../shared/http.ts";
-import { at, isObject, type JsonObject, readJson } from "../shared/json.ts";
+import { at, type JsonObject, readJson } from "../shared/json.ts";
 import { CHANNEL_NAME } from "../shared/names.ts";
 import { isHosted } from "../tools/settings.ts";
 import { type App, byAppAndName, fromEachApp } from "./apps.ts";

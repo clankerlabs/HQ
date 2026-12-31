@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Antigravity CLI, pinned by sources.json (one version, one URL and one SHA-512 per architecture;
-# bumped with scripts/bump-antigravity-pin.mjs and named in the release notes). The CLI updates
+# bumped with scripts/bump-antigravity-pin.ts and named in the release notes). The CLI updates
 # itself in the background; AGY_CLI_DISABLE_AUTO_UPDATE (the Feature's containerEnv) turns that off,
 # because pinned means pinned. The binary is about 320 MB unpacked.
 set -euo pipefail

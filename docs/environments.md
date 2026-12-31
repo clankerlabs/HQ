@@ -597,6 +597,9 @@ Or start the `Infrastructure` workflow (`infra.yml`) with the action `remove`, t
   this, so a stage whose deploy is broken can still be removed.
 - **Something already deleted by hand is no problem.** The command first compares the state with what is really there, and
   drops what is gone.
+- **A domain's mail records stay.** They can only be deleted by turning received mail off for the whole DNS zone, which
+  would stop another stage's mail too. The command keeps those records and names the domain; take it out in the
+  provider's dashboard.
 - **Buckets and sites are emptied first**, because a provider refuses to delete one that is full. The state token needs
   access to them; without it the run warns, and stops at a bucket or site it cannot delete.
 - **It checks at the end.** If the stage's state still holds a resource, the command fails and names it. Run it again to

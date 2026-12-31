@@ -25,8 +25,8 @@
  * names a `gateway:` field the schema does not have.
  */
 
-import { webOrigin } from "./origin.js";
-import { servesOnTailnet, tailnetAppOrigin } from "./tailnet.js";
+import { webOrigin } from "./origin.ts";
+import { servesOnTailnet, tailnetAppOrigin } from "./tailnet.ts";
 
 /** Where the value comes from. */
 type GatewaySource =

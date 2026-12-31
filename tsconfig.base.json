@@ -1,11 +1,11 @@
 {
   // The compiler options every package under packages/* extends. Options ONLY:
   // `include`/`files` in an extended config resolve relative to THIS file, so a
-  // base that listed inputs would silently pull the whole repo (apps/client/, vendor/)
+  // base that listed inputs would silently pull the whole repo (apps/client/)
   // into every package's typecheck. Each package and tests/ names its own inputs.
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022"],
+    "target": "ES2024",
+    "lib": ["ES2024"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
@@ -14,6 +14,13 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
+    // Node runs the TypeScript as it is: imports name the .ts file, types are imported as types,
+    // and there is no syntax that would need more than taking the types out.
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "noImplicitOverride": true,
     "noUncheckedIndexedAccess": true,
     "types": ["node"]
   }

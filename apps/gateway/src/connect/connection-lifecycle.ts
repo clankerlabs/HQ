@@ -16,7 +16,7 @@
 // `connected` is always the same: the old credential goes into the outbox IN THE SAME WRITE that
 // removes or replaces it (`enqueue-revoke`).
 //
-// The table test is test/connection-lifecycle.test.mjs; the writes are in
+// The table test is test/connection-lifecycle.test.ts; the writes are in
 // src/connect/store.ts, the single-flight refresh and the drain in src/connect/records.ts and revoke.ts.
 import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 

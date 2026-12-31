@@ -7,11 +7,11 @@
 // person who asks, by the same sign-in their browser would go through (`signInCode`, which takes a person's own token and
 // refuses an agent's), makes the one call and lets the session go. Nothing of it is kept, and no request here names whom
 // it is for: it is the caller.
+import { isObject, messageOf } from "@clankerlabs/common/core/values";
 import type { Principal } from "../auth/principal.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import { hex, randomBytes } from "../shared/encoding.ts";
-import { messageOf } from "../shared/http.ts";
-import { at, isObject, type JsonObject, list, string } from "../shared/json.ts";
+import { at, type JsonObject, list, string } from "../shared/json.ts";
 import { type ToolsAnswer, type ToolsCall, toolsCall } from "./admin.ts";
 import { type ToolsSettings, toolsSettings } from "./settings.ts";
 import { signInCode } from "./sign-in.ts";

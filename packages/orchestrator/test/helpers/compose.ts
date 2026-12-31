@@ -3,11 +3,11 @@ import {
   buildPodModel,
   type ContainerModelInput,
   type PodModelInput,
-} from "../../src/pod/build.js";
+} from "../../src/pod/build.ts";
 import {
   composeDocument as composeOf,
   renderCompose as renderOf,
-} from "../../src/runtime/compose/render.js";
+} from "../../src/runtime/compose/render.ts";
 
 /**
  * The compose runtime's rendering of what the engine planned, the way a provision makes it:

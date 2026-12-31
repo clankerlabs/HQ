@@ -1,8 +1,8 @@
 import type * as pulumi from "@pulumi/pulumi";
-import type { HostSpec } from "../../schema/host.js";
-import type { ProviderContext } from "../context.js";
-import type { DnsTarget } from "../dns/types.js";
-import type { HostFiles } from "../../host/files.js";
+import type { HostSpec } from "../../schema/host.ts";
+import type { ProviderContext } from "../context.ts";
+import type { DnsTarget } from "../dns/types.ts";
+import type { HostFiles } from "../../host/files.ts";
 import {
   CADDY_CONTAINER,
   CADDY_IMAGE_PINNED,
@@ -13,7 +13,7 @@ import {
   gatewayTunnelRole,
   hostUserns,
   type GatewayTunnelRole,
-} from "../../host/layout.js";
+} from "../../host/layout.ts";
 import {
   cloudflaredConverge,
   declareGatewayTunnel,
@@ -23,14 +23,14 @@ import {
   GATEWAY_CONNECTOR,
   tunnelCnameTarget,
   type FetchLike,
-} from "./cloudflare-tunnel.js";
-import { TAILSCALE_REACHES } from "../access/index.js";
-import { tailnetConverge, tailnetConvergeSecret } from "./tailnet.js";
+} from "./cloudflare-tunnel.ts";
+import { TAILSCALE_REACHES } from "../access/index.ts";
+import { tailnetConverge, tailnetConvergeSecret } from "./tailnet.ts";
 import {
   caddyConverge,
   traefikBehindCaddy,
   traefikUnpublished,
-} from "./caddy.js";
+} from "./caddy.ts";
 
 /**
  * THE INGRESS SEAM. How web traffic reaches the host is one of these objects;

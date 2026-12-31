@@ -1,25 +1,30 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as path from "node:path";
-import { run } from "../../src/cli.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { run } from "../../src/cli.ts";
 import {
   InfraCommandError,
   InfraDriver,
   type InfraIo,
-} from "../../src/infra/driver.js";
+} from "../../src/infra/driver.ts";
 import {
   LOCK_TIMEOUT_MS,
   classifyLock,
   lockAdvice,
-} from "../../src/infra/lock.js";
-import { fakeInfra } from "../helpers/fake-infra.js";
+} from "../../src/infra/lock.ts";
+import { fakeInfra } from "../helpers/fake-infra.ts";
 
 /**
  * The stage's state lock (FREE, HELD, STALE) and its verb,
  * `orchestrator infra unlock` — the command the lock error has always pointed at.
  * The program is faked; the lock lives in the fake, so a clear is observable.
  */
-const CONFIG = path.join(__dirname, "fixtures", "orchestrator.config.ts");
+const CONFIG = path.join(
+  import.meta.dirname,
+  "fixtures",
+  "orchestrator.config.ts",
+);
 const NOW = new Date("2026-11-26T12:00:00Z");
 const MIN = 60_000;
 const at = (agoMs: number) => new Date(NOW.getTime() - agoMs).toISOString();
@@ -28,32 +33,33 @@ const lockText = (when?: string) =>
 
 describe("classifyLock", () => {
   it("is FREE for an error that is not a lock", () => {
-    expect(classifyLock("Error: no such stage", NOW).state).toBe("FREE");
-    expect(classifyLock("", NOW).state).toBe("FREE");
+    assert.equal(classifyLock("Error: no such stage", NOW).state, "FREE");
+    assert.equal(classifyLock("", NOW).state, "FREE");
   });
 
   it("is HELD for a recent lock and for one that says no time", () => {
-    expect(classifyLock(lockText(at(5 * MIN)), NOW).state).toBe("HELD");
-    expect(classifyLock(lockText(), NOW).state).toBe("HELD");
+    assert.equal(classifyLock(lockText(at(5 * MIN)), NOW).state, "HELD");
+    assert.equal(classifyLock(lockText(), NOW).state, "HELD");
   });
 
   it("is STALE once the lock is older than the run timeout (the workflow's, 90 minutes)", () => {
-    expect(LOCK_TIMEOUT_MS).toBe(90 * MIN);
-    expect(classifyLock(lockText(at(89 * MIN)), NOW).state).toBe("HELD");
+    assert.equal(LOCK_TIMEOUT_MS, 90 * MIN);
+    assert.equal(classifyLock(lockText(at(89 * MIN)), NOW).state, "HELD");
     const stale = classifyLock(lockText(at(91 * MIN)), NOW);
-    expect(stale.state).toBe("STALE");
-    expect(stale.ageMs).toBe(91 * MIN);
+    assert.equal(stale.state, "STALE");
+    assert.equal(stale.ageMs, 91 * MIN);
   });
 
   it("reads the timestamp forms the binary and its host print, and uses the oldest", () => {
     const go = "2026-11-26 09:00:00 +0000 UTC";
-    expect(classifyLock(lockText(go), NOW).state).toBe("STALE");
+    assert.equal(classifyLock(lockText(go), NOW).state, "STALE");
     const two = `${lockText(at(2 * MIN))}\n  created by other@ci at ${at(3 * 3600_000)}`;
-    expect(classifyLock(two, NOW).state).toBe("STALE");
+    assert.equal(classifyLock(two, NOW).state, "STALE");
   });
 
   it("recognises the error after the driver reworded the binary's command", () => {
-    expect(classifyLock("run `hq infra unlock` to clear it", NOW).state).toBe(
+    assert.equal(
+      classifyLock("run `hq infra unlock` to clear it", NOW).state,
       "HELD",
     );
   });
@@ -65,10 +71,13 @@ describe("lockAdvice", () => {
       config: "orchestrator.config.ts",
       stage: "staging",
     }).join("\n");
-    expect(lines).toContain("STALE");
-    expect(lines).toContain("2h");
-    expect(lines).toContain(
-      "hq infra unlock --config orchestrator.config.ts --stage staging --yes",
+    assert.ok(lines.includes("STALE"), lines);
+    assert.ok(lines.includes("2h"), lines);
+    assert.ok(
+      lines.includes(
+        "hq infra unlock --config orchestrator.config.ts --stage staging --yes",
+      ),
+      lines,
     );
   });
 
@@ -77,19 +86,20 @@ describe("lockAdvice", () => {
       config: "orchestrator.config.ts",
       stage: "staging",
     }).join("\n");
-    expect(lines).toMatch(/HELD/);
-    expect(lines).toMatch(/no run is active/);
-    expect(lines).toContain("hq infra unlock");
+    assert.match(lines, /HELD/);
+    assert.match(lines, /no run is active/);
+    assert.ok(lines.includes("hq infra unlock"), lines);
   });
 
   it("a free state has no advice, and the binary's name never appears", () => {
-    expect(
+    assert.deepEqual(
       lockAdvice(classifyLock("Error: nope", NOW), { stage: "s" }),
-    ).toEqual([]);
+      [],
+    );
     const all = lockAdvice(classifyLock(lockText(at(MIN * 100)), NOW), {
       stage: "s",
     }).join("\n");
-    expect(all).not.toMatch(/pulumi/i);
+    assert.doesNotMatch(all, /pulumi/i);
   });
 });
 
@@ -113,7 +123,7 @@ describe("the driver", () => {
   const driverFor = (io: InfraIo, extra: object = {}) =>
     new InfraDriver({
       app: "fixture-app",
-      cwd: fs.mkdtempSync(path.join(os.tmpdir(), "unlock-")),
+      cwd: tempDir("unlock-"),
       stage: "staging",
       env: {},
       state: {
@@ -131,23 +141,26 @@ describe("the driver", () => {
     const b = lockedBackend();
     const d = driverFor(b.io, { config: "orchestrator.config.ts" });
     const err = await d.diff().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(InfraCommandError);
+    assert.ok(err instanceof InfraCommandError);
     const text = (err as Error).message;
-    expect(text).toContain("STALE");
-    expect(text).toContain(
-      "hq infra unlock --config orchestrator.config.ts --stage staging --yes",
+    assert.ok(text.includes("STALE"), text);
+    assert.ok(
+      text.includes(
+        "hq infra unlock --config orchestrator.config.ts --stage staging --yes",
+      ),
+      text,
     );
-    expect(text).not.toMatch(/pulumi/);
+    assert.doesNotMatch(text, /pulumi/);
   });
 
   it("clears the lock in the fake backend, after which the same command works", async () => {
     const b = lockedBackend();
     const d = driverFor(b.io);
-    await expect(d.refresh()).rejects.toThrow(/locked/);
+    await assert.rejects(d.refresh(), { message: /locked/ });
     await d.unlock();
-    expect(b.state.locked).toBe(false);
-    expect(b.unlocks()).toHaveLength(1);
-    await expect(d.diff()).resolves.toEqual([]);
+    assert.equal(b.state.locked, false);
+    assert.equal(b.unlocks().length, 1);
+    assert.deepEqual(await d.diff(), []);
   });
 
   it("the failure of the unlock itself adds no advice (it would point at itself)", async () => {
@@ -156,14 +169,14 @@ describe("the driver", () => {
     });
     const d = driverFor(io, { config: "orchestrator.config.ts" });
     const err = (await d.unlock().catch((e: unknown) => e)) as Error;
-    expect(err.message).not.toContain("--yes");
+    assert.ok(!err.message.includes("--yes"), err.message);
   });
 });
 
 describe("orchestrator infra unlock", () => {
   const env = {
     REPLICATOR_STATE_TOKEN: "state-token-value-123",
-    ORCHESTRATOR_WORKDIR: fs.mkdtempSync(path.join(os.tmpdir(), "wd-")),
+    ORCHESTRATOR_WORKDIR: tempDir("wd-"),
   };
   const cli = async (extra: string[], infra: InfraIo) => {
     const out: string[] = [];
@@ -181,38 +194,39 @@ describe("orchestrator infra unlock", () => {
   it("refuses without a confirmation and never spawns the unlock", async () => {
     const b = lockedBackend();
     const r = await cli(["--stage", "staging"], b.io);
-    expect(r.code).toBe(2);
-    expect(r.err).toMatch(/--yes|--confirm/);
-    expect(r.err).toContain("unlock staging");
-    expect(b.state.locked).toBe(true);
-    expect(b.unlocks()).toEqual([]);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /--yes|--confirm/);
+    assert.ok(r.err.includes("unlock staging"), r.err);
+    assert.equal(b.state.locked, true);
+    assert.deepEqual(b.unlocks(), []);
   });
 
   it("--yes clears the lock", async () => {
     const b = lockedBackend();
     const r = await cli(["--stage", "staging", "--yes"], b.io);
-    expect(r.code).toBe(0);
-    expect(r.out).toMatch(/staging.*unlocked/);
-    expect(b.state.locked).toBe(false);
-    expect(b.unlocks().map((c) => [c.args, c.stage])).toEqual([
-      [["cancel", "--yes"], "staging"],
-    ]);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /staging.*unlocked/);
+    assert.equal(b.state.locked, false);
+    assert.deepEqual(
+      b.unlocks().map((c) => [c.args, c.stage]),
+      [[["cancel", "--yes"], "staging"]],
+    );
   });
 
   it("the typed stage name is a confirmation too, and exactly `unlock <stage>`", async () => {
     for (const bad of ["unlock production", "staging", "unlock staging "]) {
       const b = lockedBackend();
       const r = await cli(["--stage", "staging", "--confirm", bad], b.io);
-      expect({ bad, code: r.code }).toEqual({ bad, code: 2 });
-      expect(b.state.locked).toBe(true);
+      assert.deepEqual({ bad, code: r.code }, { bad, code: 2 });
+      assert.equal(b.state.locked, true);
     }
     const b = lockedBackend();
     const r = await cli(
       ["--stage", "staging", "--confirm", "unlock staging"],
       b.io,
     );
-    expect(r.code).toBe(0);
-    expect(b.state.locked).toBe(false);
+    assert.equal(r.code, 0);
+    assert.equal(b.state.locked, false);
   });
 
   it("needs --config and --stage, and the state token", async () => {
@@ -224,8 +238,8 @@ describe("orchestrator infra unlock", () => {
       env,
       infra: b.io,
     });
-    expect(missing).toBe(2);
-    expect(out.join("\n")).toMatch(/needs --config .* --stage/);
+    assert.equal(missing, 2);
+    assert.match(out.join("\n"), /needs --config .* --stage/);
   });
 
   it("a failing unlock is exit 1 and says why, with no token in the output", async () => {
@@ -233,8 +247,8 @@ describe("orchestrator infra unlock", () => {
       answer: () => ({ code: 1, stderr: "no state for this stage" }),
     });
     const r = await cli(["--stage", "staging", "--yes"], io);
-    expect(r.code).toBe(1);
-    expect(r.err).toMatch(/unlock/);
-    expect(r.out + r.err).not.toContain(env.REPLICATOR_STATE_TOKEN);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /unlock/);
+    assert.ok(!(r.out + r.err).includes(env.REPLICATOR_STATE_TOKEN));
   });
 });

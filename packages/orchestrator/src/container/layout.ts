@@ -1,5 +1,5 @@
-import type { HostSpec } from "../schema/host.js";
-import { hostDir, hostUserns } from "../host/layout.js";
+import type { HostSpec } from "../schema/host.ts";
+import { hostDir, hostUserns } from "../host/layout.ts";
 
 /**
  * Where a container's files live ON THE HOST. One function per path so the
@@ -133,7 +133,7 @@ export interface PodPaths {
   netEnv: string;
   routesDir: string;
   egress: PodEgressPaths;
-  /** `${hostDir}/egress-slots` — the HOST's ledger of proxy networks: one file per slot, holding the project that has it (lifecycle.ts `egressSlotScript`). */
+  /** `${hostDir}/egress-slots` — the HOST's ledger of proxy networks: one file per slot, holding the project that has it (pod-state.ts `egressSlotScript`). */
   egressSlots: string;
   /** `${hostDir}/dynamic` — mounted rw in `net`, which only ever writes `<project>.yml` there. */
   dynamicDir: string;

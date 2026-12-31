@@ -1,6 +1,6 @@
 // What a well-formed admission gate is, for the server's launcher (src/server/launcher.ts, which
 // refuses to start without one) and for the Worker (src/auth/settings.ts, which fails closed without one).
-import type { Settings } from "../env.ts";
+import type { Settings } from "./env.ts";
 import { peerProblems } from "../peers/config.ts";
 
 const REPO_RE =

@@ -1,7 +1,7 @@
 /**
  * The table-test helper of the lifecycle kit (`@clankerlabs/common/core/lifecycle-test`).
- * It asserts by throwing (no test framework imported), so it runs under jest, `node --test`
- * or a plain script. A lifecycle's table test calls `expectTable` with an outcome for EVERY
+ * It asserts by throwing (no test framework imported), so it runs under any test runner
+ * or in a plain script. A lifecycle's table test calls `expectTable` with an outcome for EVERY
  * (state, event) pair: adding a state or an event without deciding its pairs fails here.
  */
 import {
@@ -9,7 +9,7 @@ import {
   transition,
   type Lifecycle,
   type RefusalReason,
-} from "./lifecycle.js";
+} from "./lifecycle.ts";
 
 /** What a pair must do: move to a state (with the effects it names), or be refused. */
 export type Outcome<S extends string = string, C = unknown> =

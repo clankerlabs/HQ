@@ -1,15 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { sharedMasker } from "../providers/secrets/mask.js";
-import type { EngineState, StateBackend } from "../providers/state/types.js";
-import { realRunner, type CliRunner, type RunResult } from "./cli.js";
-import { ENV_FILE_NAME, parseEnvOutput } from "./env-file.js";
-import { classifyLock, lockAdvice } from "./lock.js";
+import { sharedMasker } from "../providers/secrets/mask.ts";
+import type { EngineState, StateBackend } from "../providers/state/types.ts";
+import { realRunner, type CliRunner, type RunResult } from "./cli.ts";
+import { ENV_FILE_NAME, parseEnvOutput } from "./env-file.ts";
+import { classifyLock, lockAdvice } from "./lock.ts";
 import {
   FALLBACK_STAGE,
   secretStore,
   type SecretStore,
-} from "./secret-store.js";
+} from "./secret-store.ts";
 
 /**
  * One stage of one app, driven. Everything an adopter sees is an `hq` verb; this module turns one into the
@@ -97,16 +97,18 @@ export interface DriverOptions {
 
 /** The answers of one command that failed: masked, reworded, and legible. */
 export class InfraCommandError extends Error {
-  constructor(
-    what: string,
-    readonly result: RunResult,
-    readonly advice: readonly string[] = [],
-  ) {
+  readonly result: RunResult;
+  readonly advice: readonly string[];
+
+  constructor(what: string, result: RunResult, advice: readonly string[] = []) {
     super(
       [`${what} failed (exit ${result.code}):`, describe(result), ...advice]
         .filter(Boolean)
         .join("\n"),
     );
+    this.result = result;
+    this.advice = advice;
+
     this.name = "InfraCommandError";
   }
 }
@@ -156,10 +158,16 @@ const NO_STACK = /no stack named|no previous deployment/i;
 
 /** One stage of one app: what the `infra` verbs ask of the program that builds it, and the values stored for it. */
 export abstract class StageDriver {
+  protected readonly o: Pick<DriverOptions, "app" | "stage" | "cwd">;
+  private readonly values: SecretStore;
+
   constructor(
-    protected readonly o: Pick<DriverOptions, "app" | "stage" | "cwd">,
-    private readonly values: SecretStore,
-  ) {}
+    o: Pick<DriverOptions, "app" | "stage" | "cwd">,
+    values: SecretStore,
+  ) {
+    this.o = o;
+    this.values = values;
+  }
 
   /** The steps a deploy would take. Applies nothing. */
   abstract diff(env?: NodeJS.ProcessEnv): Promise<DiffEvent[]>;
@@ -170,7 +178,7 @@ export abstract class StageDriver {
   /** Write into the state what is really there. */
   abstract refresh(env?: NodeJS.ProcessEnv): Promise<void>;
   /** Drop every mark in the state that would keep a resource through a removal. */
-  abstract releaseResources(): Promise<void>;
+  abstract releaseResources(kept?: readonly string[]): Promise<void>;
   /** Clear the stage's state lock (`hq infra unlock`; the caller has confirmed). */
   abstract unlock(): Promise<void>;
   /** The stage's state. A stage nothing was applied to answers an empty list. */
@@ -250,7 +258,9 @@ export class InfraDriver extends StageDriver {
   private readonly io: InfraIo;
   private opened: Promise<NodeJS.ProcessEnv> | undefined;
 
-  constructor(protected override readonly o: DriverOptions) {
+  protected override readonly o: DriverOptions;
+
+  constructor(o: DriverOptions) {
     const deps = o.fetch ? { fetch: o.fetch } : {};
     const io = o.io ?? {
       run: realRunner,
@@ -258,6 +268,8 @@ export class InfraDriver extends StageDriver {
       engine: () => o.state.engine(deps),
     };
     super(o, io.secrets);
+    this.o = o;
+
     this.io = io;
   }
 
@@ -438,14 +450,16 @@ export class InfraDriver extends StageDriver {
   /**
    * Drop every protect and retain mark from the stage's state, so the removal that follows deletes
    * the resources themselves. The program is not run and nothing in the cloud changes, so a stage
-   * whose program no longer deploys can still be taken down.
+   * whose program no longer deploys can still be taken down. A resource of a type in `kept` is marked
+   * the other way: the removal drops it from the state and never asks its provider to delete it.
    */
-  async releaseResources(): Promise<void> {
+  async releaseResources(kept: readonly string[] = []): Promise<void> {
     const state = await this.checkpoint();
     if (!state) return;
     for (const r of state.deployment.resources ?? []) {
       delete r.protect;
-      delete r.retainOnDelete;
+      if (kept.includes(r.type)) r.retainOnDelete = true;
+      else delete r.retainOnDelete;
     }
     await this.exec("lifting the stage's protection", ["stack", "import"], {
       input: JSON.stringify(state),

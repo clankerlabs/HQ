@@ -2,16 +2,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import { GeneratedSecret } from "./generated-secret.js";
-import { Worker } from "./worker.js";
-import { EmailRouting } from "./email-routing.js";
-import { DEFAULT_LIMITS, type ClientLimits } from "../mail/contract.js";
+import { GeneratedSecret } from "./generated-secret.ts";
+import { Worker } from "./worker.ts";
+import { EmailRouting } from "./email-routing.ts";
+import { DEFAULT_LIMITS, type ClientLimits } from "../mail/contract.ts";
 import {
   sealingKeyFromSeed,
   seedFrom,
   signingKeyFromSeed,
-} from "../mail/crypto.js";
-import { withPriorType } from "./prior-type.js";
+} from "../mail/crypto.ts";
 
 /**
  * The variable the engine sets to the framework's own folder (`packages/orchestrator`),
@@ -25,14 +24,7 @@ export function mailServiceModule(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const root =
-    env[FRAMEWORK_ROOT_ENV] ||
-    (typeof __dirname !== "undefined"
-      ? path.resolve(__dirname, "..", "..")
-      : undefined);
-  if (!root)
-    throw new Error(
-      `MailService: \`${FRAMEWORK_ROOT_ENV}\` is not set, so the shipped service module cannot be found`,
-    );
+    env[FRAMEWORK_ROOT_ENV] || path.resolve(import.meta.dirname, "..", "..");
   return path.join(root, "mail", "service.mjs");
 }
 
@@ -170,12 +162,7 @@ export class MailService extends pulumi.ComponentResource {
     args: MailServiceArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:MailService",
-      name,
-      {},
-      withPriorType("MailService", opts),
-    );
+    super("orchestrator:index:MailService", name, {}, opts);
     checkMailServiceArgs(args);
     const protect = args.protect ?? true;
     const module = mailServiceModule();

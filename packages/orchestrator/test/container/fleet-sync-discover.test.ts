@@ -1,12 +1,14 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
 import {
   fleetSync,
   retainedFromRecords,
-} from "../../src/container/fleet-sync.js";
-import type { Route } from "../helpers/fake-fetch.js";
-import { containerFake, findScript, heredocFile, FIXTURES } from "./helpers.js";
+} from "../../src/container/fleet-sync.ts";
+import type { Route } from "../helpers/fake-fetch.ts";
+import { containerFake, findScript, heredocFile, FIXTURES } from "./helpers.ts";
 
 /**
  * `fleet sync` with a `discover` rule (join): a listing that cannot be read
@@ -21,7 +23,7 @@ const SHA_FRESH = "d4".repeat(20);
 
 function devcontainer(name: string, port: number): string {
   return JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:4",
+    image: "ghcr.io/clankerlabs/factory-base:5",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: name } },
@@ -61,7 +63,7 @@ discover:
 `;
 
 function fleetDir(text: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-sync-disc-"));
+  const dir = tempDir("fleet-sync-disc-");
   fs.mkdirSync(path.join(dir, "hosts"));
   fs.copyFileSync(
     path.join(FIXTURES, "hosts", "acme-hel1.yml"),
@@ -165,28 +167,32 @@ describe("fleet sync with a `discover` rule", () => {
         frontDoor: 2201,
       });
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(seen.length).toBeGreaterThan(0);
-      expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-        ["dev-alice", "converged"],
-      ]);
-      expect(r.items[0]!.pod?.members).toEqual([
-        expect.objectContaining({ slug: "acme/web", sha: SHA_WEB }),
-        expect.objectContaining({
-          slug: "acme/found",
-          sshPort: 2202,
-          sha: SHA_OLD,
-        }),
-      ]);
+      assert.ok(seen.length > 0);
+      assert.deepEqual(
+        r.items.map((i) => [i.project, i.outcome]),
+        [["dev-alice", "converged"]],
+      );
+      assert.equal(r.items[0]!.pod?.members.length, 2);
+      assertParts(r.items[0]!.pod!.members[0]!, {
+        slug: "acme/web",
+        sha: SHA_WEB,
+      });
+      assertParts(r.items[0]!.pod!.members[1]!, {
+        slug: "acme/found",
+        sshPort: 2202,
+        sha: SHA_OLD,
+      });
       const compose = heredocFile(
         findScript(f, "docker-compose.dev-alice.yml"),
         "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml.tmp",
       );
-      expect(compose).toMatch(/^ {2}found:$/m);
+      assert.match(compose, /^ {2}found:$/m);
       const dep = f.sshScripts.filter((s) =>
         s.script.includes("# departed member "),
       );
-      expect(dep).toHaveLength(0);
-      expect(f.logs.some((l) => l.startsWith("::warning::discover acme"))).toBe(
+      assert.equal(dep.length, 0);
+      assert.equal(
+        f.logs.some((l) => l.startsWith("::warning::discover acme")),
         true,
       );
     }
@@ -201,24 +207,26 @@ describe("fleet sync with a `discover` rule", () => {
       frontDoor: 2201,
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items[0]!.outcome).toBe("converged");
-    expect(r.items[0]!.pod?.members.map((m) => m.slug)).toEqual([
-      "acme/web",
-      "acme/fresh",
-    ]);
+    assert.equal(r.items[0]!.outcome, "converged");
+    assert.deepEqual(
+      r.items[0]!.pod?.members.map((m) => m.slug),
+      ["acme/web", "acme/fresh"],
+    );
     const compose = heredocFile(
       findScript(f, "docker-compose.dev-alice.yml"),
       "/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml.tmp",
     );
-    expect(compose).toMatch(/^ {2}fresh:$/m);
-    expect(compose).not.toMatch(/^ {2}found:$/m);
+    assert.match(compose, /^ {2}fresh:$/m);
+    assert.doesNotMatch(compose, /^ {2}found:$/m);
     const departed = f.sshScripts.filter((s) =>
       s.script.includes("# departed member found"),
     );
-    expect(departed).toHaveLength(1);
-    expect(
-      departed[0]!.script.split("# members the pod no longer holds")[0],
-    ).not.toContain("docker volume rm");
+    assert.equal(departed.length, 1);
+    assert.ok(
+      !departed[0]!.script
+        .split("# members the pod no longer holds")[0]
+        ?.includes("docker volume rm"),
+    );
   });
 
   it("retainedFromRecords: one member per slug, workspaces and containers, the recorded sha and file", () => {
@@ -251,10 +259,13 @@ describe("fleet sync with a `discover` rule", () => {
         record: { v: 1 } as never,
       },
     ]);
-    expect(x.map((m) => [m.slug, m.kind, m.sha, m.devcontainerPath])).toEqual([
-      ["acme/web", "container", SHA_OLD, ".devcontainer/devcontainer.json"],
-      ["acme/found", "container", SHA_OLD, ".devcontainer/devcontainer.json"],
-      ["acme/ws", "workspace", SHA_WEB, ""],
-    ]);
+    assert.deepEqual(
+      x.map((m) => [m.slug, m.kind, m.sha, m.devcontainerPath]),
+      [
+        ["acme/web", "container", SHA_OLD, ".devcontainer/devcontainer.json"],
+        ["acme/found", "container", SHA_OLD, ".devcontainer/devcontainer.json"],
+        ["acme/ws", "workspace", SHA_WEB, ""],
+      ],
+    );
   });
 });

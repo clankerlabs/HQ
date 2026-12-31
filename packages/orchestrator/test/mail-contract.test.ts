@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -12,7 +14,7 @@ import {
   webhookCanonical,
   type ClientRecord,
   type FormDefinition,
-} from "../src/mail/contract.js";
+} from "../src/mail/contract.ts";
 import {
   open,
   seal,
@@ -22,9 +24,15 @@ import {
   sign,
   signingKeyFromSeed,
   verify,
-} from "../src/mail/crypto.js";
+} from "../src/mail/crypto.ts";
 
-const VECTORS = path.join(__dirname, "..", "src", "mail", "vectors.json");
+const VECTORS = path.join(
+  import.meta.dirname,
+  "..",
+  "src",
+  "mail",
+  "vectors.json",
+);
 
 const record = (over: Partial<ClientRecord> = {}): ClientRecord => ({
   v: 1,
@@ -54,11 +62,11 @@ const record = (over: Partial<ClientRecord> = {}): ClientRecord => ({
 describe("parseRecord", () => {
   it("accepts a well-formed record and normalises addresses", () => {
     const r = parseRecord(record());
-    expect(r.notify).toEqual(["team@acme.example"]);
-    expect(r.forms.demo!.workEmail).toBe(true);
+    assert.deepEqual(r.notify, ["team@acme.example"]);
+    assert.equal(r.forms.demo!.workEmail, true);
   });
 
-  it.each([
+  for (const [where, over] of [
     ["clientId", { clientId: "Acme" }],
     ["tokenSha256", { tokenSha256: [] }],
     [
@@ -72,33 +80,39 @@ describe("parseRecord", () => {
     ["displayName", { displayName: 'A"b' }],
     ["webhook.url", { webhook: { url: "http://hooks.example/x" } }],
     ["inboundAlias", { inboundAlias: "Bad Alias" }],
-  ])("refuses a bad %s", (where, over) => {
-    expect(() => parseRecord(record(over as Partial<ClientRecord>))).toThrow(
-      new RegExp(`^${where.replace(/[[\]]/g, "\\$&")}`),
-    );
-  });
+  ] as const)
+    it(`refuses a bad ${where}`, () => {
+      assert.throws(() => parseRecord(record(over as Partial<ClientRecord>)), {
+        message: new RegExp(`^${where.replace(/[[\]]/g, "\\$&")}`),
+      });
+    });
 
   it("refuses a form the service could not validate", () => {
     const bad = (f: unknown) => () =>
       parseRecord(record({ forms: { demo: f as FormDefinition } }));
-    expect(bad({ fields: [] })).toThrow(RecordError);
-    expect(bad({ fields: [{ name: "_hp", type: "text" }] })).toThrow(
-      /name must/,
-    );
-    expect(bad({ fields: [{ name: "a", type: "select" }] })).toThrow(/options/);
-    expect(
+    assert.throws(bad({ fields: [] }), RecordError);
+    assert.throws(bad({ fields: [{ name: "_hp", type: "text" }] }), {
+      message: /name must/,
+    });
+    assert.throws(bad({ fields: [{ name: "a", type: "select" }] }), {
+      message: /options/,
+    });
+    assert.throws(
       bad({ fields: [{ name: "a", type: "text" }], workEmail: true }),
-    ).toThrow(/workEmail/);
+      { message: /workEmail/ },
+    );
   });
 
   it("clamps a client's limits to the service maxima", () => {
     const max = { ...DEFAULT_LIMITS, sendsPerDay: 50 };
-    expect(
+    assert.equal(
       effectiveLimits({ limits: { sendsPerDay: 1000 } }, max).sendsPerDay,
-    ).toBe(50);
-    expect(
+      50,
+    );
+    assert.equal(
       effectiveLimits({ limits: { sendsPerDay: 10 } }, max).sendsPerDay,
-    ).toBe(10);
+      10,
+    );
   });
 });
 
@@ -111,44 +125,47 @@ describe("validateSubmission", () => {
       extra: "dropped",
       message: "hi\r\nthere",
     });
-    expect(r).toEqual({
+    assert.deepEqual(r, {
       ok: true,
       fields: { name: "Ada", email: "ada@corp.example", message: "hi\nthere" },
       email: "ada@corp.example",
     });
   });
-  it.each([
+  for (const [input, field, reason] of [
     [{ email: "a@corp.example" }, "name", "required"],
     [{ name: "A", email: "a@gmail.com" }, "email", "work_email"],
     [{ name: "A", email: "not-an-email" }, "email", "invalid"],
     [{ name: "A\nB", email: "a@corp.example" }, "name", "invalid"],
     [{ name: "A", email: "a@corp.example", size: "999" }, "size", "invalid"],
     [{ name: "x".repeat(201), email: "a@corp.example" }, "name", "too_long"],
-  ])("refuses %j at %s (%s)", (input, field, reason) => {
-    expect(validateSubmission(form, input)).toEqual({
-      ok: false,
-      field,
-      reason,
+  ] as const)
+    it(`refuses ${JSON.stringify(input)} at ${field} (${reason})`, () => {
+      assert.deepEqual(validateSubmission(form, input), {
+        ok: false,
+        field,
+        reason,
+      });
     });
-  });
 });
 
 describe("send requests and ids", () => {
   it("refuses a header-injecting subject", () => {
-    expect(() =>
-      parseSendRequest({
-        to: ["a@b.example"],
-        subject: "x\nBcc: y",
-        text: "t",
-      }),
-    ).toThrow(/subject/);
+    assert.throws(
+      () =>
+        parseSendRequest({
+          to: ["a@b.example"],
+          subject: "x\nBcc: y",
+          text: "t",
+        }),
+      { message: /subject/ },
+    );
   });
   it("names clients `{app}.{stage}` and aliases by stage", () => {
-    expect(CLIENT_ID.test("storefront.production")).toBe(true);
-    expect(CLIENT_ID.test("storefront")).toBe(false);
-    expect(defaultAlias("acme", "production")).toBe("acme");
-    expect(defaultAlias("acme", "staging")).toBe("acme");
-    expect(defaultAlias("acme", "pr-12")).toBe("acme-pr-12");
+    assert.equal(CLIENT_ID.test("storefront.production"), true);
+    assert.equal(CLIENT_ID.test("storefront"), false);
+    assert.equal(defaultAlias("acme", "production"), "acme");
+    assert.equal(defaultAlias("acme", "staging"), "acme");
+    assert.equal(defaultAlias("acme", "pr-12"), "acme-pr-12");
   });
 });
 
@@ -157,9 +174,9 @@ describe("crypto", () => {
     const k = await signingKeyFromSeed(await seedFrom("service-signing-seed"));
     const msg = webhookCanonical("1700000000", "d1", await sha256Hex("{}"));
     const sig = await sign(k.privateKey, msg);
-    expect(await verify(k.publicKey, msg, sig)).toBe(true);
-    expect(await verify(k.publicKey, msg + "x", sig)).toBe(false);
-    expect(await verify(k.publicKey, msg, "garbage")).toBe(false);
+    assert.equal(await verify(k.publicKey, msg, sig), true);
+    assert.equal(await verify(k.publicKey, msg + "x", sig), false);
+    assert.equal(await verify(k.publicKey, msg, "garbage"), false);
   });
 
   it("seals to the service and only the service opens it", async () => {
@@ -168,13 +185,12 @@ describe("crypto", () => {
     );
     const other = await sealingKeyFromSeed(await seedFrom("someone-else"));
     const sealed = await seal(svc.publicKey, "widget-secret");
-    expect(sealed.startsWith("v1.")).toBe(true);
-    expect(await open(svc.privateKey, svc.publicKey, sealed)).toBe(
+    assert.equal(sealed.startsWith("v1."), true);
+    assert.equal(
+      await open(svc.privateKey, svc.publicKey, sealed),
       "widget-secret",
     );
-    await expect(
-      open(other.privateKey, other.publicKey, sealed),
-    ).rejects.toThrow();
+    await assert.rejects(open(other.privateKey, other.publicKey, sealed));
   });
 });
 
@@ -221,14 +237,15 @@ describe("vectors.json", () => {
   it("matches what this implementation produces", async () => {
     const want = JSON.stringify(await build(), null, 2) + "\n";
     if (process.env.UPDATE_VECTORS) fs.writeFileSync(VECTORS, want);
-    expect(fs.readFileSync(VECTORS, "utf8")).toBe(want);
+    assert.equal(fs.readFileSync(VECTORS, "utf8"), want);
     const v = JSON.parse(want);
-    expect(
+    assert.equal(
       await verify(
         v.webhook.publicKey,
         v.webhook.canonical,
         v.webhook.signature,
       ),
-    ).toBe(true);
+      true,
+    );
   });
 });

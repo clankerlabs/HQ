@@ -1,8 +1,9 @@
-import type { HostSpec } from "../schema/host.js";
-import { podTag } from "../container/tailscale.js";
-import { usesPrivateNetwork } from "../providers/access/index.js";
-import { TailnetGroup } from "../schema/access.js";
-import { GATEWAY_CLUSTER_DEFAULT_PORT } from "../schema/gateway-config.js";
+import { textsOf } from "../shared/values.ts";
+import type { HostSpec } from "../schema/host.ts";
+import { podTag } from "../container/tailscale.ts";
+import { usesPrivateNetwork } from "../providers/access/index.ts";
+import { TailnetGroup } from "../schema/access.ts";
+import { GATEWAY_CLUSTER_DEFAULT_PORT } from "../schema/gateway-config.ts";
 
 /**
  * `orchestrator setup tailnet-policy --host <id> [--ports <a-b>] [--check]`, and for several teams
@@ -346,9 +347,6 @@ export function renderTeamsTailnetPolicy(
 
 // ── reading a live policy ─────────────────────────────────────────────────────
 
-const asList = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-
 interface AcceptRule {
   src: string[];
   dst: string[];
@@ -363,17 +361,17 @@ function acceptRules(policy: Record<string, unknown>): AcceptRule[] {
   for (const r of (policy.acls as PolicyRule[] | undefined) ?? []) {
     if (r.action !== undefined && r.action !== "accept") continue;
     out.push({
-      src: asList(r.src),
-      dst: asList(r.dst),
+      src: textsOf(r.src),
+      dst: textsOf(r.dst),
       ip: undefined,
       text: JSON.stringify(r),
     });
   }
   for (const g of (policy.grants as PolicyRule[] | undefined) ?? [])
     out.push({
-      src: asList(g.src),
-      dst: asList(g.dst),
-      ip: g.ip === undefined ? undefined : asList(g.ip),
+      src: textsOf(g.src),
+      dst: textsOf(g.dst),
+      ip: g.ip === undefined ? undefined : textsOf(g.ip),
       text: JSON.stringify(g),
     });
   return out;

@@ -1,15 +1,15 @@
-import { ActionNeededError } from "../../action-needed.js";
-import { readHostFiles } from "../../host/files.js";
-import { shellQuote } from "../../host/shell.js";
-import type { SshTarget } from "../../transport/ssh.js";
-import { TRAEFIK_IMAGE_PINNED } from "../../host/layout.js";
-import { machineProvider } from "../../providers/machine/index.js";
-import { ingressProvider } from "../../providers/ingress/index.js";
-import type { HostSpec } from "../../schema/host.js";
-import { containerEngineOf } from "./engine.js";
-import { declaresComposeRuntime, gatewayProjectOf } from "./names.js";
+import { ActionNeededError } from "../../shared/action-needed.ts";
+import { readHostFiles } from "../../host/files.ts";
+import { shellQuote } from "../../host/shell.ts";
+import type { SshTarget } from "../../transport/ssh.ts";
+import { TRAEFIK_IMAGE_PINNED } from "../../host/layout.ts";
+import { machineProvider } from "../../providers/machine/index.ts";
+import { ingressProvider } from "../../providers/ingress/index.ts";
+import type { HostSpec } from "../../schema/host.ts";
+import { containerEngineOf } from "./engine.ts";
+import { declaresComposeRuntime, gatewayProjectOf } from "./names.ts";
 
-export { declaresComposeRuntime } from "./names.js";
+export { declaresComposeRuntime } from "./names.ts";
 
 /**
  * THE ONE READER OF THE HOST SPEC for the compose runtime's programs (the host's stack, a pod's

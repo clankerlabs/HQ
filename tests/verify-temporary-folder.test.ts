@@ -1,10 +1,12 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir } from "@clankerlabs/common/testing";
 
 /**
- * `pnpm run verify` (scripts/verify.mjs) and the temporary folders its checks make.
+ * `pnpm run verify` (scripts/verify.ts) and the temporary folders its checks make.
  *
  * A full run makes hundreds of thousands of folders with `mkdtemp`; on a machine with a small disk allowance
  * they filled it within a few runs. The script therefore gives every check ONE folder as its TMPDIR and removes
@@ -14,17 +16,15 @@ import * as path from "node:path";
  * The script is EXECUTED in a scratch tree, with a stand-in for `pnpm` and `node` that records the TMPDIR it
  * was given and makes a folder in it, the way a test does.
  */
-const SCRIPT = path.resolve(__dirname, "..", "scripts", "verify.mjs");
+const SCRIPT = path.resolve(import.meta.dirname, "..", "scripts", "verify.ts");
 
 const made: string[] = [];
-afterAll(() => {
+after(() => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 function run(opts: { failing?: boolean; args?: string[] } = {}) {
-  const top = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "verify-tmp-")),
-  );
+  const top = fs.realpathSync(tempDir("verify-tmp-"));
   made.push(top);
   const root = path.join(top, "tree");
   const bin = path.join(top, "bin");
@@ -32,7 +32,7 @@ function run(opts: { failing?: boolean; args?: string[] } = {}) {
   const log = path.join(top, "calls.log");
   for (const d of [path.join(root, "scripts"), bin, temp])
     fs.mkdirSync(d, { recursive: true });
-  fs.copyFileSync(SCRIPT, path.join(root, "scripts", "verify.mjs"));
+  fs.copyFileSync(SCRIPT, path.join(root, "scripts", "verify.ts"));
   fs.mkdirSync(path.join(root, "apps", "gateway"), { recursive: true });
   fs.writeFileSync(path.join(root, "apps", "gateway", "package.json"), "{}\n");
   for (const tool of ["pnpm", "node"]) {
@@ -54,7 +54,7 @@ function run(opts: { failing?: boolean; args?: string[] } = {}) {
   fs.utimesSync(stale, long, long);
   const r = spawnSync(
     process.execPath,
-    [path.join(root, "scripts", "verify.mjs"), "--all", ...(opts.args ?? [])],
+    [path.join(root, "scripts", "verify.ts"), "--all", ...(opts.args ?? [])],
     {
       cwd: root,
       encoding: "utf8",
@@ -74,32 +74,33 @@ function run(opts: { failing?: boolean; args?: string[] } = {}) {
 describe("pnpm run verify and the temporary folders of its checks", () => {
   it("every check gets one folder of its own as TMPDIR, and it is gone when the run ends", () => {
     const t = run();
-    expect(t.r.status).toBe(0);
-    expect(t.given).toHaveLength(1);
-    expect(path.dirname(t.given[0]!)).toBe(t.temp);
-    expect(path.basename(t.given[0]!)).toMatch(/^hq-verify-\d+-/);
-    expect(fs.existsSync(t.given[0]!)).toBe(false);
+    assert.equal(t.r.status, 0);
+    assert.equal(t.given.length, 1);
+    assert.equal(path.dirname(t.given[0]!), t.temp);
+    assert.match(path.basename(t.given[0]!), /^hq-verify-\d+-/);
+    assert.equal(fs.existsSync(t.given[0]!), false);
   });
 
   it("a run whose checks fail removes it too", () => {
     const t = run({ failing: true });
-    expect(t.r.status).toBe(1);
-    expect(t.given).toHaveLength(1);
-    expect(fs.existsSync(t.given[0]!)).toBe(false);
+    assert.equal(t.r.status, 1);
+    assert.equal(t.given.length, 1);
+    assert.equal(fs.existsSync(t.given[0]!), false);
   });
 
   it("the folder of a run that was killed is removed by the next run; a live run's and any other are left", () => {
     const t = run();
-    expect(fs.existsSync(t.stale)).toBe(false);
-    expect(fs.existsSync(t.alive)).toBe(true);
-    expect(fs.existsSync(t.other)).toBe(true);
+    assert.equal(fs.existsSync(t.stale), false);
+    assert.equal(fs.existsSync(t.alive), true);
+    assert.equal(fs.existsSync(t.other), true);
   });
 
   it("a plan makes no folder and runs nothing", () => {
     const t = run({ args: ["--plan"] });
-    expect(t.r.status).toBe(0);
-    expect(t.given).toEqual([]);
-    expect(fs.readdirSync(t.temp).sort()).toEqual(
+    assert.equal(t.r.status, 0);
+    assert.deepEqual(t.given, []);
+    assert.deepEqual(
+      fs.readdirSync(t.temp).sort(),
       [path.basename(t.alive), path.basename(t.stale), "something-else"].sort(),
     );
   });

@@ -1,10 +1,12 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   brokerRotationEffects,
   brokerRotationLifecycle,
   brokerRotationRefusal,
   brokerRotationStateOf,
-} from "../src/host/broker-rotation-lifecycle.js";
+} from "../src/host/broker-rotation-lifecycle.ts";
 
 describe("the broker rotation lifecycle: every (state, event) pair is decided", () => {
   it("decides all of them", () => {
@@ -25,33 +27,35 @@ describe("the broker rotation lifecycle: every (state, event) pair is decided", 
         plain: clear,
       },
     });
-    expect(pairs).toBe(6);
+    assert.equal(pairs, 6);
   });
 
   it("reads the state from what the store holds: a previous that differs from the secret", () => {
-    expect(brokerRotationStateOf(undefined, "a".repeat(64))).toBe("idle");
-    expect(brokerRotationStateOf("", "a".repeat(64))).toBe("idle");
-    expect(brokerRotationStateOf("b".repeat(64), "a".repeat(64))).toBe(
+    assert.equal(brokerRotationStateOf(undefined, "a".repeat(64)), "idle");
+    assert.equal(brokerRotationStateOf("", "a".repeat(64)), "idle");
+    assert.equal(
+      brokerRotationStateOf("b".repeat(64), "a".repeat(64)),
       "overlapping",
     );
     // A previous equal to the secret is what a run that died between its two writes leaves: gateway ignores
     // it, so it is no overlap, and `--overlap` may begin again.
-    expect(brokerRotationStateOf("a".repeat(64), "a".repeat(64))).toBe("idle");
+    assert.equal(brokerRotationStateOf("a".repeat(64), "a".repeat(64)), "idle");
     // A previous with no secret beside it is not an overlap either (nothing signs under it).
-    expect(brokerRotationStateOf("b".repeat(64), undefined)).toBe("idle");
+    assert.equal(brokerRotationStateOf("b".repeat(64), undefined), "idle");
   });
 
   it("names the effects, and the refusal of a second overlap", () => {
-    expect(brokerRotationEffects("idle", "overlap")).toEqual([
+    assert.deepEqual(brokerRotationEffects("idle", "overlap"), [
       "write-previous",
     ]);
-    expect(brokerRotationEffects("overlapping", "plain")).toEqual([
+    assert.deepEqual(brokerRotationEffects("overlapping", "plain"), [
       "clear-previous",
     ]);
-    expect(brokerRotationEffects("overlapping", "overlap")).toEqual([]);
-    expect(brokerRotationRefusal("overlapping", "overlap")).toMatch(
+    assert.deepEqual(brokerRotationEffects("overlapping", "overlap"), []);
+    assert.match(
+      brokerRotationRefusal("overlapping", "overlap")!,
       /finish the overlap first/,
     );
-    expect(brokerRotationRefusal("idle", "overlap")).toBeUndefined();
+    assert.equal(brokerRotationRefusal("idle", "overlap"), undefined);
   });
 });

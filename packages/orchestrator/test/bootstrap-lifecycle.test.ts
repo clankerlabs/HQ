@@ -1,5 +1,7 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
-import { bootstrap } from "../src/setup/bootstrap-lifecycle.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
+import { bootstrapLifecycle } from "../src/setup/bootstrap-lifecycle.ts";
 
 /** Every (state, event) pair of the bootstrap lifecycle is decided here. */
 describe("the bootstrap lifecycle", () => {
@@ -12,7 +14,7 @@ describe("the bootstrap lifecycle", () => {
   const dispatch = { to: "approved", effects: ["print-dispatch"] } as const;
 
   it("decides every pair", () => {
-    const decided = expectTable(bootstrap, {
+    const decided = expectTable(bootstrapLifecycle, {
       planned: {
         files_missing: files,
         invalid,
@@ -92,7 +94,7 @@ describe("the bootstrap lifecycle", () => {
         observed_up: no,
       },
     });
-    expect(decided).toBe(54);
+    assert.equal(decided, 54);
   });
 
   it("liveness: every state but the end can reach the end", () => {
@@ -100,8 +102,8 @@ describe("the bootstrap lifecycle", () => {
     let grew = true;
     while (grew) {
       grew = false;
-      for (const s of bootstrap.stateNames) {
-        const on = bootstrap.spec.states[s].on ?? {};
+      for (const s of bootstrapLifecycle.stateNames) {
+        const on = bootstrapLifecycle.spec.states[s].on ?? {};
         for (const t of Object.values(on)) {
           const to = (Array.isArray(t) ? t[0] : t)?.to;
           if (to && reach.has(to) && !reach.has(s)) {
@@ -111,6 +113,9 @@ describe("the bootstrap lifecycle", () => {
         }
       }
     }
-    expect([...reach].sort()).toEqual([...bootstrap.stateNames].sort());
+    assert.deepEqual(
+      [...reach].sort(),
+      [...bootstrapLifecycle.stateNames].sort(),
+    );
   });
 });

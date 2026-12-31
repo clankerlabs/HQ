@@ -1,16 +1,18 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "yaml";
 import {
   provision,
-  provisionPod,
   purge,
   teardown,
-} from "../../src/container/lifecycle.js";
-import { podGitToken } from "../../src/container/git-token.js";
-import { GIT_TOKEN_PATH } from "../../src/container/env.js";
-import { sharedMasker } from "../../src/providers/secrets/mask.js";
-import { HostSpecSchema, type HostSpec } from "../../src/schema/host.js";
+} from "../../src/container/single-container.ts";
+import { provisionPod } from "../../src/container/pod-provision.ts";
+import { podGitToken } from "../../src/container/git-token.ts";
+import { GIT_TOKEN_PATH } from "../../src/container/env.ts";
+import { sharedMasker } from "../../src/providers/secrets/mask.ts";
+import { HostSpecSchema, type HostSpec } from "../../src/schema/host.ts";
 import {
   FIXTURES,
   containerFake,
@@ -18,7 +20,7 @@ import {
   heredocFile,
   podInputFor,
   type Fake,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * A host with no gateway (an agent's sandbox, a CI runner) gives its pods a git token through the
@@ -42,7 +44,7 @@ function thisMachine(): Record<string, unknown> {
   const raw = yaml.parse(
     fs.readFileSync(
       path.join(
-        __dirname,
+        import.meta.dirname,
         "..",
         "..",
         "..",
@@ -86,16 +88,17 @@ describe("the host spec: git.tokenEnv", () => {
       ...thisMachine(),
       git: { tokenEnv: VAR },
     });
-    expect(ok.success).toBe(true);
+    assert.equal(ok.success, true);
     for (const bad of [
       { tokenEnv: "ghp_0123" },
       { tokenEnv: "lower_case" },
       { tokenEnv: VAR, value: TOKEN },
       {},
     ])
-      expect(
+      assert.equal(
         HostSpecSchema.safeParse({ ...thisMachine(), git: bad }).success,
-      ).toBe(false);
+        false,
+      );
   });
 
   it("is refused on a server: one shared write credential would replace each person's grant", () => {
@@ -103,11 +106,12 @@ describe("the host spec: git.tokenEnv", () => {
       ...rawHost(),
       git: { tokenEnv: VAR },
     });
-    expect(server.success).toBe(false);
+    assert.equal(server.success, false);
     const issues = server.error!.issues.filter(
       (i) => i.path.join(".") === "git.tokenEnv",
     );
-    expect(issues.map((i) => i.message).join("\n")).toMatch(
+    assert.match(
+      issues.map((i) => i.message).join("\n"),
       /only for a host that is one person's own machine \(`transport.provider: local`\): a host reached over `ssh` can admit many people/,
     );
   });
@@ -118,10 +122,12 @@ describe("the host spec: git.tokenEnv", () => {
       git: { tokenEnv: VAR },
       gateway: { host: "gateway.acme.example", imageTag: "v2.0.0" },
     });
-    expect(withGateway.success).toBe(false);
+    assert.equal(withGateway.success, false);
     const messages = withGateway.error!.issues.map((i) => i.message);
-    expect(messages.join("\n")).toContain(
-      "`git.tokenEnv` is for a host with no gateway",
+    assert.ok(
+      messages
+        .join("\n")
+        .includes("`git.tokenEnv` is for a host with no gateway"),
     );
   });
 });
@@ -133,18 +139,19 @@ describe("podGitToken", () => {
   >;
 
   it("reads the named variable, and masks it from then on", () => {
-    expect(podGitToken(spec, { [VAR]: TOKEN })).toBe(TOKEN);
-    expect(sharedMasker.mask(`a line with ${TOKEN}`)).not.toContain(TOKEN);
+    assert.equal(podGitToken(spec, { [VAR]: TOKEN }), TOKEN);
+    assert.ok(!sharedMasker.mask(`a line with ${TOKEN}`).includes(TOKEN));
   });
 
   it("is absent on a host that names none", () => {
-    expect(podGitToken({ id: "h" }, { [VAR]: TOKEN })).toBeUndefined();
+    assert.equal(podGitToken({ id: "h" }, { [VAR]: TOKEN }), undefined);
   });
 
   it("refuses an unset variable and a value that is not one token, naming only the variable", () => {
-    expect(() => podGitToken(spec, {})).toThrow(
-      /`HQ_GIT_TOKEN` is not set where the engine runs.*secret mechanism/,
-    );
+    assert.throws(() => podGitToken(spec, {}), {
+      message:
+        /`HQ_GIT_TOKEN` is not set where the engine runs.*secret mechanism/,
+    });
     for (const bad of ["short", `${TOKEN} extra`, `${TOKEN}\n`]) {
       let message = "";
       try {
@@ -152,18 +159,20 @@ describe("podGitToken", () => {
       } catch (e) {
         message = (e as Error).message;
       }
-      expect(message).toContain("does not hold one git token");
-      expect(message).not.toContain(bad.trim());
+      assert.ok(message.includes("does not hold one git token"), message);
+      assert.ok(!message.includes(bad.trim()), message);
     }
   });
 
   it("refuses a spec that has a gateway too", () => {
-    expect(() =>
-      podGitToken(
-        { ...spec, gateway: {} as HostSpec["gateway"] },
-        { [VAR]: TOKEN },
-      ),
-    ).toThrow(/for a host with no gateway/);
+    assert.throws(
+      () =>
+        podGitToken(
+          { ...spec, gateway: {} as HostSpec["gateway"] },
+          { [VAR]: TOKEN },
+        ),
+      { message: /for a host with no gateway/ },
+    );
   });
 });
 
@@ -175,28 +184,29 @@ describe("a single container on a host with no gateway", () => {
     const f = await tokenFake();
     await provision(f.input, f.deps);
     const script = findScript(f, "docker-compose.dev-alice.yml");
-    expect(heredocFile(script, tokenFile)).toBe(`${TOKEN}\n`);
+    assert.equal(heredocFile(script, tokenFile), `${TOKEN}\n`);
     // Written under umask 077 and given 0600, before the compose is.
     const write = script.indexOf(`cat > '${tokenFile}'`);
-    expect(script.lastIndexOf("umask 077", write)).toBeGreaterThan(
-      script.lastIndexOf("umask 022", write),
+    assert.ok(
+      script.lastIndexOf("umask 077", write) >
+        script.lastIndexOf("umask 022", write),
     );
-    expect(script).toContain(`chmod 0600 '${tokenFile}'`);
+    assert.ok(script.includes(`chmod 0600 '${tokenFile}'`), script);
     const compose = heredocFile(script, `${dir}/docker-compose.dev-alice.yml`);
-    expect(compose).toContain(`${tokenFile}:${GIT_TOKEN_PATH}:ro`);
-    expect(compose).not.toContain(TOKEN);
+    assert.ok(compose.includes(`${tokenFile}:${GIT_TOKEN_PATH}:ro`), compose);
+    assert.ok(!compose.includes(TOKEN), compose);
     for (const other of ["env", "compose.env", "container.json"])
-      expect(heredocFile(script, `${dir}/${other}`)).not.toContain(TOKEN);
+      assert.ok(!heredocFile(script, `${dir}/${other}`).includes(TOKEN));
     // Not a log line, not a call to any API (the state store included), not another script.
-    expect(everythingBut(f, tokenFile)).not.toContain(TOKEN);
+    assert.ok(!everythingBut(f, tokenFile).includes(TOKEN));
   });
 
   it("an unset variable stops the provision before anything is written or minted", async () => {
     const f = await tokenFake({});
-    await expect(provision(f.input, f.deps)).rejects.toThrow(
-      /`HQ_GIT_TOKEN` is not set/,
-    );
-    expect(f.sshScripts).toEqual([]);
+    await assert.rejects(provision(f.input, f.deps), {
+      message: /`HQ_GIT_TOKEN` is not set/,
+    });
+    assert.deepEqual(f.sshScripts, []);
   });
 
   it("teardown and purge remove the token file with the container", async () => {
@@ -205,14 +215,14 @@ describe("a single container on a host with no gateway", () => {
       await down(f.input, f.deps);
       const script = findScript(f, "down --remove-orphans");
       const rm = script.split("\n").find((l) => l.startsWith("rm -f "));
-      expect(rm).toContain(`'${tokenFile}'`);
+      assert.ok(rm?.includes(`'${tokenFile}'`), rm);
       // Removed before the folder, so the `rmdir` that follows finds it empty.
-      expect(script.indexOf(rm!)).toBeLessThan(
-        script.indexOf(`rmdir '${dir}'`),
+      assert.ok(script.indexOf(rm!) < script.indexOf(`rmdir '${dir}'`));
+      assert.ok(
+        ![...f.sshScripts.map((s) => s.script), ...f.logs]
+          .join("\n")
+          .includes(TOKEN),
       );
-      expect(
-        [...f.sshScripts.map((s) => s.script), ...f.logs].join("\n"),
-      ).not.toContain(TOKEN);
     }
   });
 
@@ -220,11 +230,13 @@ describe("a single container on a host with no gateway", () => {
     const f = await containerFake();
     await provision(f.input, f.deps);
     const script = findScript(f, "docker-compose.dev-alice.yml");
-    expect(script).not.toContain(`cat > '${tokenFile}'`);
-    expect(script).toContain(`rm -f '${tokenFile}'`);
-    expect(
-      heredocFile(script, `${dir}/docker-compose.dev-alice.yml`),
-    ).not.toContain(GIT_TOKEN_PATH);
+    assert.ok(!script.includes(`cat > '${tokenFile}'`), script);
+    assert.ok(script.includes(`rm -f '${tokenFile}'`), script);
+    assert.ok(
+      !heredocFile(script, `${dir}/docker-compose.dev-alice.yml`).includes(
+        GIT_TOKEN_PATH,
+      ),
+    );
   });
 });
 
@@ -237,15 +249,15 @@ describe("a pod on a host with no gateway", () => {
     const script = findScript(f, "pod-selected=");
     for (const svc of ["hello", "other"]) {
       const file = `${dir}/${svc}/git-token`;
-      expect(heredocFile(script, `${file}.tmp`)).toBe(`${TOKEN}\n`);
-      expect(script).toContain(`chmod 0600 '${file}.tmp'`);
-      expect(script).toContain(`install_mv '${file}' && M=1`);
+      assert.equal(heredocFile(script, `${file}.tmp`), `${TOKEN}\n`);
+      assert.ok(script.includes(`chmod 0600 '${file}.tmp'`), script);
+      assert.ok(script.includes(`install_mv '${file}' && M=1`), script);
     }
     const compose = heredocFile(
       script,
       `${dir}/docker-compose.dev-alice.yml.tmp`,
     );
-    expect(compose).not.toContain(TOKEN);
+    assert.ok(!compose.includes(TOKEN), compose);
     const doc = yaml.parse(compose.replace(/^#.*\n/gm, "")) as {
       services: Record<string, { volumes?: string[] }>;
     };
@@ -253,7 +265,8 @@ describe("a pod on a host with no gateway", () => {
       const mounts = (svc.volumes ?? []).filter((v) =>
         v.endsWith(`:${GIT_TOKEN_PATH}:ro`),
       );
-      expect(mounts).toEqual(
+      assert.deepEqual(
+        mounts,
         ["hello", "other"].includes(name)
           ? [`${dir}/${name}/git-token:${GIT_TOKEN_PATH}:ro`]
           : [],
@@ -262,23 +275,28 @@ describe("a pod on a host with no gateway", () => {
     let rest = script;
     for (const svc of ["hello", "other"])
       rest = rest.replace(heredocFile(rest, `${dir}/${svc}/git-token.tmp`), "");
-    expect(
-      [
+    assert.ok(
+      ![
         rest,
         ...f.sshScripts.map((s) => s.script).filter((s) => s !== script),
         ...f.logs,
         JSON.stringify(f.calls),
-      ].join("\n"),
-    ).not.toContain(TOKEN);
+      ]
+        .join("\n")
+        .includes(TOKEN),
+    );
   });
 
   it("a host that names no token removes a member's token file and recreates that member", async () => {
     const f = await containerFake();
     await provisionPod(podInputFor(f), f.deps);
     const script = findScript(f, "pod-selected=");
-    expect(script).not.toContain("git-token.tmp");
-    expect(script).toContain(
-      `if [ -f '${dir}/hello/git-token' ]; then rm -f '${dir}/hello/git-token'; M=1; fi`,
+    assert.ok(!script.includes("git-token.tmp"), script);
+    assert.ok(
+      script.includes(
+        `if [ -f '${dir}/hello/git-token' ]; then rm -f '${dir}/hello/git-token'; M=1; fi`,
+      ),
+      script,
     );
   });
 });

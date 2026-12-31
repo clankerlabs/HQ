@@ -13,13 +13,14 @@
 // is for (`act`) and lives a minute (a statement five); the verifier answers `clock_skew` or `expired` with its own
 // clock. The reason a token is refused is a short word (below): it is for the log and the peer's counters, and
 // the token itself is never logged.
+import { isObject } from "@clankerlabs/common/core/values";
 import {
   base64url as toBase64url,
   randomBytes,
   unbase64,
   utf8,
 } from "../shared/encoding.ts";
-import { isObject, type JsonObject } from "../shared/json.ts";
+import { type JsonObject } from "../shared/json.ts";
 import type { Peer } from "./config.ts";
 
 /** The most a token may live, in seconds, by what it is for. */

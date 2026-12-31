@@ -1,5 +1,5 @@
-import type { HostSpec } from "../schema/host.js";
-import { machineProvider } from "../providers/machine/index.js";
+import type { HostSpec } from "../schema/host.ts";
+import { machineProvider } from "../providers/machine/index.ts";
 
 /**
  * Names and paths the host engine derives from a host spec. ONE place, so

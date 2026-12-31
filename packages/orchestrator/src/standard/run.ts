@@ -1,16 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AppDefinition, StandardDeclaration } from "../index.js";
-import type { ReplicaDeclaration } from "../replicator-config.js";
-import { loadDefinition as bundleDefinition } from "../infra/repo.js";
-import { configPath } from "../repo-files.js";
-import { checkStandard, type StandardReport } from "./check.js";
-import { hqOnlyStandard, isHq } from "./hq.js";
+import type { AppDefinition, StandardDeclaration } from "../index.ts";
+import type { ReplicaDeclaration } from "../replicator/targets.ts";
+import { loadDefinition as bundleDefinition } from "../infra/repo.ts";
+import { configPath } from "../fleet/repo-files.ts";
+import { checkStandard, type StandardReport } from "./check.ts";
+import { hqOnlyStandard, isHq } from "./hq.ts";
 import {
   loadStandard,
   standardSearchDirs,
   type LoadedStandard,
-} from "./load.js";
+} from "./load.ts";
 
 export interface StandardRunOptions {
   dir: string;

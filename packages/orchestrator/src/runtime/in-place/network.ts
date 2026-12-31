@@ -2,11 +2,11 @@ import {
   featureNames,
   readImageSources,
   sourceUrls,
-} from "../../egress/sources.js";
-import { expandEgressAllow } from "../../pod/egress.js";
-import { REDIS_IMAGE, REDIS_REST_IMAGE, S3_IMAGE } from "../../pod/build.js";
-import { registryHost } from "../../schema/safe.js";
-import type { InPlaceModel } from "./model.js";
+} from "../../egress/sources.ts";
+import { expandEgressAllow } from "../../pod/egress.ts";
+import { REDIS_IMAGE, REDIS_REST_IMAGE, S3_IMAGE } from "../../pod/build.ts";
+import { registryHost } from "../../schema/safe.ts";
+import type { InPlaceModel } from "./model.ts";
 
 /**
  * What a cloud sandbox's network has to allow for this fleet, and the credentials the platform has to

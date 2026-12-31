@@ -1,7 +1,7 @@
 import {
   ContainerConfigSchema,
   type ContainerConfigInput,
-} from "../../src/schema/container-config.js";
+} from "../../src/schema/container-config.ts";
 
 /** Normalized container config fixtures; these are not user-facing file formats. */
 export type ContainerFixture = "engineer" | "minimal";
@@ -18,7 +18,7 @@ export function containerConfigInput(
         user: "developer",
       },
       host: { ref: "./hosts/acme-direct.yml" },
-      image: { base: "ghcr.io/clankerlabs/factory-base:4" },
+      image: { base: "ghcr.io/clankerlabs/factory-base:5" },
       access: { github: { users: ["alice", "bob"] } },
       hostnames: {
         default: "{user}-{repo}.{zone}",
@@ -48,7 +48,7 @@ export function containerConfigInput(
     },
     host: { ref: "./hosts/acme-hel1.yml" },
     image: {
-      base: "ghcr.io/clankerlabs/factory-base:4",
+      base: "ghcr.io/clankerlabs/factory-base:5",
       ref: "ghcr.io/acme/acme-app:factory",
     },
     access: {

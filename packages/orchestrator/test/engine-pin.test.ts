@@ -1,14 +1,15 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { execFileSync } from "node:child_process";
-import { run, type Io } from "../src/cli.js";
+import { git, tempDir } from "@clankerlabs/common/testing";
+import { run, type Io } from "../src/cli.ts";
 import {
   checkoutRelease,
   enginePin,
   renderPinNote,
-} from "../src/engine-pin.js";
-import { UNPINNED } from "../src/init.js";
+} from "../src/replica/engine-pin.ts";
+import { UNPINNED } from "../src/init/init.ts";
 
 /**
  * The verbs that write a pipeline's engine pin (`init --profile <standard>`, `repo new`, `standard sync`,
@@ -19,21 +20,6 @@ import { UNPINNED } from "../src/init.js";
 
 const SHA = "c".repeat(40);
 let tmp: string;
-
-const git = (dir: string, ...args: string[]) =>
-  execFileSync("git", ["-C", dir, ...args], {
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      // The machine's own git settings (a signing key, a hook) are not the test's.
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_AUTHOR_NAME: "t",
-      GIT_AUTHOR_EMAIL: "t@example.com",
-      GIT_COMMITTER_NAME: "t",
-      GIT_COMMITTER_EMAIL: "t@example.com",
-    },
-  }).trim();
 
 function checkout(): string {
   const dir = path.join(tmp, "engine");
@@ -50,7 +36,7 @@ function commit(dir: string, name: string): string {
 }
 
 beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "engine-pin-")));
+  tmp = fs.realpathSync(tempDir("engine-pin-"));
 });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -62,8 +48,8 @@ describe("checkoutRelease", () => {
     const second = commit(dir, "b");
     git(dir, "tag", "-a", "v1.1.0", "-m", "release v1.1.0");
     commit(dir, "own-hq-file");
-    expect(checkoutRelease(dir)).toEqual({ ref: second, release: "v1.1.0" });
-    expect(first).not.toBe(second);
+    assert.deepEqual(checkoutRelease(dir), { ref: second, release: "v1.1.0" });
+    assert.notEqual(first, second);
   });
 
   it("skips a pre-release and a tag that is not a release", () => {
@@ -74,16 +60,16 @@ describe("checkoutRelease", () => {
     git(dir, "tag", "v2.1.0-rc.1");
     commit(dir, "c");
     git(dir, "tag", "nightly");
-    expect(checkoutRelease(dir)).toEqual({ ref: release, release: "v2.0.0" });
+    assert.deepEqual(checkoutRelease(dir), { ref: release, release: "v2.0.0" });
   });
 
   it("is undefined with no release tag, and outside a git checkout", () => {
     const dir = checkout();
     commit(dir, "a");
-    expect(checkoutRelease(dir)).toBeUndefined();
+    assert.equal(checkoutRelease(dir), undefined);
     const plain = path.join(tmp, "plain");
     fs.mkdirSync(plain);
-    expect(checkoutRelease(plain)).toBeUndefined();
+    assert.equal(checkoutRelease(plain), undefined);
   });
 });
 
@@ -94,22 +80,26 @@ describe("enginePin", () => {
     const pin = enginePin({ ref: SHA, release: "v9.9.9" }, () => {
       throw new Error("read");
     });
-    expect(pin).toEqual({ ref: SHA, release: "v9.9.9" });
-    expect(renderPinNote(pin)).toBeUndefined();
+    assert.deepEqual(pin, { ref: SHA, release: "v9.9.9" });
+    assert.equal(renderPinNote(pin), undefined);
   });
 
   it("fills the pin from the checkout, and says so in one line", () => {
     const pin = enginePin({}, () => found);
-    expect(pin).toEqual({ ...found, fromCheckout: found });
-    expect(renderPinNote(pin)).toBe(
+    assert.deepEqual(pin, { ...found, fromCheckout: found });
+    assert.equal(
+      renderPinNote(pin),
       "engine pinned to v3.2.1 (dddddddddddd), the release this checkout runs; --ref <sha> pins another",
     );
     // `--release` alone still names it.
-    expect(enginePin({ release: "later" }, () => found).release).toBe("later");
+    assert.equal(enginePin({ release: "later" }, () => found).release, "later");
   });
 
   it("leaves the pin unset when the checkout has no release", () => {
-    expect(enginePin({}, () => undefined)).toEqual({});
+    assert.deepEqual(
+      enginePin({}, () => undefined),
+      {},
+    );
   });
 });
 
@@ -118,7 +108,7 @@ it("`init --profile repo` without --ref writes the checkout's release, or the pl
   fs.mkdirSync(dir);
   const out: string[] = [];
   const io: Io = { out: (s) => out.push(s), err: () => {}, env: {} };
-  expect(
+  assert.equal(
     await run(
       [
         "init",
@@ -133,19 +123,21 @@ it("`init --profile repo` without --ref writes the checkout's release, or the pl
       ],
       io,
     ),
-  ).toBe(0);
+    0,
+  );
   const config = fs.readFileSync(
     path.join(dir, "orchestrator.config.ts"),
     "utf8",
   );
   const release = checkoutRelease();
   if (release) {
-    expect(config).toContain(
-      `engineRef: "${release.ref}", // ${release.release}`,
+    assert.ok(
+      config.includes(`engineRef: "${release.ref}", // ${release.release}`),
+      config,
     );
-    expect(out.join("\n")).toContain(`engine pinned to ${release.release}`);
+    assert.ok(out.join("\n").includes(`engine pinned to ${release.release}`));
   } else {
-    expect(config).toContain(UNPINNED);
-    expect(out.join("\n")).not.toContain("engine pinned to");
+    assert.ok(config.includes(UNPINNED), config);
+    assert.ok(!out.join("\n").includes("engine pinned to"));
   }
 });

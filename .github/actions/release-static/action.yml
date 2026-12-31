@@ -99,7 +99,7 @@ runs:
         STATIC_ENV: ${{ inputs.static-env }}
       run: |
         set -euo pipefail
-        TOOLKIT="$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy" && pwd)"
+        TOOLKIT="$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/src/deploy" && pwd)"
         run=false; environment=""
         # The toolkit's contract is built from the config's `static` block; exit 3 = the config publishes no site.
         STATIC_CONFIG="$RUNNER_TEMP/static-site.json"
@@ -144,7 +144,7 @@ runs:
           # The declared canonical URL is known now; a preview's alias needs the
           # project's name, which is an output of the stage (decided after infra).
           if [ "$have_base" = false ] && [ "$environment" != preview ]; then
-            STATIC_SITE_ENV="$environment" node "$TOOLKIT/cli.mjs" defaults "$STATIC_CONFIG" >> "$GITHUB_ENV"
+            STATIC_SITE_ENV="$environment" node "$TOOLKIT/cli.ts" defaults "$STATIC_CONFIG" >> "$GITHUB_ENV"
           fi
         fi
         {
@@ -168,10 +168,10 @@ runs:
       run: |
         set -euo pipefail
         set -euo pipefail
-        TOOLKIT="$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/deploy" && pwd)"
+        TOOLKIT="$(cd "$GITHUB_ACTION_PATH/../../../packages/orchestrator/src/deploy" && pwd)"
         if [ -z "${STATIC_SITE_BASE_URL:-}" ]; then
           # A preview applies no infrastructure, so it has no outputs file: a project named in the config needs none.
-          node "$TOOLKIT/cli.mjs" defaults "$STATIC_CONFIG" ${ORCHESTRATOR_OUTPUTS_FILE:+--outputs "$ORCHESTRATOR_OUTPUTS_FILE"} >> "$GITHUB_ENV"
+          node "$TOOLKIT/cli.ts" defaults "$STATIC_CONFIG" ${ORCHESTRATOR_OUTPUTS_FILE:+--outputs "$ORCHESTRATOR_OUTPUTS_FILE"} >> "$GITHUB_ENV"
         fi
 
     - name: Seal the static artifacts

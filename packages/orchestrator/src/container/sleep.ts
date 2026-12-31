@@ -1,18 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ActionNeededError } from "../action-needed.js";
-import {
-  openHostStack,
-  resolveSshTarget,
-  targetFromOutputs,
-} from "../host/engine.js";
-import { hostDir } from "../host/layout.js";
-import { shellQuote } from "../host/shell.js";
-import { machineProvider } from "../providers/machine/index.js";
-import type { PodSleep } from "../schema/fleet.js";
-import type { HostSpec } from "../schema/host.js";
-import type { ContainerDeps } from "./deps.js";
-import { sleepDir, type PodPaths } from "./layout.js";
+import { ActionNeededError } from "../shared/action-needed.ts";
+import { openHostStack, targetFromOutputs } from "../host/stack.ts";
+import { resolveSshTarget } from "../host/ssh-target.ts";
+import { hostDir } from "../host/layout.ts";
+import { shellQuote } from "../host/shell.ts";
+import { machineProvider } from "../providers/machine/index.ts";
+import type { PodSleep } from "../schema/fleet.ts";
+import type { HostSpec } from "../schema/host.ts";
+import type { ContainerDeps } from "./deps.ts";
+import { sleepDir, type PodPaths } from "./layout.ts";
 
 /**
  * Pods that sleep when nobody uses them (`sync.sleep`). The looking and the stopping are the host's:
@@ -26,7 +23,7 @@ import { sleepDir, type PodPaths } from "./layout.js";
  * running calls `wakeLine`.
  */
 
-const HOST_PROGRAMS = path.resolve(__dirname, "..", "..", "host");
+const HOST_PROGRAMS = path.resolve(import.meta.dirname, "..", "..", "host");
 const program = (name: string): string =>
   fs.readFileSync(path.join(HOST_PROGRAMS, name), "utf8");
 

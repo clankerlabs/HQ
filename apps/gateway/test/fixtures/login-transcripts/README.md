@@ -1,8 +1,8 @@
 # Recorded logged-out flows
 
 What the sign-in CLIs pinned in `images/features/src/` print when they are
-not signed in. The driver's matchers (`lib/login.mjs`) are tested against
-these files, and `test/fixtures/fake-login.mjs` replays them. A version bump
+not signed in. The driver's matchers (`src/workspace/agent-login.ts`) are tested against
+these files, and `test/fake-login.ts` replays them. A version bump
 re-records them: the prompts are the CLIs' own text and change between
 versions.
 
@@ -29,6 +29,6 @@ way.
 
 The Antigravity CLI (`agy`, pinned in `images/sources.json`) has no recording here yet: its
 logged-out output has not been captured on a runner. Its sign-in is `agy acp --login`, which asks for a code
-pasted back (the paste flow of `lib/login.mjs`); `test/antigravity.test.mjs` runs the harness against a
+pasted back (the paste flow of `src/workspace/agent-login.ts`); `test/antigravity.test.ts` runs the harness against a
 stand-in `agy` that says only what the protocol says, so no transcript is invented. Record it from a real
 logged-out `agy` when the pin is next moved.

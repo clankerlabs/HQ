@@ -1,14 +1,14 @@
 import type * as pulumi from "@pulumi/pulumi";
-import type { HostSpec } from "../../schema/host.js";
-import type { ProviderContext } from "../context.js";
-import { declareHetznerHost } from "./hetzner.js";
-import { HETZNER_SERVER_TYPES } from "./hetzner-sizes.js";
-import type { HostCapacity } from "./capacity.js";
+import type { HostSpec } from "../../schema/host.ts";
+import type { ProviderContext } from "../context.ts";
+import { declareHetznerHost } from "./hetzner.ts";
+import { HETZNER_SERVER_TYPES } from "./hetzner-sizes.ts";
+import type { HostCapacity } from "./capacity.ts";
 
-export type { HostCapacity, ServerSize } from "./capacity.js";
-import { AWS_SSH_USER, declareAwsHost } from "./aws.js";
-import { awsPower } from "./aws-power.js";
-import type { ServerPower } from "./power.js";
+export type { HostCapacity, ServerSize } from "./capacity.ts";
+import { AWS_SSH_USER, declareAwsHost } from "./aws.ts";
+import { awsPower } from "./aws-power.ts";
+import type { ServerPower } from "./power.ts";
 import {
   declareHandedOverHost,
   execAcquire,
@@ -16,17 +16,17 @@ import {
   execList,
   execRelease,
   execResolve,
-} from "./exec.js";
-import type { HandOver } from "./hand-over.js";
+} from "./exec.ts";
+import type { HandOver } from "./hand-over.ts";
 import {
   terraformAcquire,
   terraformDoctor,
   terraformList,
   terraformRelease,
   terraformResolve,
-} from "../terraform.js";
-import { assertRuntimeBuilt } from "../../runtime/index.js";
-import { declareExistingHost, EXISTING_HOST_BOOTSTRAP } from "./existing.js";
+} from "../terraform.ts";
+import { assertRuntimeBuilt } from "../../runtime/index.ts";
+import { declareExistingHost, EXISTING_HOST_BOOTSTRAP } from "./existing.ts";
 import {
   declareLocalHost,
   LOCAL_ADDRESS,
@@ -34,7 +34,7 @@ import {
   localCapacity,
   localHostDir,
   localUser,
-} from "./this-machine.js";
+} from "./this-machine.ts";
 
 /** The host folder on a server the engine owns. */
 const SERVER_HOST_DIR = "/opt/factory";

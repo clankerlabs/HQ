@@ -1,8 +1,8 @@
-import { defineLifecycle } from "../lifecycle/lifecycle.js";
+import { defineLifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The three things `orchestrator infra` does to a stage that is more than one call, each as ONE lifecycle.
- * `verbs.ts` (`infra diff`, `infra deploy`), `remove.ts` (`infra remove`, also the preview expiry's
+ * `commands/infra.ts` (`infra diff`, `infra deploy`), `remove.ts` (`infra remove`, also the preview expiry's
  * `--remove`) and `drift.ts` (`infra drift`) walk them with `phase()`; nothing else decides what comes
  * next. A step that only READS fires its event after the answer is known (the answer picks the event);
  * a step that CHANGES something fires its event first, so a step the lifecycle does not allow is refused

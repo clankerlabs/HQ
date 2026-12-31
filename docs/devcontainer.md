@@ -30,7 +30,7 @@ flowchart LR
 
 ```jsonc
 {
-  "image": "ghcr.io/acme/factory-base:4", // your HQ's own, with every tool in it
+  "image": "ghcr.io/acme/factory-base:5", // your HQ's own, with every tool in it
   "forwardPorts": [3000, 5432],
   "portsAttributes": {
     "3000": { "label": "web" },
@@ -67,9 +67,9 @@ flowchart LR
 ```
 
 - **The base image** is your HQ's own. A repository whose container is built `FROM` the engine's base image names
-  the registry namespace its HQ builds into (`FROM ghcr.io/acme/factory-base:4`), and
+  the registry namespace its HQ builds into (`FROM ghcr.io/acme/factory-base:5`), and
   `hq init devcontainer --image-namespace ghcr.io/acme` writes the `image` of a file that uses that image as it is
-  (`ghcr.io/acme/factory-base:4`). The project publishes no image: your HQ builds `factory-base` with its `Images`
+  (`ghcr.io/acme/factory-base:5`). The project publishes no image: your HQ builds `factory-base` with its `Images`
   workflow ([Build your images first](quickstart.md#build-your-images-first)), and without `--image-namespace` the
   command, run in your HQ, writes your HQ's own.
 - **Schema** for the block: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json`.
@@ -166,7 +166,7 @@ agents. `hq devcontainer build` adds them to the image the file describes, whate
 
 ```sh
 hq devcontainer build ../shop --host local     # a host that is this machine: the image stays here
-hq devcontainer build ../shop --from ghcr.io/acme/factory-base:4 --push   # any other host: to the registry
+hq devcontainer build ../shop --from ghcr.io/acme/factory-base:5 --push   # any other host: to the registry
 ```
 
 1. It builds the repository's own image, with the standard's own command line tool (the
@@ -178,7 +178,7 @@ hq devcontainer build ../shop --from ghcr.io/acme/factory-base:4 --push   # any 
    one, does not matter. The image's `ENV` lines hold in every shell, over ssh and in the file's commands.
 
 An image of yours that is already built `FROM` your HQ's `factory-base` needs none of this. Say so in the file, and it runs
-as it is: `"customizations": { "orchestrator": { "image": { "base": "ghcr.io/acme/factory-base:4" } } }`.
+as it is: `"customizations": { "orchestrator": { "image": { "base": "ghcr.io/acme/factory-base:5" } } }`.
 
 Any Linux image with `apt`, `apk`, `dnf`, `yum`, `zypper` or `pacman` will do: the command installs what is missing (ssh, git,
 tmux) with it, and an Alpine image also gets the C library HQ's programs are built for, beside its own. The HQ Features
@@ -206,7 +206,7 @@ jobs:
       - uses: clankerlabs/hq/.github/actions/setup-orchestrator@<40-character commit>
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env: { TOKEN: "${{ github.token }}" }
-      - run: node "$FACTORY_BIN" devcontainer build . --from ghcr.io/acme/factory-base:4 --push
+      - run: node "$FACTORY_BIN" devcontainer build . --from ghcr.io/acme/factory-base:5 --push
 ```
 
 A private image needs a read token on the host, by name: [`image.pull`](#customizationsorchestrator). The package

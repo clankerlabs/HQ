@@ -1,4 +1,7 @@
-import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
+import {
+  defineLifecycle,
+  transition,
+} from "@clankerlabs/common/core/lifecycle";
 
 /**
  * The pod as ONE lifecycle. What the host
@@ -8,7 +11,7 @@ import { defineLifecycle, transition } from "../lifecycle/lifecycle.js";
  *   a v2 record                       → `running`
  *   a v2 record marked `tearing-down` → `tearing-down` (a teardown or purge started and
  *                                        its DNS names or tailnet device are not all gone)
- *   a v1 record                       → `needs-migration`
+ *   a single container's record                       → `single-container`
  *
  * The other states exist inside one run: `provisioning` (the script holds the flock),
  * `stale` (an unattended run left a running container as it was), `purged` (a purge
@@ -26,7 +29,7 @@ export const POD_STATES = [
   "stale",
   "tearing-down",
   "purged",
-  "needs-migration",
+  "single-container",
 ] as const;
 export type PodState = (typeof POD_STATES)[number];
 
@@ -124,10 +127,10 @@ export const podLifecycle = defineLifecycle<
         purge: { to: "purged" },
       },
     },
-    "needs-migration": {
+    "single-container": {
       on: {
         // Never touched by the cron; its developer removes it by hand (teardown handles the old layout).
-        fleet_sync: { to: "needs-migration" },
+        fleet_sync: { to: "single-container" },
         teardown: { to: "absent" },
         purge: { to: "purged" },
       },
@@ -141,18 +144,20 @@ export function podStateOf(host: {
 }): PodState {
   const r = host.record;
   if (!r) return "absent";
-  if (r.v !== 2) return "needs-migration";
+  if (r.v !== 2) return "single-container";
   return r.phase === "tearing-down" ? "tearing-down" : "running";
 }
 
 /** A verb the pod's state does not allow: nothing was changed. */
 export class PodVerbRefused extends Error {
-  constructor(
-    readonly state: PodState,
-    readonly verb: PodVerb,
-    message: string,
-  ) {
+  readonly state: PodState;
+  readonly verb: PodVerb;
+
+  constructor(state: PodState, verb: PodVerb, message: string) {
     super(message);
+    this.state = state;
+    this.verb = verb;
+
     this.name = "PodVerbRefused";
   }
 }
@@ -174,8 +179,8 @@ export function refusalFor(
       return `${verb}: ${project} holds no pod record — run provision first`;
     case "tearing-down":
       return `${verb}: ${project} is half torn down (a removal did not finish: its DNS names or its tailnet device are still held) — run teardown again to finish it, then provision`;
-    case "needs-migration":
-      return `${verb}: ${project} on this host is a v1 single container, not a pod — remove it manually before a pod can be provisioned there`;
+    case "single-container":
+      return `${verb}: ${project} on this host is a single container, not a pod — remove it manually before a pod can be provisioned there`;
     default:
       return `${verb}: ${project} is ${state}; ${verb} is not allowed now`;
   }

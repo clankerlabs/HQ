@@ -1,4 +1,4 @@
-import type { HostSpec } from "../../schema/host.js";
+import type { HostSpec } from "../../schema/host.ts";
 
 /**
  * THE ACCESS SEAM: how the runner and developers reach a host and its pods.

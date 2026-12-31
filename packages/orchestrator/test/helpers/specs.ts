@@ -5,9 +5,15 @@ import {
   HostSpecSchema,
   type HostSpec,
   type HostSpecInput,
-} from "../../src/schema/host.js";
+} from "../../src/schema/host.ts";
 
-export const REPO_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
+export const REPO_ROOT = path.resolve(
+  import.meta.dirname,
+  "..",
+  "..",
+  "..",
+  "..",
+);
 
 /** The PLACEHOLDER root public key every offline test feeds the program (a real one is minted by `host up`, never committed). */
 const TEST_PUBLIC_KEY =
@@ -75,7 +81,7 @@ export function freshSpec(overrides: Partial<HostSpecInput> = {}): HostSpec {
   const raw = yaml.parse(
     fs.readFileSync(
       path.join(
-        __dirname,
+        import.meta.dirname,
         "..",
         "fixtures",
         "manifests",
@@ -87,3 +93,26 @@ export function freshSpec(overrides: Partial<HostSpecInput> = {}): HostSpec {
   );
   return HostSpecSchema.parse({ ...raw, ...overrides });
 }
+
+export const localHost = (over: Record<string, unknown> = {}) =>
+  HostSpecSchema.parse({
+    id: "local",
+    namePrefix: "local",
+    machine: { provider: "existing" },
+    runtime: "compose",
+    transport: { provider: "local" },
+    ingress: { provider: "none" },
+    access: { provider: "none" },
+    image: { namespace: "localhost/hq" },
+    secrets: { provider: "orchestrator" },
+    state: { backend: "file" },
+    ...over,
+  } as HostSpecInput);
+
+export const hostIssues = (input: Record<string, unknown>) =>
+  (HostSpecSchema.safeParse(input).error?.issues ?? []).map(
+    (i) => `${i.path.join(".")}: ${i.message}`,
+  );
+
+export const withIngress = (base: HostSpec, patch: object): HostSpec =>
+  HostSpecSchema.parse({ ...JSON.parse(JSON.stringify(base)), ...patch });

@@ -1,4 +1,4 @@
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
 
 /** What a call about a server's power is made with: the cloud's credentials as environment, and the engine's seams. */
 export interface PowerCall {

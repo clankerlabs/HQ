@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
-import { maskInCi } from "../secrets/types.js";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
+import { maskInCi } from "../secrets/types.ts";
 
 /**
  * OIDC FOR THE AWS STATE HOME. A runner that holds `id-token: write` (a GitHub

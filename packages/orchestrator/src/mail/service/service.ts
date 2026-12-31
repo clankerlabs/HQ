@@ -10,25 +10,25 @@
  *   POST /v1/send/{clientId}
  *   /v1/lists/...  a client's mailing lists (lists.ts)
  */
-import { MAIL_WIRE_VERSION } from "../contract.js";
-import type { HandlerContext } from "./context.js";
-import { formDescription, formPreflight, formSubmit } from "./forms.js";
-import { receiveMail } from "./inbound.js";
-import { KeyRing } from "./keys.js";
-import { KIT_JS } from "./kit.js";
-import { routeLists } from "./lists.js";
-import { Registry } from "./registry.js";
-import { sendMail } from "./send.js";
+import { MAIL_WIRE_VERSION } from "../contract.ts";
+import type { HandlerContext } from "./context.ts";
+import { formDescription, formPreflight, formSubmit } from "./forms.ts";
+import { receiveMail } from "./inbound.ts";
+import { KeyRing } from "./keys.ts";
+import { KIT_JS } from "./kit.ts";
+import { routeLists } from "./lists.ts";
+import { Registry } from "./registry.ts";
+import { sendMail } from "./send.ts";
 import type {
   ExecutionContextLike,
   InboundMessageLike,
   MailDeps,
   MailEnv,
-} from "./types.js";
-import { configOf, errorResponse, json, logEvent, nowOf } from "./util.js";
+} from "./types.ts";
+import { configOf, errorResponse, json, logEvent, nowOf } from "./util.ts";
 
-export { ClientObjectCore } from "./object.js";
-export type { MailDeps, MailEnv } from "./types.js";
+export { ClientObjectCore } from "./object.ts";
+export type { MailDeps, MailEnv } from "./types.ts";
 
 const FORM_PATH = /^\/v1\/forms\/([^/]{1,130})\/([^/]{1,40})$/;
 const SEND_PATH = /^\/v1\/send\/([^/]{1,130})$/;

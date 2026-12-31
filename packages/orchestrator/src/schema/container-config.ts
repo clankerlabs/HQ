@@ -1,16 +1,16 @@
 import { z } from "zod";
-import { labelsUnderZone, unresolvablePlaceholders } from "../template.js";
-import { AccessSchema } from "./access.js";
-import { memberName, POD_WORKSPACE_DIR } from "./fleet.js";
-import type { ResolvedManifest } from "./resolved.js";
+import { labelsUnderZone, unresolvablePlaceholders } from "./template.ts";
+import { AccessSchema } from "./access.ts";
+import { memberName, POD_WORKSPACE_DIR } from "./fleet.ts";
+import type { ResolvedManifest } from "./resolved.ts";
 import {
   Cache,
   CACHE_DESCRIPTION,
   cacheEnvNames,
   resolveCache,
   type CacheManager,
-} from "./cache.js";
-import { BASE_IMAGE_REF } from "../replica.js";
+} from "./cache.ts";
+import { BASE_IMAGE_REF } from "../replica/replica.ts";
 import {
   EnvName,
   HostnameTemplate,
@@ -20,7 +20,7 @@ import {
   Slug,
   UrlPath,
   Zone,
-} from "./refs.js";
+} from "./refs.ts";
 import {
   EgressAllowEntry,
   EgressDomain,
@@ -33,7 +33,7 @@ import {
   PathRegexp,
   RelativePath,
   OAuthScope,
-} from "./safe.js";
+} from "./safe.ts";
 
 /**
  * The normalized container configuration produced from a standard

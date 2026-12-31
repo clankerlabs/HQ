@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["test/*.test.mjs", "scripts/*.mjs"],
+  "entry": ["test/*.test.ts", "scripts/*.ts"],
   "project": ["src/**", "test/**", "scripts/**"],
   "ignoreDependencies": ["wrangler"]
 }

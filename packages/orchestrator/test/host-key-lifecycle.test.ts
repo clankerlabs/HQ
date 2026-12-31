@@ -1,11 +1,13 @@
-import { expectTable } from "../src/lifecycle/lifecycle-test.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { expectTable } from "@clankerlabs/common/core/lifecycle-test";
 import {
   hostKeyEffects,
   hostKeyLifecycle,
   hostKeyStateOf,
   withRekeyIntent,
-} from "../src/host/host-key-lifecycle.js";
-import { parseHostKeyLine } from "../src/host/hostkey.js";
+} from "../src/host/host-key-lifecycle.ts";
+import { parseHostKeyLine } from "../src/host/hostkey.ts";
 
 const blob = Buffer.concat([
   Buffer.from([0, 0, 0, 11]),
@@ -35,22 +37,26 @@ describe("the host key lifecycle: every (state, event) pair is decided", () => {
         rekey: record,
       },
     });
-    expect(pairs).toBe(9);
+    assert.equal(pairs, 9);
   });
 
   it("reads the state from the stored value, and the intent is a comment a reader of the line ignores", () => {
-    expect(hostKeyStateOf(undefined)).toBe("unrecorded");
-    expect(hostKeyStateOf(LINE)).toBe("pinned");
-    expect(hostKeyStateOf(`${LINE} root@box`)).toBe("pinned");
-    expect(hostKeyStateOf(withRekeyIntent(`${LINE} root@box`))).toBe(
+    assert.equal(hostKeyStateOf(undefined), "unrecorded");
+    assert.equal(hostKeyStateOf(LINE), "pinned");
+    assert.equal(hostKeyStateOf(`${LINE} root@box`), "pinned");
+    assert.equal(
+      hostKeyStateOf(withRekeyIntent(`${LINE} root@box`)),
       "rekey-pending",
     );
-    expect(withRekeyIntent(LINE)).toBe(`${LINE} rekey-pending`);
-    expect(parseHostKeyLine(withRekeyIntent(LINE))).toEqual(
+    assert.equal(withRekeyIntent(LINE), `${LINE} rekey-pending`);
+    assert.deepEqual(
+      parseHostKeyLine(withRekeyIntent(LINE)),
       parseHostKeyLine(LINE),
     );
-    expect(hostKeyStateOf("not a key line rekey-pending")).toBe("pinned");
-    expect(hostKeyEffects("pinned", "connect")).toEqual(["pin"]);
-    expect(hostKeyEffects("rekey-pending", "connect")).toEqual(["record-key"]);
+    assert.equal(hostKeyStateOf("not a key line rekey-pending"), "pinned");
+    assert.deepEqual(hostKeyEffects("pinned", "connect"), ["pin"]);
+    assert.deepEqual(hostKeyEffects("rekey-pending", "connect"), [
+      "record-key",
+    ]);
   });
 });

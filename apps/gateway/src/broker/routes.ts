@@ -19,6 +19,7 @@
 //
 // A token is handed out only for a repository on the pod's signed list, for a person GitHub knows, after the GitHub App
 // confirms that this person can push it now. One audit line for each answer.
+import { messageOf } from "@clankerlabs/common/core/values";
 import { accessStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import {
@@ -34,9 +35,9 @@ import type { PersonRow } from "../auth/people.ts";
 import { githubSettings } from "../auth/settings.ts";
 import { GUEST_SCOPE } from "../board/guests.ts";
 import { connectionsFor, waitForConnections } from "../connect/records.ts";
-import type { Env, Settings } from "../env.ts";
+import type { Env, Settings } from "../shared/env.ts";
 import { gateMode, gateRepos, isRepo } from "../shared/gate.ts";
-import { json, messageOf, text } from "../shared/http.ts";
+import { json, text } from "../shared/http.ts";
 import { AGENT_LABEL_RE, agentIdFor } from "../shared/names.ts";
 import { type PodCaller, podCaller } from "./capability.ts";
 

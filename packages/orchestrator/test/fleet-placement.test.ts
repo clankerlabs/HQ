@@ -1,23 +1,26 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import * as yaml from "yaml";
+import { tempDir } from "@clankerlabs/common/testing";
 import {
   fleetHostNames,
   fleetOneHost,
   fleetView,
   isMultiHost,
   placementFor,
-} from "../src/fleet/placement.js";
-import { parseFleetText } from "../src/fleet/read.js";
+} from "../src/fleet/placement.ts";
+import { parseFleetText } from "../src/fleet/read.ts";
 import {
   placementTeamNames,
   resolvePlacementTeams,
   type PlacementTeams,
-} from "../src/fleet/team-membership.js";
-import type { FetchLike } from "../src/providers/ingress/cloudflare-tunnel.js";
-import { formatIssues } from "../src/issues.js";
-import { FleetSchema } from "../src/schema/fleet.js";
-import { validateFleetText } from "../src/validate.js";
+} from "../src/fleet/team-membership.ts";
+import type { FetchLike } from "../src/providers/ingress/cloudflare-tunnel.ts";
+import { formatIssues } from "../src/validate/issues.ts";
+import { FleetSchema } from "../src/schema/fleet.ts";
+import { validateFleetText } from "../src/validate/validate.ts";
 
 /**
  * Several hosts under one fleet: `hosts` + `place`.
@@ -25,7 +28,7 @@ import { validateFleetText } from "../src/validate.js";
  * login wins and a rule without `users` is the default, last.
  */
 const HOST_FIXTURE = path.join(
-  __dirname,
+  import.meta.dirname,
   "fixtures",
   "manifests",
   "hosts",
@@ -53,7 +56,7 @@ place:
 ${BODY}`;
 
 function issues(text: string): string {
-  const raw = (require("yaml") as typeof import("yaml")).parse(text);
+  const raw = yaml.parse(text);
   const r = FleetSchema.safeParse(raw);
   return r.success ? "" : formatIssues(r.error.issues);
 }
@@ -66,51 +69,57 @@ function fleet(text: string) {
 
 describe("the shape of `hosts` and `place`", () => {
   it("a fleet of two hosts with a default rule is valid", () => {
-    expect(issues(MULTI)).toBe("");
-    expect(isMultiHost(fleet(MULTI))).toBe(true);
-    expect(fleetHostNames(fleet(MULTI))).toEqual(["eu", "us"]);
+    assert.equal(issues(MULTI), "");
+    assert.equal(isMultiHost(fleet(MULTI)), true);
+    assert.deepEqual(fleetHostNames(fleet(MULTI)), ["eu", "us"]);
   });
 
   it("`host` and `hosts` together, `hosts` without `place`, and `place` without `hosts` are refused", () => {
-    expect(
+    assert.ok(
       issues(
         MULTI.replace("hosts:\n", "host: ./hosts/acme-hel1.yml\nhosts:\n"),
-      ),
-    ).toContain("not both");
-    // Neither is an HQ that has no server yet (`setup fleet` writes one).
-    expect(issues(MULTI.replace(/hosts:[\s\S]*?pod:/, "pod:"))).toBe("");
-    expect(issues(MULTI.replace(/place:[\s\S]*?pod:/, "pod:"))).toContain(
-      "needs `place`",
+      ).includes("not both"),
     );
-    expect(
+    // Neither is an HQ that has no server yet (`setup fleet` writes one).
+    assert.equal(issues(MULTI.replace(/hosts:[\s\S]*?pod:/, "pod:")), "");
+    assert.ok(
+      issues(MULTI.replace(/place:[\s\S]*?pod:/, "pod:")).includes(
+        "needs `place`",
+      ),
+    );
+    assert.ok(
       issues(
         `version: 1\nhost: ./hosts/acme-hel1.yml\nplace:\n  - host: eu\n${BODY}`,
-      ),
-    ).toContain("`place` needs `hosts`");
+      ).includes("`place` needs `hosts`"),
+    );
   });
 
   it("a rule naming an unknown host, a default that is not last, a host no rule names and a fleet without `pod:` are refused", () => {
-    expect(issues(MULTI.replace("- host: us", "- host: asia"))).toContain(
-      "`asia` is not one of `hosts` (eu, us)",
+    assert.ok(
+      issues(MULTI.replace("- host: us", "- host: asia")).includes(
+        "`asia` is not one of `hosts` (eu, us)",
+      ),
     );
-    expect(
+    assert.ok(
       issues(
         MULTI.replace(
           "  - host: eu\n    users: [Alice, bob]\n  - host: us\n",
           "  - host: us\n  - host: eu\n    users: [Alice, bob]\n",
         ),
-      ),
-    ).toContain("the default for everyone not named above");
-    expect(
+      ).includes("the default for everyone not named above"),
+    );
+    assert.ok(
       issues(
         MULTI.replace(
           "  us: ./hosts/acme-hel1.yml\n",
           "  us: ./hosts/acme-hel1.yml\n  ap: ./hosts/acme-hel1.yml\n",
         ),
+      ).includes("host `ap` is named by no `place` rule"),
+    );
+    assert.ok(
+      issues(MULTI.replace("pod:\n  default: acme/web\n", "")).includes(
+        "several hosts need a `pod:` block",
       ),
-    ).toContain("host `ap` is named by no `place` rule");
-    expect(issues(MULTI.replace("pod:\n  default: acme/web\n", ""))).toContain(
-      "several hosts need a `pod:` block",
     );
   });
 });
@@ -118,36 +127,36 @@ describe("the shape of `hosts` and `place`", () => {
 describe("who is placed where", () => {
   it("the first rule that names a login wins, ignoring case, and the default takes everyone else", () => {
     const f = fleet(MULTI);
-    expect(placementFor(f, "alice")).toBe("eu");
-    expect(placementFor(f, "BOB")).toBe("eu");
-    expect(placementFor(f, "carol")).toBe("us");
+    assert.equal(placementFor(f, "alice"), "eu");
+    assert.equal(placementFor(f, "BOB"), "eu");
+    assert.equal(placementFor(f, "carol"), "us");
   });
 
   it("without a default rule an unnamed login is refused before anything is opened, naming the fix", () => {
     const f = fleet(
       MULTI.replace("  - host: us\n", "  - host: us\n    users: [dave]\n"),
     );
-    expect(placementFor(f, "dave")).toBe("us");
-    expect(() => placementFor(f, "carol")).toThrow(
-      /no `place` rule names carol.*default rule/,
-    );
+    assert.equal(placementFor(f, "dave"), "us");
+    assert.throws(() => placementFor(f, "carol"), {
+      message: /no `place` rule names carol.*default rule/,
+    });
   });
 
   it("a view is the fleet as one host sees it: that host, no `hosts`, no `place`", () => {
     const f = fleet(MULTI);
     const v = fleetView(f, placementFor(f, "carol"));
-    expect(v.host).toBe("./hosts/acme-hel1.yml");
-    expect(v.hosts).toBeUndefined();
-    expect(v.place).toBeUndefined();
-    expect(fleetView(f, "eu").host).toBe("./hosts/acme-hel1.yml");
-    expect(() => fleetView(f, "asia")).toThrow(/no host `asia`/);
-    expect(fleetOneHost(f).host).toBeUndefined();
+    assert.equal(v.host, "./hosts/acme-hel1.yml");
+    assert.equal(v.hosts, undefined);
+    assert.equal(v.place, undefined);
+    assert.equal(fleetView(f, "eu").host, "./hosts/acme-hel1.yml");
+    assert.throws(() => fleetView(f, "asia"), { message: /no host `asia`/ });
+    assert.equal(fleetOneHost(f).host, undefined);
   });
 });
 
 describe("`validate` reads every host of a multi-host fleet", () => {
   function dir(text: string): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), "multi-"));
+    const d = tempDir("multi-");
     fs.mkdirSync(path.join(d, "hosts"));
     fs.copyFileSync(HOST_FIXTURE, path.join(d, "hosts", "acme-hel1.yml"));
     return d;
@@ -160,9 +169,9 @@ describe("`validate` reads every host of a multi-host fleet", () => {
       label: "factory.yml",
       offline: true,
     });
-    expect(r.errors).toEqual([]);
-    expect(r.ok).toBe(true);
-    expect(Object.keys(r.hosts ?? {})).toEqual(["eu", "us"]);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.ok, true);
+    assert.deepEqual(Object.keys(r.hosts ?? {}), ["eu", "us"]);
   });
 
   it("a host that does not resolve fails the fleet and the line names the host", async () => {
@@ -176,14 +185,14 @@ describe("`validate` reads every host of a multi-host fleet", () => {
       label: "factory.yml",
       offline: true,
     });
-    expect(r.ok).toBe(false);
-    expect(r.errors.join("\n")).toMatch(/^host us: /m);
+    assert.equal(r.ok, false);
+    assert.match(r.errors.join("\n"), /^host us: /m);
   });
 });
 
 describe("two hosts and one wildcard zone", () => {
   const AWS = path.join(
-    __dirname,
+    import.meta.dirname,
     "..",
     "..",
     "..",
@@ -193,7 +202,7 @@ describe("two hosts and one wildcard zone", () => {
     "aws.yml",
   );
   function dirWith(zoneB: string): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), "wild-"));
+    const d = tempDir("wild-");
     fs.mkdirSync(path.join(d, "hosts"));
     const text = fs.readFileSync(AWS, "utf8");
     fs.writeFileSync(path.join(d, "hosts", "a.yml"), text);
@@ -222,9 +231,10 @@ ${BODY}`;
       label: "factory.yml",
       offline: true,
     });
-    expect(r.ok).toBe(false);
-    expect(r.errors).toHaveLength(1);
-    expect(r.errors[0]).toMatch(
+    assert.equal(r.ok, false);
+    assert.equal(r.errors.length, 1);
+    assert.match(
+      r.errors[0]!,
       /hosts a and b both name zone dev\.example\.com.*a zone of its own/,
     );
   });
@@ -235,8 +245,8 @@ ${BODY}`;
       label: "factory.yml",
       offline: true,
     });
-    expect(r.errors).toEqual([]);
-    expect(r.ok).toBe(true);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.ok, true);
   });
 });
 
@@ -295,36 +305,36 @@ ${BODY}`;
   }
 
   it("the schema accepts `team: org/slug`, and refuses a rule with `users` and `team`, or a team that is not org/slug", () => {
-    expect(issues(TEAMS)).toBe("");
-    expect(placementTeamNames(fleet(TEAMS))).toEqual([
+    assert.equal(issues(TEAMS), "");
+    assert.deepEqual(placementTeamNames(fleet(TEAMS)), [
       "acme/platform",
       "acme/product",
     ]);
-    expect(
+    assert.ok(
       issues(
         TEAMS.replace(
           "    team: acme/platform\n",
           "    team: acme/platform\n    users: [alice]\n",
         ),
-      ),
-    ).toContain("`users` or `team`, not both");
-    expect(issues(TEAMS.replace("acme/platform", "platform"))).toContain(
-      "`org/slug`",
+      ).includes("`users` or `team`, not both"),
     );
-    expect(issues(TEAMS.replace("acme/platform", "acme/"))).toContain(
-      "`org/slug`",
+    assert.ok(
+      issues(TEAMS.replace("acme/platform", "platform")).includes("`org/slug`"),
+    );
+    assert.ok(
+      issues(TEAMS.replace("acme/platform", "acme/")).includes("`org/slug`"),
     );
   });
 
   it("a team rule is not a default: a default rule before a team rule is still refused", () => {
-    expect(
+    assert.ok(
       issues(
         TEAMS.replace(
           "  - host: us\n    team: Acme/Product\n  - host: us\n",
           "  - host: us\n  - host: us\n    team: Acme/Product\n",
         ),
-      ),
-    ).toContain("the default for everyone not named above");
+      ).includes("the default for everyone not named above"),
+    );
   });
 
   it("a team rule places a member, a non-member falls to the default, ignoring case", () => {
@@ -333,9 +343,9 @@ ${BODY}`;
       "acme/platform": ["Alice"],
       "acme/product": ["bob"],
     });
-    expect(placementFor(f, "ALICE", t)).toBe("eu");
-    expect(placementFor(f, "bob", t)).toBe("us");
-    expect(placementFor(f, "carol", t)).toBe("us");
+    assert.equal(placementFor(f, "ALICE", t), "eu");
+    assert.equal(placementFor(f, "bob", t), "us");
+    assert.equal(placementFor(f, "carol", t), "us");
   });
 
   it("a login in two teams gets the first rule that matches; `users` and `team` rules are tried in file order", () => {
@@ -346,8 +356,8 @@ ${BODY}`;
       "acme/platform": ["erin", "dora"],
       "acme/product": ["erin"],
     });
-    expect(placementFor(f, "erin", t)).toBe("eu");
-    expect(placementFor(f, "dora", t)).toBe("us");
+    assert.equal(placementFor(f, "erin", t), "eu");
+    assert.equal(placementFor(f, "dora", t), "us");
     const product = fleet(
       TEAMS.replace(
         "host: eu\n    team: acme/platform",
@@ -357,35 +367,41 @@ ${BODY}`;
         "host: us\n    team: acme/platform",
       ),
     );
-    expect(placementFor(product, "erin", t)).toBe("eu");
+    assert.equal(placementFor(product, "erin", t), "eu");
   });
 
   it("a person an earlier rule names is placed without the team being read", () => {
     const f = fleet(
       TEAMS.replace("place:\n", "place:\n  - host: us\n    users: [dora]\n"),
     );
-    expect(placementFor(f, "dora")).toBe("us");
+    assert.equal(placementFor(f, "dora"), "us");
   });
 
   it("a team rule reached with no membership, or with a team the read left out, is refused naming the team and the App permission", () => {
     const f = fleet(TEAMS);
-    expect(() => placementFor(f, "alice")).toThrow(
-      /team `acme\/platform`.*not read.*"Members: read".*installed on acme/,
+    assert.throws(() => placementFor(f, "alice"), {
+      message:
+        /team `acme\/platform`.*not read.*"Members: read".*installed on acme/,
+    });
+    assert.throws(
+      () => placementFor(f, "alice", teams({ "acme/product": [] })),
+      { message: /team `acme\/platform`.*not read/ },
     );
-    expect(() =>
-      placementFor(f, "alice", teams({ "acme/product": [] })),
-    ).toThrow(/team `acme\/platform`.*not read/);
   });
 
   it("without a default rule a login in no team is refused, and the refusal names teams as a fix", () => {
     const noDefault = fleet(TEAMS.replace(/ {2}- host: us\npod:/, "pod:"));
-    expect(() =>
-      placementFor(
-        noDefault,
-        "carol",
-        teams({ "acme/platform": [], "acme/product": [] }),
-      ),
-    ).toThrow(/no `place` rule names carol.*team a rule names.*default rule/);
+    assert.throws(
+      () =>
+        placementFor(
+          noDefault,
+          "carol",
+          teams({ "acme/platform": [], "acme/product": [] }),
+        ),
+      {
+        message: /no `place` rule names carol.*team a rule names.*default rule/,
+      },
+    );
   });
 
   describe("reading the membership", () => {
@@ -400,17 +416,23 @@ ${BODY}`;
           return "tok-1";
         },
       });
-      expect([...t.keys()]).toEqual(["acme/platform", "acme/product"]);
-      expect(t.get("acme/platform")!.size).toBe(150);
-      expect(t.get("acme/platform")!.has("user149")).toBe(true);
-      expect(t.get("acme/product")!.has("bob")).toBe(true);
-      expect(gh.calls.map((c) => c.url)).toEqual([
-        "https://api.github.com/orgs/acme/teams/platform/members?per_page=100&page=1",
-        "https://api.github.com/orgs/acme/teams/platform/members?per_page=100&page=2",
-        "https://api.github.com/orgs/acme/teams/product/members?per_page=100&page=1",
-      ]);
-      expect(gh.calls.every((c) => c.auth === "Bearer tok-1")).toBe(true);
-      expect(tokens).toEqual(["acme", "acme"]);
+      assert.deepEqual([...t.keys()], ["acme/platform", "acme/product"]);
+      assert.equal(t.get("acme/platform")!.size, 150);
+      assert.equal(t.get("acme/platform")!.has("user149"), true);
+      assert.equal(t.get("acme/product")!.has("bob"), true);
+      assert.deepEqual(
+        gh.calls.map((c) => c.url),
+        [
+          "https://api.github.com/orgs/acme/teams/platform/members?per_page=100&page=1",
+          "https://api.github.com/orgs/acme/teams/platform/members?per_page=100&page=2",
+          "https://api.github.com/orgs/acme/teams/product/members?per_page=100&page=1",
+        ],
+      );
+      assert.equal(
+        gh.calls.every((c) => c.auth === "Bearer tok-1"),
+        true,
+      );
+      assert.deepEqual(tokens, ["acme", "acme"]);
     });
 
     it("a fleet whose rules name no team makes no call", async () => {
@@ -421,8 +443,8 @@ ${BODY}`;
           throw new Error("no token should be minted");
         },
       });
-      expect(t.size).toBe(0);
-      expect(gh.calls).toEqual([]);
+      assert.equal(t.size, 0);
+      assert.deepEqual(gh.calls, []);
     });
 
     it("a team GitHub answers 403 or 404 for is refused naming the team and the missing App permission", async () => {
@@ -431,49 +453,52 @@ ${BODY}`;
           { "acme/product": ["bob"] },
           { "acme/platform": code },
         );
-        await expect(
+        await assert.rejects(
           resolvePlacementTeams(fleet(TEAMS), {
             fetch: gh.fetch,
             orgToken: async () => "tok",
           }),
-        ).rejects.toThrow(
-          new RegExp(
-            `team \`acme/platform\` could not be read \\(GitHub answered ${code}.*"Members: read".*installed on acme`,
-          ),
+          {
+            message: new RegExp(
+              `team \`acme/platform\` could not be read \\(GitHub answered ${code}.*"Members: read".*installed on acme`,
+            ),
+          },
         );
       }
     });
 
     it("a network failure or a token the App cannot mint is refused naming the team", async () => {
       const down = fakeGithub({}, { "acme/platform": 0 });
-      await expect(
+      await assert.rejects(
         resolvePlacementTeams(fleet(TEAMS), {
           fetch: down.fetch,
           orgToken: async () => "tok",
         }),
-      ).rejects.toThrow(
-        /team `acme\/platform` could not be read \(connect ETIMEDOUT\)/,
+        {
+          message:
+            /team `acme\/platform` could not be read \(connect ETIMEDOUT\)/,
+        },
       );
-      await expect(
+      await assert.rejects(
         resolvePlacementTeams(fleet(TEAMS), {
           fetch: fakeGithub({}).fetch,
           orgToken: async () => {
             throw new Error("GitHub /orgs/acme/installation answered 404");
           },
         }),
-      ).rejects.toThrow(
-        /team `acme\/platform`.*answered 404.*"Members: read"/s,
+        { message: /team `acme\/platform`.*answered 404.*"Members: read"/s },
       );
     });
 
     it("every unreadable team is named, not only the first", async () => {
       const gh = fakeGithub({}, { "acme/platform": 404, "acme/product": 403 });
-      await expect(
+      await assert.rejects(
         resolvePlacementTeams(fleet(TEAMS), {
           fetch: gh.fetch,
           orgToken: async () => "tok",
         }),
-      ).rejects.toThrow(/acme\/platform.*\n.*acme\/product/s);
+        { message: /acme\/platform.*\n.*acme\/product/s },
+      );
     });
   });
 });

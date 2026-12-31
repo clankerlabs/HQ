@@ -4,15 +4,19 @@
 // (`container/org-token.ts`: `members: read`, minted per organisation, never
 // stored). `placementFor` then stays synchronous: it only looks the login up.
 
-import type { OrgTokenSource } from "../container/org-token.js";
-import { orgAppSecretNames, orgTokenSource } from "../container/org-token.js";
-import type { HostEngineDeps } from "../host/engine.js";
-import { openState, secretsProvider } from "../host/engine.js";
-import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.js";
-import type { HostRefResolvers } from "../hostref.js";
-import type { Fleet } from "../schema/fleet.js";
-import { resolveFleetHost } from "./read.js";
-import { fleetHostNames, fleetView } from "./placement.js";
+import {
+  type OrgTokenSource,
+  orgAppSecretNames,
+  orgTokenSource,
+} from "../container/org-token.ts";
+import type { HostEngineDeps } from "../host/deps.ts";
+import { openState } from "../host/state.ts";
+import { secretsProvider } from "../host/secrets.ts";
+import type { FetchLike } from "../providers/ingress/cloudflare-tunnel.ts";
+import type { HostRefResolvers } from "./host-ref.ts";
+import type { Fleet } from "../schema/fleet.ts";
+import { resolveFleetHost } from "./read.ts";
+import { fleetHostNames, fleetView } from "./placement.ts";
 
 const GITHUB_API = "https://api.github.com";
 const PER_PAGE = 100;

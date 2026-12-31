@@ -1,21 +1,25 @@
-import { brokenInfra } from "./helpers/fake-infra.js";
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "yaml";
-import { assertStateOutlivesRun, stateFor } from "../src/infra/state.js";
-import { hostDown, hostUp, openState } from "../src/host/engine.js";
+import { tempDir } from "@clankerlabs/common/testing";
+import { brokenInfra } from "./helpers/fake-infra.ts";
+import { assertStateOutlivesRun, stateFor } from "../src/infra/state.ts";
+import { hostDown } from "../src/host/down.ts";
+import { hostUp } from "../src/host/up.ts";
+import { openState } from "../src/host/state.ts";
 import {
   assumeRoleWithWebIdentity,
   clearOidcSessions,
   oidcSession,
   runnerIdentityToken,
   stsEndpoint,
-} from "../src/providers/state/aws-oidc.js";
-import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.js";
-import { run } from "../src/cli.js";
-import { fakeFetch, type Route } from "./helpers/fake-fetch.js";
-import { freshSpec, REPO_ROOT } from "./helpers/specs.js";
+} from "../src/providers/state/aws-oidc.ts";
+import { HostSpecSchema, type HostSpecInput } from "../src/schema/host.ts";
+import { run } from "../src/cli.ts";
+import { fakeFetch, type Route } from "./helpers/fake-fetch.ts";
+import { freshSpec, REPO_ROOT } from "./helpers/specs.ts";
 
 /**
  * `state.oidc` — the AWS state home opened with a role the runner
@@ -81,15 +85,13 @@ describe("state.oidc: the schema", () => {
 
   it("accepts a role on the aws home, defaults the audience, and keeps every other spec as it was", () => {
     const spec = HostSpecSchema.parse(awsInput());
-    expect(spec.state.oidc).toEqual({
+    assert.deepEqual(spec.state.oidc, {
       roleArn: ROLE,
       audience: "sts.amazonaws.com",
     });
     // No `oidc` key appears on a spec that did not write one.
-    expect(freshSpec().state).not.toHaveProperty("oidc");
-    expect(HostSpecSchema.parse(awsInput(null)).state).not.toHaveProperty(
-      "oidc",
-    );
+    assert.ok(!("oidc" in freshSpec().state));
+    assert.ok(!("oidc" in HostSpecSchema.parse(awsInput(null)).state));
   });
 
   it("refuses it on any home but aws", () => {
@@ -99,15 +101,19 @@ describe("state.oidc: the schema", () => {
       accountId: "1234567890abcdef1234567890abcdef",
       oidc: { roleArn: ROLE },
     } as never;
-    expect(messages(cloudflare).join("\n")).toContain(
-      "`state.oidc` assumes an AWS role: it belongs to `state.backend: s3`",
+    assert.ok(
+      messages(cloudflare)
+        .join("\n")
+        .includes(
+          "`state.oidc` assumes an AWS role: it belongs to `state.backend: s3`",
+        ),
     );
     const local = awsInput();
     local.state = {
       backend: "file",
       oidc: { roleArn: ROLE },
     } as never;
-    expect(messages(local).join("\n")).toContain("belongs to");
+    assert.ok(messages(local).join("\n").includes("belongs to"));
   });
 
   it("refuses something that is not a role ARN, an unknown key, and a stored key beside the role", () => {
@@ -116,10 +122,10 @@ describe("state.oidc: the schema", () => {
       "arn:aws:iam::123456789012:user/x",
       "orchestrator-state",
     ])
-      expect(messages(awsInput({ roleArn })).join("\n")).toContain(
-        "an IAM role ARN",
+      assert.ok(
+        messages(awsInput({ roleArn })).join("\n").includes("an IAM role ARN"),
       );
-    expect(messages(awsInput({ roleArn: ROLE, secret: "x" })).length).toBe(1);
+    assert.equal(messages(awsInput({ roleArn: ROLE, secret: "x" })).length, 1);
 
     const keyed = awsInput(
       { roleArn: ROLE },
@@ -145,8 +151,8 @@ describe("state.oidc: the schema", () => {
         },
       },
     );
-    expect(messages(keyed).join("\n")).toContain(
-      "drop `machine.aws.credentialsFrom`",
+    assert.ok(
+      messages(keyed).join("\n").includes("drop `machine.aws.credentialsFrom`"),
     );
   });
 });
@@ -159,61 +165,72 @@ describe("the runner's identity token", () => {
       f.fetch,
       "sts.amazonaws.com",
     );
-    expect(token).toBe("jwt.header.payload.signature");
-    expect(f.calls).toHaveLength(1);
-    expect(f.calls[0]!.url).toBe(
+    assert.equal(token, "jwt.header.payload.signature");
+    assert.equal(f.calls.length, 1);
+    assert.equal(
+      f.calls[0]!.url,
       "https://token.actions.test/id?api=1&audience=sts.amazonaws.com",
     );
-    expect(f.calls[0]!.headers.authorization).toBe("Bearer runner-bearer");
+    assert.equal(f.calls[0]!.headers.authorization, "Bearer runner-bearer");
   });
 
   it("any other runner: the token file the AWS tooling names", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oidc-"));
+    const dir = tempDir("oidc-");
     const file = path.join(dir, "token");
     fs.writeFileSync(file, "projected.jwt\n");
     const f = fakeFetch([]);
-    await expect(
-      runnerIdentityToken({ AWS_WEB_IDENTITY_TOKEN_FILE: file }, f.fetch, "x"),
-    ).resolves.toBe("projected.jwt");
-    expect(f.calls).toEqual([]);
+    assert.equal(
+      await runnerIdentityToken(
+        { AWS_WEB_IDENTITY_TOKEN_FILE: file },
+        f.fetch,
+        "x",
+      ),
+      "projected.jwt",
+    );
+    assert.deepEqual(f.calls, []);
     fs.writeFileSync(file, "\n");
-    await expect(
+    await assert.rejects(
       runnerIdentityToken({ AWS_WEB_IDENTITY_TOKEN_FILE: file }, f.fetch, "x"),
-    ).rejects.toThrow(/is empty/);
-    await expect(
+      { message: /is empty/ },
+    );
+    await assert.rejects(
       runnerIdentityToken(
         { AWS_WEB_IDENTITY_TOKEN_FILE: path.join(dir, "missing") },
         f.fetch,
         "x",
       ),
-    ).rejects.toThrow(/cannot be read/);
+      { message: /cannot be read/ },
+    );
   });
 
   it("no token source names the permission that gives one; a refusal or a bad answer is an error", async () => {
-    await expect(
-      runnerIdentityToken({}, fakeFetch([]).fetch, "x"),
-    ).rejects.toThrow(/id-token: write/);
-    await expect(
+    await assert.rejects(runnerIdentityToken({}, fakeFetch([]).fetch, "x"), {
+      message: /id-token: write/,
+    });
+    await assert.rejects(
       runnerIdentityToken(
         GITHUB_ENV,
         fakeFetch([() => ({ status: 403, body: {} })]).fetch,
         "x",
       ),
-    ).rejects.toThrow(/HTTP 403/);
-    await expect(
+      { message: /HTTP 403/ },
+    );
+    await assert.rejects(
       runnerIdentityToken(
         GITHUB_ENV,
         fakeFetch([() => ({ body: "<html>" })]).fetch,
         "x",
       ),
-    ).rejects.toThrow(/not JSON/);
-    await expect(
+      { message: /not JSON/ },
+    );
+    await assert.rejects(
       runnerIdentityToken(
         GITHUB_ENV,
         fakeFetch([() => ({ body: {} })]).fetch,
         "x",
       ),
-    ).rejects.toThrow(/no token/);
+      { message: /no token/ },
+    );
   });
 });
 
@@ -233,43 +250,47 @@ describe("the token service", () => {
       fetch: f.fetch,
       env: {},
     });
-    expect(f.calls).toHaveLength(1);
+    assert.equal(f.calls.length, 1);
     const call = f.calls[0]!;
-    expect(call.url).toBe("https://sts.eu-west-1.amazonaws.com/");
-    expect(call.method).toBe("POST");
-    expect(call.headers.authorization).toBeUndefined();
+    assert.equal(call.url, "https://sts.eu-west-1.amazonaws.com/");
+    assert.equal(call.method, "POST");
+    assert.equal(call.headers.authorization, undefined);
     const form = new URLSearchParams(call.body);
-    expect(Object.fromEntries(form)).toEqual({
+    assert.deepEqual(Object.fromEntries(form), {
       Action: "AssumeRoleWithWebIdentity",
       Version: "2011-06-15",
       RoleArn: ROLE,
       RoleSessionName: "orchestrator-acme",
       WebIdentityToken: "the-jwt",
     });
-    expect(got.credentials).toEqual({
+    assert.deepEqual(got.credentials, {
       AWS_ACCESS_KEY_ID: "ASIAEXAMPLEKEY12345",
       AWS_SECRET_ACCESS_KEY: "secret-access-key-VALUE",
       AWS_SESSION_TOKEN: "session-token-VALUE",
     });
-    expect(got.expiresAt).toBe(4102444800 * 1000);
+    assert.equal(got.expiresAt, 4102444800 * 1000);
   });
 
   it("goes to the role's partition, or to a stated endpoint (a mock, a private endpoint)", () => {
-    expect(stsEndpoint(ROLE, "cn-north-1", {})).toBe(
+    assert.equal(
+      stsEndpoint(ROLE, "cn-north-1", {}),
       "https://sts.cn-north-1.amazonaws.com/",
     );
-    expect(
+    assert.equal(
       stsEndpoint("arn:aws-cn:iam::123456789012:role/r", "cn-north-1", {}),
-    ).toBe("https://sts.cn-north-1.amazonaws.com.cn/");
-    expect(
+      "https://sts.cn-north-1.amazonaws.com.cn/",
+    );
+    assert.equal(
       stsEndpoint(ROLE, "eu-west-1", {
         AWS_ENDPOINT_URL: "https://mock.test",
         AWS_ENDPOINT_URL_STS: "https://sts.mock.test",
       }),
-    ).toBe("https://sts.mock.test");
-    expect(
+      "https://sts.mock.test",
+    );
+    assert.equal(
       stsEndpoint(ROLE, "eu-west-1", { AWS_ENDPOINT_URL: "https://mock.test" }),
-    ).toBe("https://mock.test");
+      "https://mock.test",
+    );
   });
 
   it("a refusal names the role, the audience and the trust policy, and never the token", async () => {
@@ -291,11 +312,11 @@ describe("the token service", () => {
       fetch: f.fetch,
       env: {},
     }).catch((e: Error) => e);
-    expect(String(err)).toContain("HTTP 403, AccessDenied");
-    expect(String(err)).toContain(ROLE);
-    expect(String(err)).toContain("trust policy");
-    expect(String(err)).not.toContain("SECRET-JWT");
-    await expect(
+    assert.ok(String(err).includes("HTTP 403, AccessDenied"));
+    assert.ok(String(err).includes(ROLE));
+    assert.ok(String(err).includes("trust policy"));
+    assert.ok(!String(err).includes("SECRET-JWT"));
+    await assert.rejects(
       assumeRoleWithWebIdentity({
         settings,
         region: "eu-west-1",
@@ -303,7 +324,8 @@ describe("the token service", () => {
         fetch: fakeFetch([() => ({ body: {} })]).fetch,
         env: {},
       }),
-    ).rejects.toThrow(/held no credentials/);
+      { message: /held no credentials/ },
+    );
   });
 
   it("a session is kept for the process and renewed before it ends", async () => {
@@ -324,14 +346,16 @@ describe("the token service", () => {
     };
     await oidcSession({ ...o, now: () => 1_000_000_000 });
     await oidcSession({ ...o, now: () => 1_500_000_000 });
-    expect(
-      f.calls.filter((c) => c.url.startsWith("https://sts.")),
-    ).toHaveLength(1);
+    assert.equal(
+      f.calls.filter((c) => c.url.startsWith("https://sts.")).length,
+      1,
+    );
     // Four minutes before the end is inside the renewal margin.
     await oidcSession({ ...o, now: () => 2_000_000_000 - 4 * 60 * 1000 });
-    expect(
-      f.calls.filter((c) => c.url.startsWith("https://sts.")),
-    ).toHaveLength(2);
+    assert.equal(
+      f.calls.filter((c) => c.url.startsWith("https://sts.")).length,
+      2,
+    );
   });
 });
 
@@ -340,12 +364,12 @@ describe("the aws state home with a role", () => {
 
   it("hands the binary the session triple and the region, only once the role has been assumed", async () => {
     const state = stateFor(spec, GITHUB_ENV);
-    expect(state.backendUrl).toBe("s3://acme-state?region=eu-west-1");
-    expect(() => state.env()).toThrow(/has not been assumed yet/);
+    assert.equal(state.backendUrl, "s3://acme-state?region=eu-west-1");
+    assert.throws(() => state.env(), { message: /has not been assumed yet/ });
 
     const f = fakeFetch([idToken, sts()]);
     await state.prepare!({ fetch: f.fetch });
-    expect(state.env()).toEqual({
+    assert.deepEqual(state.env(), {
       AWS_REGION: "eu-west-1",
       AWS_DEFAULT_REGION: "eu-west-1",
       AWS_ACCESS_KEY_ID: "ASIAEXAMPLEKEY12345",
@@ -353,21 +377,23 @@ describe("the aws state home with a role", () => {
       AWS_SESSION_TOKEN: "session-token-VALUE",
     });
     // The role's session is named for the host unless the spec says otherwise.
-    expect(
+    assert.equal(
       new URLSearchParams(f.calls.at(-1)!.body).get("RoleSessionName"),
-    ).toBe(`orchestrator-${spec.id}`);
-    expect(state.describe()).toContain(ROLE);
+      `orchestrator-${spec.id}`,
+    );
+    assert.ok(state.describe().includes(ROLE));
   });
 
   it("openState is the one door: it awaits the setup, then the same backend answers", async () => {
     const f = fakeFetch([idToken, sts()]);
     const state = await openState(spec, { env: GITHUB_ENV, fetch: f.fetch });
-    expect(state.env().AWS_SESSION_TOKEN).toBe("session-token-VALUE");
+    assert.equal(state.env().AWS_SESSION_TOKEN, "session-token-VALUE");
     // A second open in the same process reuses the session: no second swap.
     await openState(spec, { env: GITHUB_ENV, fetch: f.fetch });
-    expect(
-      f.calls.filter((c) => c.url.startsWith("https://sts.")),
-    ).toHaveLength(1);
+    assert.equal(
+      f.calls.filter((c) => c.url.startsWith("https://sts.")).length,
+      1,
+    );
   });
 
   it("host up refuses a local state on a GitHub-hosted runner, where it would be created empty and thrown away", async () => {
@@ -376,23 +402,24 @@ describe("the aws state home with a role", () => {
     } as never);
     const deps = (env: NodeJS.ProcessEnv) =>
       ({ env, fetch: fakeFetch([]).fetch }) as never;
-    await expect(
-      hostUp(local, deps({ GITHUB_ACTIONS: "true" })),
-    ).rejects.toThrow(/keeps its state on one machine.*GitHub-hosted runner/);
+    await assert.rejects(hostUp(local, deps({ GITHUB_ACTIONS: "true" })), {
+      message: /keeps its state on one machine.*GitHub-hosted runner/,
+    });
     // Reading and planning in one job is not refused, nor is a self-hosted runner.
-    await expect(
-      openState(local, {
+    assert.notEqual(
+      await openState(local, {
         env: { GITHUB_ACTIONS: "true" },
         fetch: fakeFetch([]).fetch,
       }),
-    ).resolves.toBeDefined();
+      undefined,
+    );
     // Past the refusal the run opens its stack; a seam that stops there keeps the test off the network.
     const selfHosted = {
       env: {
         GITHUB_ACTIONS: "true",
         RUNNER_ENVIRONMENT: "self-hosted",
         // The folder home is made on the way in: one of the test's own, not the user's.
-        XDG_DATA_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "state-oidc-")),
+        XDG_DATA_HOME: tempDir("state-oidc-"),
       },
       fetch: fakeFetch([]).fetch,
       automation: {
@@ -401,8 +428,9 @@ describe("the aws state home with a role", () => {
         },
       },
     } as never;
-    await expect(hostUp(local, selfHosted)).rejects.not.toThrow(
-      /GitHub-hosted runner/,
+    await assert.rejects(
+      hostUp(local, selfHosted),
+      (e: Error) => !/GitHub-hosted runner/.test(e.message),
     );
   });
 
@@ -455,34 +483,37 @@ describe("the aws state home with a role", () => {
       }) as never;
     let tmp: string;
     beforeEach(() => {
-      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ephemeral-"));
+      tmp = tempDir("ephemeral-");
     });
     afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
     it("a file state on a hosted runner is refused, and the refusal names the ephemeral state", async () => {
-      await expect(
+      await assert.rejects(
         hostUp(withBackend("file"), stopAtStack(hostedEnv(tmp))),
-      ).rejects.toThrow(/GitHub-hosted runner.*backend: ephemeral/);
+        { message: /GitHub-hosted runner.*backend: ephemeral/ },
+      );
     });
 
     it("an ephemeral state is armed first, for the default life, and the run goes on to its stack", async () => {
       scripts.length = 0;
-      await expect(
+      await assert.rejects(
         hostUp(withBackend("ephemeral"), stopAtStack(hostedEnv(tmp))),
-      ).rejects.toThrow("stack opened");
-      expect(scripts).toHaveLength(1);
-      expect(scripts[0]).toContain("+ 14400 ))");
-      expect(scripts[0]).toContain("setsid sh -c");
+        { message: /stack opened/ },
+      );
+      assert.equal(scripts.length, 1);
+      assert.ok(scripts[0]?.includes("+ 14400 ))"));
+      assert.ok(scripts[0]?.includes("setsid sh -c"));
     });
 
     it("--ttl is the life it is armed for", async () => {
       scripts.length = 0;
-      await expect(
+      await assert.rejects(
         hostUp(withBackend("ephemeral"), stopAtStack(hostedEnv(tmp)), {
           ttlSeconds: 7200,
         }),
-      ).rejects.toThrow("stack opened");
-      expect(scripts[0]).toContain("+ 7200 ))");
+        { message: /stack opened/ },
+      );
+      assert.ok(scripts[0]?.includes("+ 7200 ))"));
     });
 
     it("a host not asked to be ephemeral is armed with nothing", async () => {
@@ -492,26 +523,26 @@ describe("the aws state home with a role", () => {
         GITHUB_ACTIONS: "",
         RUNNER_ENVIRONMENT: "",
       };
-      await expect(hostUp(machine, stopAtStack(env))).rejects.toThrow(
-        "stack opened",
-      );
-      expect(scripts).toEqual([]);
+      await assert.rejects(hostUp(machine, stopAtStack(env)), {
+        message: /stack opened/,
+      });
+      assert.deepEqual(scripts, []);
     });
 
     it("a host refused for its state is armed with nothing: the refusal comes first", async () => {
       scripts.length = 0;
-      await expect(
-        hostUp(machine, stopAtStack(hostedEnv(tmp))),
-      ).rejects.toThrow(/GitHub-hosted runner/);
-      expect(scripts).toEqual([]);
+      await assert.rejects(hostUp(machine, stopAtStack(hostedEnv(tmp))), {
+        message: /GitHub-hosted runner/,
+      });
+      assert.deepEqual(scripts, []);
     });
 
     it("an ephemeral state is never asked about by the check itself", () => {
-      expect(() =>
+      assert.doesNotThrow(() =>
         assertStateOutlivesRun(withBackend("ephemeral"), {
           GITHUB_ACTIONS: "true",
         }),
-      ).not.toThrow();
+      );
     });
 
     it("the command line has no flag that throws a state away", async () => {
@@ -525,8 +556,8 @@ describe("the aws state home with a role", () => {
         ["host", "up", "--host", "local", "--ephemeral"],
         io as never,
       );
-      expect(code).toBe(2);
-      expect(err.join("\n")).toMatch(/--ephemeral/);
+      assert.equal(code, 2);
+      assert.match(err.join("\n"), /--ephemeral/);
     });
   });
 
@@ -535,7 +566,7 @@ describe("the aws state home with a role", () => {
     let specFile: string;
     let ephemeralFile: string;
     beforeEach(() => {
-      tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ttl-"));
+      tmp = tempDir("ttl-");
       specFile = path.join(tmp, "docker.yml");
       fs.copyFileSync(
         path.join(REPO_ROOT, "examples/.hq/hosts/docker.yml"),
@@ -562,8 +593,8 @@ describe("the aws state home with a role", () => {
 
     it("--ttl on a host whose state is not ephemeral is refused: a host with no end of its own has no life to set", async () => {
       const r = await cli(["host", "up", "--host", specFile, "--ttl", "2h"]);
-      expect(r.code).toBe(2);
-      expect(r.err).toMatch(/--ttl.*backend: ephemeral/);
+      assert.equal(r.code, 2);
+      assert.match(r.err, /--ttl.*backend: ephemeral/);
     });
 
     it("a --ttl that is not a duration, or is over seven days, is refused before anything is read", async () => {
@@ -576,8 +607,8 @@ describe("the aws state home with a role", () => {
           "--ttl",
           ttl,
         ]);
-        expect(r.code).not.toBe(0);
-        expect(r.err).toMatch(/--ttl/);
+        assert.notEqual(r.code, 0);
+        assert.match(r.err, /--ttl/);
       }
     });
 
@@ -590,7 +621,7 @@ describe("the aws state home with a role", () => {
         "--ttl",
         "1h",
       ]);
-      expect(r.code).toBe(2);
+      assert.equal(r.code, 2);
     });
 
     it("host down on a hosted runner is refused for a file state, and for an ephemeral one it goes on", async () => {
@@ -617,10 +648,12 @@ describe("the aws state home with a role", () => {
           },
         },
       } as never;
-      await expect(hostDown(spec, deps)).rejects.toThrow(
-        /GitHub-hosted runner.*backend: ephemeral/,
-      );
-      await expect(hostDown(ephemeral, deps)).rejects.toThrow("stack opened");
+      await assert.rejects(hostDown(spec, deps), {
+        message: /GitHub-hosted runner.*backend: ephemeral/,
+      });
+      await assert.rejects(hostDown(ephemeral, deps), {
+        message: /stack opened/,
+      });
     });
   });
 
@@ -633,18 +666,18 @@ describe("the aws state home with a role", () => {
       fetch: fakeFetch([]).fetch,
     } as never;
     const reason = /keeps its state on one machine.*GitHub-hosted runner/;
-    await expect(hostDown(local, hosted)).rejects.toThrow(reason);
+    await assert.rejects(hostDown(local, hosted), { message: reason });
   });
 
   it("a spec without a role is exactly what it was: the region alone, no setup, nothing fetched", async () => {
     const plain = HostSpecSchema.parse(awsInput(null));
     const f = fakeFetch([]);
     const state = await openState(plain, { env: {}, fetch: f.fetch });
-    expect(state.env()).toEqual({
+    assert.deepEqual(state.env(), {
       AWS_REGION: "eu-west-1",
       AWS_DEFAULT_REGION: "eu-west-1",
     });
-    expect(f.calls).toEqual([]);
+    assert.deepEqual(f.calls, []);
   });
 
   it("its credentials reach the program's one child environment and agree with the host's own AWS calls", async () => {
@@ -669,16 +702,16 @@ describe("the aws state home with a role", () => {
       ),
     );
     const { programEnv, splitProgramEnv } = await import(
-      "../src/providers/program-env.js"
+      "../src/providers/program-env.ts"
     );
     const state = await openState(aws, {
       env: GITHUB_ENV,
       fetch: fakeFetch([idToken, sts()]).fetch,
     });
     const split = splitProgramEnv(aws.id, programEnv(aws, {}), state.env());
-    expect(split.envVars.AWS_SESSION_TOKEN).toBe("session-token-VALUE");
-    expect(split.envVars.AWS_REGION).toBe("eu-west-1");
-    expect(split.secrets).toEqual({});
+    assert.equal(split.envVars.AWS_SESSION_TOKEN, "session-token-VALUE");
+    assert.equal(split.envVars.AWS_REGION, "eu-west-1");
+    assert.deepEqual(split.secrets, {});
   });
 });
 
@@ -695,9 +728,7 @@ describe("`orchestrator validate` accepts an OIDC host", () => {
       ],
       { out: (s) => out.push(s), err: (s) => out.push(s), env: {} },
     );
-    expect({ code, out: out.join("\n") }).toEqual({
-      code: 0,
-      out: expect.stringContaining("OK"),
-    });
+    assert.equal(code, 0);
+    assert.ok(out.join("\n").includes("OK"), out.join("\n"));
   });
 });

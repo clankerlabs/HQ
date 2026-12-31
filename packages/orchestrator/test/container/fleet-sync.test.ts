@@ -1,25 +1,28 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
-import { SIGNED_DIGEST } from "../helpers/signed-images.js";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { tempDir, assertParts } from "@clankerlabs/common/testing";
+import { SIGNED_DIGEST } from "../helpers/signed-images.ts";
 import {
   discoverScript,
   fleetSync,
   FleetSyncError,
   parseDiscovery,
-} from "../../src/container/fleet-sync.js";
-import { loadContainerInput } from "../../src/container/input.js";
-import { loadHostSpec } from "../../src/host/engine.js";
-import { isPodInput, provision } from "../../src/container/lifecycle.js";
-import { resolvedManifestText } from "../../src/schema/resolved.js";
+} from "../../src/container/fleet-sync.ts";
+import { loadContainerInput } from "../../src/container/load-input.ts";
+import { loadHostSpec } from "../../src/host/spec-file.ts";
+import { isPodInput } from "../../src/container/container-input.ts";
+import { provision } from "../../src/container/single-container.ts";
+import { resolvedManifestText } from "../../src/schema/resolved.ts";
 import {
   containerFake,
   findScript,
   heredocFile,
   stripPodGuard,
   FIXTURES,
-} from "./helpers.js";
+} from "./helpers.ts";
 
 /**
  * `fleet sync` converges a host from the fleet file. A fleet of two
@@ -39,7 +42,7 @@ const SHA_API = "b2".repeat(20);
 /** A dev-container file that resolves for the acme host (users list: no org PAT needed). */
 function devcontainer(name: string, port: number): string {
   return JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:4",
+    image: "ghcr.io/clankerlabs/factory-base:5",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: "web" } },
@@ -64,7 +67,7 @@ function devcontainer(name: string, port: number): string {
 }
 
 function fleetDir(text: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-sync-"));
+  const dir = tempDir("fleet-sync-");
   fs.mkdirSync(path.join(dir, "hosts"));
   fs.copyFileSync(
     path.join(FIXTURES, "hosts", "acme-hel1.yml"),
@@ -115,9 +118,9 @@ describe("discovery", () => {
       runtime: "compose",
       transport: { provider: "ssh" },
     } as never);
-    expect(script).toContain("container.json");
-    expect(script).not.toContain("manifest.json");
-    expect(script).not.toContain("FACTORY_USER=");
+    assert.ok(script.includes("container.json"), script);
+    assert.ok(!script.includes("manifest.json"), script);
+    assert.ok(!script.includes("FACTORY_USER="), script);
     const out = parseDiscovery(
       [
         JSON.stringify({
@@ -140,13 +143,13 @@ describe("discovery", () => {
         "not json",
       ].join("\n"),
     );
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({
+    assert.equal(out.length, 1);
+    assertParts(out[0], {
       project: "dev-alice",
       user: "alice",
       repoUrl: "https://github.com/acme/web",
     });
-    expect(out[0]!.record.source).toBe("fleet");
+    assert.equal(out[0]!.record.source, "fleet");
   });
 });
 
@@ -158,7 +161,7 @@ describe("fleet sync", () => {
       ...JSON.parse(
         resolvedManifestText(
           (
-            await import("./helpers.js").then((h) =>
+            await import("./helpers.ts").then((h) =>
               h.loadInput("engineer", "carol"),
             )
           ).manifest,
@@ -212,18 +215,21 @@ describe("fleet sync", () => {
       hostManifests: { "dev-carol": departed },
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome, i.detail])).toEqual([
-      ["dev-alice", "converged", SHA_WEB],
-      ["dev-carol", "torn-down", "volumes removed"],
-      ["dev-bob", "converged", SHA_API],
-    ]);
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome, i.detail]),
+      [
+        ["dev-alice", "converged", SHA_WEB],
+        ["dev-carol", "torn-down", "volumes removed"],
+        ["dev-bob", "converged", SHA_API],
+      ],
+    );
     // alice's container was re-provisioned from acme/web AT SHA_WEB: the
     // record on the host says so, and the file was read at that sha.
     const script = findScript(f, "docker-compose.dev-alice.yml");
     const record = JSON.parse(
       heredocFile(script, "/opt/factory/containers/dev-alice/container.json"),
     );
-    expect(record).toMatchObject({
+    assertParts(record, {
       v: 1,
       project: "dev-alice",
       user: "alice",
@@ -239,20 +245,22 @@ describe("fleet sync", () => {
         devcontainerPath: ".devcontainer/devcontainer.json",
       },
     });
-    expect(
+    assert.equal(
       f.calls.some(
         (c) =>
           c.url ===
           `https://api.github.com/repos/acme/web/contents/.devcontainer/devcontainer.json?ref=${SHA_WEB}`,
       ),
-    ).toBe(true);
+      true,
+    );
     // carol's departed container came down with -v (its own policy).
     const down = f.sshScripts.find((s) =>
       s.script.includes("down --remove-orphans -v"),
     );
-    expect(down?.script).toContain("dev-carol");
-    expect(r.summary).toContain(
-      "| `dev-alice` | alice | acme/web | converged |",
+    assert.ok(down?.script?.includes("dev-carol"), down?.script);
+    assert.ok(
+      r.summary.includes("| `dev-alice` | alice | acme/web | converged |"),
+      r.summary,
     );
   });
 
@@ -275,16 +283,16 @@ describe("fleet sync", () => {
       ],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items).toEqual([
-      expect.objectContaining({
-        project: "dev-mallory",
-        user: "mallory",
-        outcome: "skipped-unauthorised",
-      }),
-    ]);
-    expect(
+    assert.equal(r.items.length, 1);
+    assertParts(r.items[0]!, {
+      project: "dev-mallory",
+      user: "mallory",
+      outcome: "skipped-unauthorised",
+    });
+    assert.equal(
       f.sshScripts.some((s) => s.script.includes("down --remove-orphans")),
-    ).toBe(false);
+      false,
+    );
 
     const g = await containerFake({
       github: GITHUB,
@@ -303,7 +311,8 @@ describe("fleet sync", () => {
         },
       ],
     });
-    await expect(fleetSync({ fleetPath: file }, g.deps)).rejects.toThrow(
+    await assert.rejects(
+      fleetSync({ fleetPath: file }, g.deps),
       FleetSyncError,
     );
   });
@@ -339,11 +348,17 @@ describe("fleet sync", () => {
       ],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["legacy-thing", "skipped-unmanaged"],
-      ["dev-bob", "skipped-unmanaged"],
-    ]);
-    expect(f.sshScripts.some((s) => s.script.includes("compose"))).toBe(false);
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [
+        ["legacy-thing", "skipped-unmanaged"],
+        ["dev-bob", "skipped-unmanaged"],
+      ],
+    );
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("compose")),
+      false,
+    );
   });
 });
 
@@ -385,24 +400,31 @@ describe("fleet sync: one broken repo does not block the others", () => {
         },
       ],
     });
-    await expect(fleetSync({ fleetPath: file }, f.deps)).rejects.toThrow(
+    await assert.rejects(
+      fleetSync({ fleetPath: file }, f.deps),
       FleetSyncError,
     );
     try {
       await fleetSync({ fleetPath: file }, f.deps);
     } catch (e) {
       const items = (e as FleetSyncError).result.items;
-      expect(items.map((i) => [i.project, i.outcome])).toEqual([
-        ["dev-alice", "failed"],
-        ["dev-bob", "converged"],
-      ]);
-      expect(items[0]!.detail).toContain(
-        "no `.devcontainer/devcontainer.json` at ref `main`",
+      assert.deepEqual(
+        items.map((i) => [i.project, i.outcome]),
+        [
+          ["dev-alice", "failed"],
+          ["dev-bob", "converged"],
+        ],
+      );
+      assert.ok(
+        items[0]!.detail.includes(
+          "no `.devcontainer/devcontainer.json` at ref `main`",
+        ),
       );
     }
-    expect(
+    assert.equal(
       f.logs.some((l) => l.includes("::warning::fleet repo acme/web@")),
-    ).toBe(true);
+      true,
+    );
   });
 });
 
@@ -427,9 +449,9 @@ describe("container verbs against a fleet file (--repo fleet.yml --entry owner/n
       entry: "acme/web",
       user: "alice",
     });
-    expect(ok.ok).toBe(true);
+    assert.equal(ok.ok, true);
     if (!ok.ok || isPodInput(ok.input)) return;
-    expect(ok.input.fleet).toEqual({
+    assert.deepEqual(ok.input.fleet, {
       path: file,
       slug: "acme/web",
       url: "https://github.com/acme/web",
@@ -438,25 +460,28 @@ describe("container verbs against a fleet file (--repo fleet.yml --entry owner/n
       devcontainerPath: ".devcontainer/devcontainer.json",
       allow: { computed: true },
     });
-    expect(ok.input.manifest.repo.name).toBe("web");
-    expect(ok.input.spec.id).toBe("acme-hel1");
+    assert.equal(ok.input.manifest.repo.name, "web");
+    assert.equal(ok.input.spec.id, "acme-hel1");
     const gh = f.calls.filter((c) =>
       c.url.startsWith("https://api.github.com/"),
     );
-    expect(gh.map((c) => c.url)).toEqual([
-      "https://api.github.com/repos/acme/web/commits/main",
-      `https://api.github.com/repos/acme/web/contents/.devcontainer/devcontainer.json?ref=${SHA_WEB}`,
-    ]);
+    assert.deepEqual(
+      gh.map((c) => c.url),
+      [
+        "https://api.github.com/repos/acme/web/commits/main",
+        `https://api.github.com/repos/acme/web/contents/.devcontainer/devcontainer.json?ref=${SHA_WEB}`,
+      ],
+    );
 
     const missing = await loadContainerInput({
       ...base,
       manifestPath: file,
       user: "alice",
     });
-    expect(missing.ok).toBe(false);
+    assert.equal(missing.ok, false);
     if (!missing.ok)
-      expect(missing.errors[0]).toContain(
-        "name the entry to provision with --entry",
+      assert.ok(
+        missing.errors[0]?.includes("name the entry to provision with --entry"),
       );
     const unknown = await loadContainerInput({
       ...base,
@@ -464,15 +489,17 @@ describe("container verbs against a fleet file (--repo fleet.yml --entry owner/n
       entry: "acme/nope",
       user: "alice",
     });
-    expect(unknown.ok).toBe(false);
+    assert.equal(unknown.ok, false);
     if (!unknown.ok)
-      expect(unknown.errors[0]).toContain(
-        "lists no entry for acme/nope (entries: acme/web, acme/api)",
+      assert.ok(
+        unknown.errors[0]?.includes(
+          "lists no entry for acme/nope (entries: acme/web, acme/api)",
+        ),
       );
     const devcontainer = await loadContainerInput({
       ...base,
       manifestPath: path.join(
-        __dirname,
+        import.meta.dirname,
         "..",
         "fixtures",
         "devcontainer",
@@ -481,10 +508,10 @@ describe("container verbs against a fleet file (--repo fleet.yml --entry owner/n
       entry: "acme/web",
       user: "alice",
     });
-    expect(devcontainer.ok).toBe(false);
+    assert.equal(devcontainer.ok, false);
     if (!devcontainer.ok)
-      expect(devcontainer.errors[0]).toContain(
-        "is not a `version: 1` fleet file",
+      assert.ok(
+        devcontainer.errors[0]?.includes("is not a `version: 1` fleet file"),
       );
   });
 
@@ -520,24 +547,33 @@ describe("container verbs against a fleet file (--repo fleet.yml --entry owner/n
       entry: "acme/web",
       user: "alice",
     });
-    expect(loaded.ok).toBe(true);
+    assert.equal(loaded.ok, true);
     if (!loaded.ok || isPodInput(loaded.input)) return;
     const r = await provision(loaded.input, f.deps);
-    expect(r.env.file.find((e) => e.name === "SANDBOX_TEMPLATE")).toMatchObject(
+    assertParts(
+      r.env.file.find((e) => e.name === "SANDBOX_TEMPLATE"),
       { source: "computed", value: "tpl-123" },
     );
     // The script ran from a scratch tree that mirrors the repo, not from the fleet's directory.
     const run = f.computedRuns.find((c) => c.script === "scripts/e2b.sh");
-    expect(run?.cwd).toMatch(/factory-computed-/);
-    expect(
-      fs.readFileSync(path.join(run!.cwd, "scripts", "e2b.sh"), "utf8"),
-    ).toContain("example-sandbox");
+    assert.match(run!.cwd!, /factory-computed-/);
+    assert.ok(
+      fs
+        .readFileSync(path.join(run!.cwd, "scripts", "e2b.sh"), "utf8")
+        .includes("example-sandbox"),
+    );
     const script = findScript(f, "docker-compose.dev-alice.yml");
-    expect(script).toContain("one domain per developer");
-    expect(script).toContain(`[ "$have" != 'https://github.com/acme/web' ]`);
-    expect(
-      heredocFile(script, "/opt/factory/containers/dev-alice/container.json"),
-    ).toContain('"source": "fleet"');
+    assert.ok(script.includes("one domain per developer"), script);
+    assert.ok(
+      script.includes(`[ "$have" != 'https://github.com/acme/web' ]`),
+      script,
+    );
+    assert.ok(
+      heredocFile(
+        script,
+        "/opt/factory/containers/dev-alice/container.json",
+      ).includes('"source": "fleet"'),
+    );
   });
 });
 
@@ -643,7 +679,7 @@ function scriptsFor(
 }
 
 describe("fleet sync on a POD fleet: the pod is the unit", () => {
-  it("routes on the record's v: a v2 pod is CONVERGED (one provision at the fleet's shas: every member, the workspace, the selection); a v1 container is `needs-migration` and NO script touches it", async () => {
+  it("routes on the record's v: a v2 pod is CONVERGED (one provision at the fleet's shas: every member, the workspace, the selection); a single container is `single-container` and NO script touches it", async () => {
     const file = fleetDir(POD_FLEET);
     const f = await containerFake({
       github: POD_GITHUB,
@@ -672,20 +708,24 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
       frontDoor: 2201,
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.user, i.outcome])).toEqual([
-      ["dev-alice", "alice", "converged"],
-      ["dev-bob", "bob", "needs-migration"],
-    ]);
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.user, i.outcome]),
+      [
+        ["dev-alice", "alice", "converged"],
+        ["dev-bob", "bob", "single-container"],
+      ],
+    );
 
     // alice: ONE pod provision — both members at the fleet's shas, the
     // workspace, the selection (pod.default; the record's `selected` is
     // still a member).
     const alice = r.items[0]!;
-    expect(alice.repo).toBe("acme/web, acme/api");
-    expect(alice.detail).toBe(
+    assert.equal(alice.repo, "acme/web, acme/api");
+    assert.equal(
+      alice.detail,
       `selected acme/web; members web@${SHA_WEB.slice(0, 7)}, api@${SHA_API.slice(0, 7)}`,
     );
-    expect(alice.pod).toEqual({
+    assert.deepEqual(alice.pod, {
       members: [
         {
           kind: "container",
@@ -714,9 +754,9 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
     const provisions = f.sshScripts.filter((s) =>
       s.script.includes("pod-selected="),
     );
-    expect(provisions).toHaveLength(1);
+    assert.equal(provisions.length, 1);
     const script = provisions[0]!.script;
-    expect(script).toContain("docker-compose.dev-alice.yml");
+    assert.ok(script.includes("docker-compose.dev-alice.yml"), script);
     const record = JSON.parse(
       heredocFile(
         script,
@@ -726,40 +766,53 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
       v: number;
       repos: { kind: string; slug: string; fleet: { sha: string } }[];
     };
-    expect(record.v).toBe(2);
-    expect(record.repos.map((m) => [m.kind, m.slug, m.fleet.sha])).toEqual([
-      ["container", "acme/web", SHA_WEB],
-      ["container", "acme/api", SHA_API],
-      ["workspace", "acme/notes", SHA_NOTES],
-    ]);
+    assert.equal(record.v, 2);
+    assert.deepEqual(
+      record.repos.map((m) => [m.kind, m.slug, m.fleet.sha]),
+      [
+        ["container", "acme/web", SHA_WEB],
+        ["container", "acme/api", SHA_API],
+        ["workspace", "acme/notes", SHA_NOTES],
+      ],
+    );
     // The files were read AT the fleet's shas; the workspace cost one call.
     for (const url of [
       `https://api.github.com/repos/acme/web/contents/.devcontainer/devcontainer.json?ref=${SHA_WEB}`,
       `https://api.github.com/repos/acme/api/contents/.devcontainer/devcontainer.json?ref=${SHA_API}`,
       "https://api.github.com/repos/acme/notes/commits/main",
     ])
-      expect(f.calls.some((c) => c.url === url)).toBe(true);
-    expect(
+      assert.equal(
+        f.calls.some((c) => c.url === url),
+        true,
+      );
+    assert.equal(
       f.calls.some((c) => c.url.includes("/repos/acme/notes/contents/")),
-    ).toBe(false);
+      false,
+    );
 
-    // bob: a v1 record under a pod fleet is REPORTED, never touched — no
+    // bob: a single container's record under a pod fleet is REPORTED, never touched — no
     // down, no up, no cp, no volume, nothing under his project at all.
     const bob = r.items[1]!;
-    expect(bob.detail).toContain("v1 single container (acme/web)");
-    expect(bob.detail).toContain("removes it manually");
-    expect(scriptsFor(f, "dev-bob")).toEqual([]);
+    assert.ok(bob.detail.includes("single container (acme/web)"), bob.detail);
+    assert.ok(bob.detail.includes("removes it manually"), bob.detail);
+    assert.deepEqual(scriptsFor(f, "dev-bob"), []);
 
     // The summary: one pod row with the members column and the selection;
-    // the workspace is a (workspace) line; the v1 row says needs-migration.
-    expect(r.summary).toContain(
-      "| Pod | Developer | Repo | Members | Selected | Outcome | Detail |",
+    // the workspace is a (workspace) line; the v1 row says single-container.
+    assert.ok(
+      r.summary.includes(
+        "| Pod | Developer | Repo | Members | Selected | Outcome | Detail |",
+      ),
+      r.summary,
     );
-    expect(r.summary).toContain(
-      `| \`dev-alice\` | alice | acme/web, acme/api | \`web:2201@${SHA_WEB.slice(0, 7)}\`<br>\`api:2202@${SHA_API.slice(0, 7)}\`<br>\`notes\` (workspace)@${SHA_NOTES.slice(0, 7)} | \`acme/web\` | converged |`,
+    assert.ok(
+      r.summary.includes(
+        `| \`dev-alice\` | alice | acme/web, acme/api | \`web:2201@${SHA_WEB.slice(0, 7)}\`<br>\`api:2202@${SHA_API.slice(0, 7)}\`<br>\`notes\` (workspace)@${SHA_NOTES.slice(0, 7)} | \`acme/web\` | converged |`,
+      ),
+      r.summary,
     );
-    expect(r.summary).toContain("| `dev-bob` | bob | ");
-    expect(r.summary).toContain("| needs-migration |");
+    assert.ok(r.summary.includes("| `dev-bob` | bob | "), r.summary);
+    assert.ok(r.summary.includes("| single-container |"), r.summary);
   });
 
   it("a repo ADDED to the fleet becomes a member of every existing pod; a REMOVED member is absent from the rendered compose (--remove-orphans), its files go, its volumes stay unless its recorded policy said preserveVolumes: false; a departed selection is a ::warning:: with the host's fallback", async () => {
@@ -806,10 +859,13 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
       frontDoor: 2201,
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-alice", "converged"],
-      ["dev-bob", "converged"],
-    ]);
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [
+        ["dev-alice", "converged"],
+        ["dev-bob", "converged"],
+      ],
+    );
     for (const user of ["alice", "bob"]) {
       const script = findScript(f, `docker-compose.dev-${user}.yml`);
       const compose = heredocFile(
@@ -817,66 +873,84 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
         `/opt/factory/containers/dev-${user}/docker-compose.dev-${user}.yml.tmp`,
       );
       // The added repo is a member of BOTH pods; the departed one is in neither.
-      expect(compose).toMatch(/^ {2}api:$/m);
-      expect(compose).toMatch(/^ {2}web:$/m);
-      expect(compose).not.toMatch(/^ {2}(gone|stale):$/m);
+      assert.match(compose, /^ {2}api:$/m);
+      assert.match(compose, /^ {2}web:$/m);
+      assert.doesNotMatch(compose, /^ {2}(gone|stale):$/m);
       // UNATTENDED: pull, then up without recreating any running container.
-      expect(script).toContain("up -d --no-recreate --remove-orphans");
-      expect(script).not.toContain("--pull always");
-      expect(script).not.toContain("--force-recreate");
-      expect(script).not.toMatch(/down.*(-v|--volumes)/);
+      assert.ok(
+        script.includes("up -d --no-recreate --remove-orphans"),
+        script,
+      );
+      assert.ok(!script.includes("--pull always"), script);
+      assert.ok(!script.includes("--force-recreate"), script);
+      assert.doesNotMatch(script, /down.*(-v|--volumes)/);
     }
     // alice's departed `gone` had opted out: its keys are removed by name
     // and its files go; bob's `stale` keeps every volume.
     const [aliceGone] = scriptsFor(f, "departed member gone");
-    expect(aliceGone).toBeDefined();
-    expect(aliceGone).toContain("flock -w 600 9");
-    expect(aliceGone).toContain(
-      "for k in repo-data postgres-data ssh-keys docker-data redis-data s3-data; do",
+    assert.notEqual(aliceGone, undefined);
+    assert.ok(aliceGone?.includes("flock -w 600 9"), aliceGone);
+    assert.ok(
+      aliceGone?.includes(
+        "for k in repo-data postgres-data ssh-keys docker-data redis-data s3-data; do",
+      ),
+      aliceGone,
     );
-    expect(aliceGone).toContain(`docker volume rm 'dev-alice_gone-'"$k"`);
-    expect(aliceGone).toContain(
-      "rm -rf '/opt/factory/containers/dev-alice/gone'",
+    assert.ok(
+      aliceGone?.includes(`docker volume rm 'dev-alice_gone-'"$k"`),
+      aliceGone,
     );
-    expect(aliceGone).toContain(
-      "rm -f '/opt/factory/containers/dev-alice/routes/gone.yml'",
+    assert.ok(
+      aliceGone?.includes("rm -rf '/opt/factory/containers/dev-alice/gone'"),
+      aliceGone,
     );
-    expect(aliceGone).not.toMatch(/\bdown\b/);
+    assert.ok(
+      aliceGone?.includes(
+        "rm -f '/opt/factory/containers/dev-alice/routes/gone.yml'",
+      ),
+      aliceGone,
+    );
+    assert.doesNotMatch(aliceGone!, /\bdown\b/);
     const [bobStale] = scriptsFor(f, "departed member stale");
-    expect(bobStale).toBeDefined();
+    assert.notEqual(bobStale, undefined);
     // (the host-side sweep after it names no volume of a member that stays)
-    expect(
-      bobStale!.split("# members the pod no longer holds")[0],
-    ).not.toContain("docker volume rm");
-    expect(bobStale).toContain(
-      "rm -rf '/opt/factory/containers/dev-bob/stale'",
+    assert.ok(
+      !bobStale!
+        .split("# members the pod no longer holds")[0]
+        ?.includes("docker volume rm"),
+    );
+    assert.ok(
+      bobStale?.includes("rm -rf '/opt/factory/containers/dev-bob/stale'"),
+      bobStale,
     );
     // Nothing anywhere removes a KEPT member's volume.
     for (const s of f.sshScripts.map((s) => s.script)) {
-      expect(s).not.toContain("dev-bob_stale-");
-      expect(s).not.toContain("dev-alice_web-");
-      expect(s).not.toContain("dev-bob_web-");
+      assert.ok(!s.includes("dev-bob_stale-"), s);
+      assert.ok(!s.includes("dev-alice_web-"), s);
+      assert.ok(!s.includes("dev-bob_web-"), s);
     }
     // gone's exclusive name was pruned from DNS; the apex stayed.
     const deleted = f.calls
       .filter((c) => c.method === "DELETE")
       .map((c) => c.url);
-    expect(deleted).toEqual([
+    assert.deepEqual(deleted, [
       "https://api.cloudflare.com/client/v4/zones/zone-1/dns_records/gone-rec",
     ]);
     // alice's selection was `gone`: the host fell back (pod.default) and the
     // sync says so — as a ::warning:: line and in the row.
     const alice = r.items[0]!;
-    expect(alice.pod?.selected).toBe("acme/web");
-    expect(alice.pod?.warnings).toEqual([
+    assert.equal(alice.pod?.selected, "acme/web");
+    assert.deepEqual(alice.pod?.warnings, [
       "pod dev-alice: the selected member acme/gone is no longer in alice's pod — the host selected acme/web",
     ]);
-    expect(alice.detail).toContain("departed acme/gone");
-    expect(f.logs).toContain(
-      "::warning::pod dev-alice: the selected member acme/gone is no longer in alice's pod — the host selected acme/web",
+    assert.ok(alice.detail.includes("departed acme/gone"), alice.detail);
+    assert.ok(
+      f.logs.includes(
+        "::warning::pod dev-alice: the selected member acme/gone is no longer in alice's pod — the host selected acme/web",
+      ),
     );
-    expect(r.items[1]!.pod?.warnings).toEqual([]);
-    expect(r.summary).toContain("the host selected acme/web");
+    assert.deepEqual(r.items[1]!.pod?.warnings, []);
+    assert.ok(r.summary.includes("the host selected acme/web"), r.summary);
   });
 
   it("ONE provision per pod under one flock, UNATTENDED: no running container is ever recreated — EXECUTED under a stateful docker stub: a moved sha changes nothing, changed member files or a moved image leave the container running and report it `pod-stale=`, a stopped or added member still starts, an added workspace is cloned through a running member", async () => {
@@ -893,31 +967,43 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
     });
     await fleetSync({ fleetPath: file }, f.deps);
     const script = findScript(f, "docker-compose.dev-alice.yml");
-    expect(script.match(/flock -w 600 9/g)).toHaveLength(1);
+    assert.equal(script.match(/flock -w 600 9/g)?.length, 1);
     // The sha is recorded, never a reason to recreate (recreating would restart a
     // developer's container mid-session on every push to the tracked branch).
-    expect(script).not.toContain("old_sha");
-    expect(script).not.toContain("--force-recreate");
-    expect(script).not.toContain("--pull always");
-    expect(script).toContain(
-      `docker compose -p 'dev-alice' -f '/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml' pull --quiet`,
+    assert.ok(!script.includes("old_sha"), script);
+    assert.ok(!script.includes("--force-recreate"), script);
+    assert.ok(!script.includes("--pull always"), script);
+    assert.ok(
+      script.includes(
+        `docker compose -p 'dev-alice' -f '/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml' pull --quiet`,
+      ),
+      script,
     );
-    expect(script).toContain(
-      `docker compose -p 'dev-alice' -f '/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml' up -d --no-recreate --remove-orphans`,
+    assert.ok(
+      script.includes(
+        `docker compose -p 'dev-alice' -f '/opt/factory/containers/dev-alice/docker-compose.dev-alice.yml' up -d --no-recreate --remove-orphans`,
+      ),
+      script,
     );
     // net and every member are probed against the image the pull left.
-    expect(script).toContain(
-      `image_moved 'dev-alice-net-1' 'ghcr.io/clankerlabs/factory-base:4@${SIGNED_DIGEST}' && stale_add 'net' image`,
+    assert.ok(
+      script.includes(
+        `image_moved 'dev-alice-net-1' 'ghcr.io/clankerlabs/factory-base:5@${SIGNED_DIGEST}' && stale_add 'net' image`,
+      ),
+      script,
     );
-    expect(script).toContain(
-      `image_moved 'dev-alice-web-1' 'ghcr.io/clankerlabs/factory-base:4@${SIGNED_DIGEST}' && stale_add 'web' image`,
+    assert.ok(
+      script.includes(
+        `image_moved 'dev-alice-web-1' 'ghcr.io/clankerlabs/factory-base:5@${SIGNED_DIGEST}' && stale_add 'web' image`,
+      ),
+      script,
     );
 
     // EXECUTED, not read: the gate (cmp, the container ids, the image ids)
     // under a stateful `docker` stub — `container inspect` answers from a
     // state dir the stub's own `compose up` fills; IMAGE_ID is what `image
     // inspect` answers (a moved float), containers always run `img-0`.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pod-gate-"));
+    const dir = tempDir("pod-gate-");
     const root = path.join(dir, "opt");
     const state = path.join(dir, "docker-state");
     fs.mkdirSync(path.join(root, "factory", "dynamic"), { recursive: true });
@@ -991,24 +1077,24 @@ exit 0
     );
     // 1. a fresh host: one plain up creates everything; nothing is stale.
     const first = run();
-    expect(first.ups).toEqual([
+    assert.deepEqual(first.ups, [
       `compose -p dev-alice -f ${root}/factory/containers/dev-alice/docker-compose.dev-alice.yml up -d --no-recreate --remove-orphans`,
     ]);
-    expect(first.stale).toBeUndefined();
+    assert.equal(first.stale, undefined);
     const ids = first.ids;
     // 2. the same fleet again: identical staged bytes → nothing stale, the same containers.
     const again = run();
-    expect(again.stale).toBeUndefined();
-    expect(again.ids).toEqual(ids);
+    assert.equal(again.stale, undefined);
+    assert.deepEqual(again.ids, ids);
     // 3. web's sha moved in the LIVE record → NOT a change: nothing stale, nothing restarted.
     const rec = JSON.parse(fs.readFileSync(live, "utf8"));
     rec.repos.find((m: { service: string }) => m.service === "web").fleet.sha =
       "9".repeat(40);
     fs.writeFileSync(live, JSON.stringify(rec, null, 2) + "\n");
     const moved = run();
-    expect(moved.stale).toBeUndefined();
-    expect(moved.stdout).not.toContain("stale");
-    expect(moved.ids).toEqual(ids);
+    assert.equal(moved.stale, undefined);
+    assert.ok(!moved.stdout.includes("stale"), moved.stdout);
+    assert.deepEqual(moved.ids, ids);
     // 4. web's live manifest differs from the fleet's → installed in place for
     //    the next boot, the container LEFT RUNNING, reported stale (files).
     const webManifest = path.join(
@@ -1021,19 +1107,22 @@ exit 0
     );
     fs.writeFileSync(webManifest, "{}\n");
     const changed = run();
-    expect(changed.stale).toBe("web:files");
-    expect(changed.stdout).toContain(
-      "stale (not restarted — the developer's provision applies it): web:files",
+    assert.equal(changed.stale, "web:files");
+    assert.ok(
+      changed.stdout.includes(
+        "stale (not restarted — the developer's provision applies it): web:files",
+      ),
+      changed.stdout,
     );
-    expect(changed.ids).toEqual(ids);
-    expect(fs.readFileSync(webManifest, "utf8")).not.toBe("{}\n");
+    assert.deepEqual(changed.ids, ids);
+    assert.notEqual(fs.readFileSync(webManifest, "utf8"), "{}\n");
     // 5. the pull moved the image every container runs (a release moved the
     //    float): every container is reported, none restarted; a member whose
     //    files changed too carries both reasons.
     fs.writeFileSync(webManifest, "{}\n");
     const release = run({ IMAGE_ID: "img-1" });
-    expect(release.stale).toBe("web:files,image net:image api:image");
-    expect(release.ids).toEqual(ids);
+    assert.equal(release.stale, "web:files,image net:image api:image");
+    assert.deepEqual(release.ids, ids);
     // 5b. the COMPOSE file alone differs from the fleet's (a mount, a sidecar,
     //     an image ref): installed for the next boot, every RUNNING container
     //     reported `compose`, none restarted, so the sync never says
@@ -1047,17 +1136,18 @@ exit 0
     );
     fs.writeFileSync(composeFile, "name: dev-alice\nservices: {}\n");
     const mounts = run();
-    expect(mounts.stale).toBe("net:compose web:compose api:compose");
-    expect(mounts.ids).toEqual(ids);
-    expect(fs.readFileSync(composeFile, "utf8")).not.toBe(
+    assert.equal(mounts.stale, "net:compose web:compose api:compose");
+    assert.deepEqual(mounts.ids, ids);
+    assert.notEqual(
+      fs.readFileSync(composeFile, "utf8"),
       "name: dev-alice\nservices: {}\n",
     );
     // 6. a member's container is gone (stopped and removed by hand): the plain
     //    up creates it — that is a start, not a restart of anything running.
     fs.rmSync(path.join(state, "c", "dev-alice-api-1"));
     const restarted = run();
-    expect(restarted.stale).toBeUndefined();
-    expect(restarted.ids.api).toBe("id-api\n");
+    assert.equal(restarted.stale, undefined);
+    assert.equal(restarted.ids.api, "id-api\n");
     // 7. a workspace ADDED to the fleet (the live record lacks `notes`): no
     //    member is touched; clone_workspaces runs through ONE running member
     //    so the clone appears on the shared volume.
@@ -1067,27 +1157,38 @@ exit 0
     );
     fs.writeFileSync(live, JSON.stringify(rec3, null, 2) + "\n");
     const added = run();
-    expect(added.stale).toBeUndefined();
-    expect(added.stdout).toContain(
-      "workspace set changed: the clones are synced after up",
+    assert.equal(added.stale, undefined);
+    assert.ok(
+      added.stdout.includes(
+        "workspace set changed: the clones are synced after up",
+      ),
+      added.stdout,
     );
-    expect(added.stdout).toContain(
-      "workspaces: synced through dev-alice-web-1",
+    assert.ok(
+      added.stdout.includes("workspaces: synced through dev-alice-web-1"),
+      added.stdout,
     );
     const argv = fs.readFileSync(path.join(state, "argv.log"), "utf8");
-    expect(
+    assert.deepEqual(
       argv.split("\n").filter((l) => l.includes("clone_workspaces")),
-    ).toEqual([
-      `exec dev-alice-web-1 bash -c FACTORY_ENTRYPOINT_SOURCED=1 . ${root}/factory/entrypoint.sh; factory_read_config; ensure_repo_user; write_git_credentials; clone_workspaces; setup_workspaces_root`,
-    ]);
+      [
+        `exec dev-alice-web-1 bash -c FACTORY_ENTRYPOINT_SOURCED=1 . ${root}/factory/entrypoint.sh; factory_read_config; ensure_repo_user; write_git_credentials; clone_workspaces; setup_workspaces_root`,
+      ],
+    );
     // (the path is the test's rewrite of /opt/factory; the real exec sources /opt/factory/entrypoint.sh inside the member)
-    expect(script).toContain(
-      "bash -c 'FACTORY_ENTRYPOINT_SOURCED=1 . /opt/factory/entrypoint.sh; factory_read_config; ensure_repo_user; write_git_credentials; clone_workspaces; setup_workspaces_root'",
+    assert.ok(
+      script.includes(
+        "bash -c 'FACTORY_ENTRYPOINT_SOURCED=1 . /opt/factory/entrypoint.sh; factory_read_config; ensure_repo_user; write_git_credentials; clone_workspaces; setup_workspaces_root'",
+      ),
+      script,
     );
     // 8. unchanged again: no sync, nothing stale.
     const settled = run();
-    expect(settled.stale).toBeUndefined();
-    expect(settled.stdout).not.toContain("workspace set changed");
+    assert.equal(settled.stale, undefined);
+    assert.ok(
+      !settled.stdout.includes("workspace set changed"),
+      settled.stdout,
+    );
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -1106,25 +1207,31 @@ exit 0
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
     const row = r.items.find((i) => i.project === "dev-alice")!;
-    expect(row.outcome).toBe("stale");
-    expect(row.detail).toContain(
-      "pod dev-alice: not restarted — web (files, image), net (image); alice's own `provision` applies it",
+    assert.equal(row.outcome, "stale");
+    assert.ok(
+      row.detail.includes(
+        "pod dev-alice: not restarted — web (files, image), net (image); alice's own `provision` applies it",
+      ),
+      row.detail,
     );
-    expect(row.pod?.warnings).toEqual([
+    assert.deepEqual(row.pod?.warnings, [
       "pod dev-alice: not restarted — web (files, image), net (image); alice's own `provision` applies it",
     ]);
-    expect(f.logs).toContain(
-      "::warning::pod dev-alice: not restarted — web (files, image), net (image); alice's own `provision` applies it",
+    assert.ok(
+      f.logs.includes(
+        "::warning::pod dev-alice: not restarted — web (files, image), net (image); alice's own `provision` applies it",
+      ),
     );
-    expect(r.summary).toContain("| stale |");
+    assert.ok(r.summary.includes("| stale |"), r.summary);
     // fleet-sync's provision script is the UNATTENDED one (lifecycle.test.ts pins a developer's own as the attended one).
-    expect(
+    assert.equal(
       f.sshScripts.some(
         (s) =>
           s.script.includes("pod-selected=") &&
           s.script.includes("--no-recreate"),
       ),
-    ).toBe(true);
+      true,
+    );
   });
 
   it("a WORKSPACE entry whose ref does not resolve is warned about like an invalid container entry (it routes on the read's status, not its kind) and the pod is `failed`, nothing converged", async () => {
@@ -1143,17 +1250,20 @@ exit 0
         ]),
       ],
     });
-    await expect(fleetSync({ fleetPath: file }, f.deps)).rejects.toThrow(
+    await assert.rejects(
+      fleetSync({ fleetPath: file }, f.deps),
       FleetSyncError,
     );
-    expect(
+    assert.equal(
       f.logs.some((l) =>
         /^::warning::fleet repo acme\/notes@: fleet repo `acme\/notes`: cannot resolve ref `gone`/.test(
           l,
         ),
       ),
-    ).toBe(true);
-    expect(f.sshScripts.some((s) => s.script.includes("docker compose"))).toBe(
+      true,
+    );
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("docker compose")),
       false,
     );
   });
@@ -1172,29 +1282,33 @@ exit 0
         ]),
       ],
     });
-    await expect(
+    await assert.rejects(
       fleetSync({ fleetPath: file }, transient.deps),
-    ).rejects.toThrow(FleetSyncError);
+      FleetSyncError,
+    );
     try {
       await fleetSync({ fleetPath: file }, transient.deps);
     } catch (e) {
       const items = (e as FleetSyncError).result.items;
-      expect(items.map((i) => [i.project, i.outcome])).toEqual([
-        ["dev-alice", "failed"],
-      ]);
-      expect(items[0]!.detail).toMatch(
+      assert.deepEqual(
+        items.map((i) => [i.project, i.outcome]),
+        [["dev-alice", "failed"]],
+      );
+      assert.match(
+        items[0]!.detail,
         /alice is not a member of the acme org \(HTTP 503\)/,
       );
       // The row still shows the pod AS RECORDED.
-      expect(items[0]!.pod?.members.map((m) => m.slug)).toEqual([
-        "acme/web",
-        "acme/api",
-      ]);
+      assert.deepEqual(
+        items[0]!.pod?.members.map((m) => m.slug),
+        ["acme/web", "acme/api"],
+      );
     }
-    expect(
+    assert.equal(
       transient.sshScripts.some((s) => s.script.includes("docker compose")),
-    ).toBe(false);
-    expect(scriptsFor(transient, "dev-alice")).toEqual([]);
+      false,
+    );
+    assert.deepEqual(scriptsFor(transient, "dev-alice"), []);
 
     // A 302 (GitHub redirecting a requester who cannot see the org) and an
     // invisible org (GET /orgs/acme → 404) are token problems, not verdicts:
@@ -1224,19 +1338,26 @@ exit 0
           ],
         },
       });
-      await expect(fleetSync({ fleetPath: file }, g.deps)).rejects.toThrow(
+      await assert.rejects(
+        fleetSync({ fleetPath: file }, g.deps),
         FleetSyncError,
       );
-      expect(
+      assert.equal(
         g.sshScripts.some((s) => s.script.includes("docker compose")),
-      ).toBe(false);
-      expect(
+        false,
+      );
+      assert.equal(
         g.sshScripts.some((s) => s.script.includes("--remove-orphans")),
-      ).toBe(false);
-      expect(
+        false,
+      );
+      assert.equal(
         g.sshScripts.some((s) => s.script.includes("departed member")),
-      ).toBe(false);
-      expect(g.calls.some((c) => c.method === "DELETE")).toBe(false);
+        false,
+      );
+      assert.equal(
+        g.calls.some((c) => c.method === "DELETE"),
+        false,
+      );
     }
 
     // mallory is DEFINITIVELY outside the org (404 for every member).
@@ -1250,33 +1371,38 @@ exit 0
       ],
     });
     const r = await fleetSync({ fleetPath: file }, none.deps);
-    expect(r.items).toEqual([
-      expect.objectContaining({
-        project: "dev-mallory",
-        user: "mallory",
-        outcome: "skipped-unauthorised",
-      }),
-    ]);
-    expect(r.items[0]!.detail).toContain(
-      "mallory is not authorised for any repo in",
+    assert.equal(r.items.length, 1);
+    assertParts(r.items[0]!, {
+      project: "dev-mallory",
+      user: "mallory",
+      outcome: "skipped-unauthorised",
+    });
+    assert.ok(
+      r.items[0]!.detail.includes("mallory is not authorised for any repo in"),
     );
     // The only things written are the record of WHEN it was first seen and the close
     // (every container stopped, nothing removed).
-    expect(
+    assert.deepEqual(
       scriptsFor(none, "dev-mallory").filter(
         (s) =>
           !s.includes("pod-record-patched=1") && !s.includes("pod-closed="),
       ),
-    ).toEqual([]);
-    expect(
+      [],
+    );
+    assert.equal(
       scriptsFor(none, "dev-mallory").some(
         (s) => s.includes("pod-closed=") && / stop\n/.test(s),
       ),
-    ).toBe(true);
-    expect(
+      true,
+    );
+    assert.equal(
       none.sshScripts.some((s) => s.script.includes("down --remove-orphans")),
-    ).toBe(false);
-    expect(none.calls.some((c) => c.method === "DELETE")).toBe(false);
+      false,
+    );
+    assert.equal(
+      none.calls.some((c) => c.method === "DELETE"),
+      false,
+    );
   });
 
   it("a fleet with NO enabled container entry left tears every pod down from its record (the whole-pod script without -v, the tagged union, the one device)", async () => {
@@ -1310,27 +1436,35 @@ exit 0
       ],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-alice", "torn-down"],
-    ]);
-    expect(r.items[0]!.detail).toContain("no enabled container entry");
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [["dev-alice", "torn-down"]],
+    );
+    assert.ok(r.items[0]!.detail.includes("no enabled container entry"));
     const down = f.sshScripts.find((s) =>
       s.script.includes("down --remove-orphans"),
     );
-    expect(down?.script).toContain("docker-compose.dev-alice.yml");
-    expect(down?.script).not.toMatch(/-v\b|--volumes/);
-    expect(down?.script).toContain("teardown.preserveVolumes == false");
-    expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+    assert.ok(
+      down?.script?.includes("docker-compose.dev-alice.yml"),
+      down?.script,
+    );
+    assert.doesNotMatch(down!.script!, /-v\b|--volumes/);
+    assert.ok(
+      down?.script?.includes("teardown.preserveVolumes == false"),
+      down?.script,
+    );
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-selected=")),
       false,
     );
     const deleted = f.calls
       .filter((c) => c.method === "DELETE")
       .map((c) => c.url);
-    expect(deleted).toEqual([
+    assert.deepEqual(deleted, [
       "https://api.cloudflare.com/client/v4/zones/zone-1/dns_records/apex",
       "https://api.tailscale.com/api/v2/device/d-alice",
     ]);
-    expect(r.summary).toContain("| torn-down |");
+    assert.ok(r.summary.includes("| torn-down |"), r.summary);
   });
 
   it("the pod-less fleet is untouched: the same repos without `pod:` render the v1 table byte for byte and run the v1 verbs", async () => {
@@ -1352,7 +1486,7 @@ exit 0
       ],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items).toEqual([
+    assert.deepEqual(r.items, [
       {
         project: "dev-alice",
         user: "alice",
@@ -1361,10 +1495,12 @@ exit 0
         detail: SHA_WEB,
       },
     ]);
-    expect(r.summary).toBe(
+    assert.equal(
+      r.summary,
       `## Fleet sync — acme-hel1\n\nFleet: \`${file}\`\n\n| Container | Developer | Repo | Outcome | Detail |\n|---|---|---|---|---|\n| \`dev-alice\` | alice | acme/web | converged | ${SHA_WEB} |\n`,
     );
-    expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-selected=")),
       false,
     );
   });
@@ -1424,26 +1560,31 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
     it("converges all sixty in the host's order, more than one at a time and never past the bound, each row timed", async () => {
       const { f, file, peak } = await counted();
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(r.items.map((i) => i.project)).toEqual(
+      assert.deepEqual(
+        r.items.map((i) => i.project),
         users.map((u) => `dev-${u}`),
       );
-      expect(new Set(r.items.map((i) => i.outcome))).toEqual(
+      assert.deepEqual(
+        new Set(r.items.map((i) => i.outcome)),
         new Set(["converged"]),
       );
-      expect(peak()).toBeGreaterThan(1);
-      expect(peak()).toBeLessThanOrEqual(4);
-      expect(r.items.every((i) => i.seconds !== undefined)).toBe(true);
-      expect(r.summary).toMatch(/\| Detail \| Time \|/);
+      assert.ok(peak() > 1);
+      assert.ok(peak() <= 4);
+      assert.equal(
+        r.items.every((i) => i.seconds !== undefined),
+        true,
+      );
+      assert.match(r.summary, /\| Detail \| Time \|/);
     });
 
     it("`sync.concurrency: 1` is the old one-at-a-time loop, and the bound is the fleet's to set", async () => {
       const one = await counted("sync:\n  concurrency: 1\n");
       await fleetSync({ fleetPath: one.file }, one.f.deps);
-      expect(one.peak()).toBe(1);
+      assert.equal(one.peak(), 1);
       const eight = await counted("sync:\n  concurrency: 8\n");
       await fleetSync({ fleetPath: eight.file }, eight.f.deps);
-      expect(eight.peak()).toBeGreaterThan(4);
-      expect(eight.peak()).toBeLessThanOrEqual(8);
+      assert.ok(eight.peak() > 4);
+      assert.ok(eight.peak() <= 8);
     });
   });
 
@@ -1464,10 +1605,10 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       },
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items[0]!.diskMib).toBe(3072);
-    expect(r.summary).toContain("Disk: 83 GiB free");
-    expect(r.summary).toMatch(/\| Time \| Disk \|/);
-    expect(r.summary).toContain("| 3 GiB |");
+    assert.equal(r.items[0]!.diskMib, 3072);
+    assert.ok(r.summary.includes("Disk: 83 GiB free"), r.summary);
+    assert.match(r.summary, /\| Time \| Disk \|/);
+    assert.ok(r.summary.includes("| 3 GiB |"), r.summary);
   });
 
   it("a disk that cannot be read is a warning and a dash, never a failed sync", async () => {
@@ -1487,9 +1628,9 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       return run(...a);
     };
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items[0]!.outcome).toBe("converged");
-    expect(r.items[0]!.diskMib).toBeUndefined();
-    expect(r.summary).not.toContain("Disk:");
+    assert.equal(r.items[0]!.outcome, "converged");
+    assert.equal(r.items[0]!.diskMib, undefined);
+    assert.ok(!r.summary.includes("Disk:"), r.summary);
   });
 
   describe("sync.sleep: the host's own program is kept to what the fleet asks", () => {
@@ -1528,35 +1669,44 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
 
     it("does nothing at all on a fleet without it, and takes it away where it was", async () => {
       const never = await withSleep(POD_FLEET);
-      expect(never.all.join("\n")).not.toMatch(/systemctl/);
+      assert.doesNotMatch(never.all.join("\n"), /systemctl/);
       const before = await withSleep(POD_FLEET, { installed: true });
       const removal = before.all.filter((s) => s.includes("sleep-removed=1"));
-      expect(removal).toHaveLength(1);
+      assert.equal(removal.length, 1);
       // After the converge: nothing is left asleep, and nothing is left behind.
-      expect(removal[0]).toContain("pod-sleep.sh' off");
+      assert.ok(removal[0]?.includes("pod-sleep.sh' off"));
     });
 
     it("installs it after the converge and puts what the host knows in the summary", async () => {
       const r = await withSleep(SLEEP, {
         answer: `sleep-install=ok\n${JSON.stringify({ pod: "dev-alice", user: "alice", state: "awake", now: 2, last: 1, why: "ssh", since: 0, keep: 0, log: [] })}\n`,
       });
-      expect(r.result.items[0]!.outcome).toBe("converged");
-      expect(r.result.summary).toContain("Sleep: on, after 60 minutes");
-      expect(r.result.summary).toContain("dev-alice (alice): awake");
+      assert.equal(r.result.items[0]!.outcome, "converged");
+      assert.ok(
+        r.result.summary.includes("Sleep: on, after 60 minutes"),
+        r.result.summary,
+      );
+      assert.ok(
+        r.result.summary.includes("dev-alice (alice): awake"),
+        r.result.summary,
+      );
     });
 
     it("says so, and does not fail, on a host that cannot run it", async () => {
       const r = await withSleep(SLEEP, {
         answer: "sleep-install=unsupported\n",
       });
-      expect(r.result.items[0]!.outcome).toBe("converged");
-      expect(r.result.summary).toContain("Sleep: not in effect on this host");
+      assert.equal(r.result.items[0]!.outcome, "converged");
+      assert.ok(
+        r.result.summary.includes("Sleep: not in effect on this host"),
+        r.result.summary,
+      );
     });
 
     it("leaves a sleeping pod asleep: nothing of it is written or started", async () => {
       const r = await withSleep(SLEEP, { installed: true, asleep: true });
-      expect(r.result.items[0]!.outcome).toBe("asleep");
-      expect(r.all.join("\n")).not.toMatch(/ up -d /);
+      assert.equal(r.result.items[0]!.outcome, "asleep");
+      assert.doesNotMatch(r.all.join("\n"), / up -d /);
     });
 
     it("still closes a sleeping pod whose owner is no longer allowed", async () => {
@@ -1565,18 +1715,18 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         { installed: true, asleep: true },
         "mallory",
       );
-      expect(r.result.items[0]!.outcome).toBe("skipped-unauthorised");
+      assert.equal(r.result.items[0]!.outcome, "skipped-unauthorised");
       const close = r.all.find((s) => s.includes("pod-closed="))!;
-      expect(close.indexOf("release 'dev-mallory'")).toBeGreaterThan(-1);
-      expect(close.indexOf("release 'dev-mallory'")).toBeLessThan(
-        close.indexOf(" stop\n"),
+      assert.ok(close.indexOf("release 'dev-mallory'") > -1);
+      assert.ok(
+        close.indexOf("release 'dev-mallory'") < close.indexOf(" stop\n"),
       );
     });
 
     it("refuses to stop a server that is billed all the same", async () => {
-      await expect(withSleep(`${SLEEP}    stopServer: true\n`)).rejects.toThrow(
-        /would not end its bill/,
-      );
+      await assert.rejects(withSleep(`${SLEEP}    stopServer: true\n`), {
+        message: /would not end its bill/,
+      });
     });
   });
 
@@ -1623,18 +1773,21 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         `${POD_FLEET}sync:\n  idleReportDays: 7\n`,
         "idle-pod=dev-alice\nidle-done=1\n",
       );
-      expect(r.idleScripts).toHaveLength(1);
+      assert.equal(r.idleScripts.length, 1);
       // 7 days, in minutes, for the `find`; the pod's own project is the one asked about.
-      expect(r.idleScripts[0]).toContain("mins=10080");
-      expect(r.idleScripts[0]).toContain("dev-alice");
-      expect(r.result.items[0]!.idleDays).toBe(7);
-      expect(r.result.items[0]!.outcome).toBe("converged");
-      expect(r.result.summary).toContain(
-        "idle: no file written for 7 days (sync.idleReportDays; reported only, the pod keeps running)",
+      assert.ok(r.idleScripts[0]?.includes("mins=10080"));
+      assert.ok(r.idleScripts[0]?.includes("dev-alice"));
+      assert.equal(r.result.items[0]!.idleDays, 7);
+      assert.equal(r.result.items[0]!.outcome, "converged");
+      assert.ok(
+        r.result.summary.includes(
+          "idle: no file written for 7 days (sync.idleReportDays; reported only, the pod keeps running)",
+        ),
+        r.result.summary,
       );
       // Reported only: nothing the sync ran after the report stops, closes or removes a container.
       const after = r.all.slice(r.all.indexOf(r.idleScripts[0]!) + 1);
-      expect(after.join("\n")).not.toMatch(/docker (stop|rm|kill|compose)/);
+      assert.doesNotMatch(after.join("\n"), /docker (stop|rm|kill|compose)/);
     });
 
     it("a pod that was active is not mentioned", async () => {
@@ -1642,14 +1795,14 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         `${POD_FLEET}sync:\n  idleReportDays: 7\n`,
         "idle-done=1\n",
       );
-      expect(r.result.items[0]!.idleDays).toBeUndefined();
-      expect(r.result.summary).not.toContain("idle:");
+      assert.equal(r.result.items[0]!.idleDays, undefined);
+      assert.ok(!r.result.summary.includes("idle:"), r.result.summary);
     });
 
     it("without the key nothing is asked: developer pods keep no clock", async () => {
       const r = await withIdle(POD_FLEET, "idle-pod=dev-alice\n");
-      expect(r.idleScripts).toEqual([]);
-      expect(r.result.summary).not.toContain("idle:");
+      assert.deepEqual(r.idleScripts, []);
+      assert.ok(!r.result.summary.includes("idle:"), r.result.summary);
     });
 
     it("a host that cannot answer is a warning and no note, never a failed sync", async () => {
@@ -1657,8 +1810,8 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         `${POD_FLEET}sync:\n  idleReportDays: 1\n`,
         new Error("ssh: dropped"),
       );
-      expect(r.result.items[0]!.outcome).toBe("converged");
-      expect(r.result.summary).not.toContain("idle:");
+      assert.equal(r.result.items[0]!.outcome, "converged");
+      assert.ok(!r.result.summary.includes("idle:"), r.result.summary);
     });
   });
 
@@ -1676,14 +1829,17 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       },
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-alice", "gone"],
-    ]);
-    expect(r.items[0]!.detail).toContain("is gone");
-    expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [["dev-alice", "gone"]],
+    );
+    assert.ok(r.items[0]!.detail.includes("is gone"));
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-selected=")),
       false,
     );
-    expect(f.sshScripts.some((s) => s.script.includes("down --remove"))).toBe(
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("down --remove")),
       false,
     );
   });
@@ -1702,10 +1858,14 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       },
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => i.outcome)).toEqual(["gone"]);
-    expect(
-      f.sshScripts.filter((s) => s.script.includes("pod-selected=")),
-    ).toHaveLength(1);
+    assert.deepEqual(
+      r.items.map((i) => i.outcome),
+      ["gone"],
+    );
+    assert.equal(
+      f.sshScripts.filter((s) => s.script.includes("pod-selected=")).length,
+      1,
+    );
   });
 
   it("a pod a teardown left half removed is FINISHED by the cron from its record, never converged", async () => {
@@ -1720,14 +1880,16 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       hostRecord: record,
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-alice", "torn-down"],
-    ]);
-    expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [["dev-alice", "torn-down"]],
+    );
+    assert.equal(
+      f.sshScripts.some((s) => s.script.includes("pod-selected=")),
       false,
     );
     // The record goes last.
-    expect(lastPodScript(f).script).toContain("tearing-down");
+    assert.ok(lastPodScript(f).script.includes("tearing-down"));
   });
 
   it("a pod's departed members are measured from the record the run applied against, not the discovery's snapshot", async () => {
@@ -1748,11 +1910,12 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       frontDoor: 2201,
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items[0]!.outcome).toBe("converged");
-    expect(r.items[0]!.detail).not.toContain("departed");
-    expect(
+    assert.equal(r.items[0]!.outcome, "converged");
+    assert.ok(!r.items[0]!.detail.includes("departed"));
+    assert.equal(
       f.sshScripts.some((s) => s.script.includes("# departed member")),
-    ).toBe(false);
+      false,
+    );
   });
 
   describe("a pod whose owner is no longer allowed is a recorded state, not a summary row", () => {
@@ -1775,29 +1938,36 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         hostContainers: [gone()],
       });
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-        ["dev-zed", "skipped-unauthorised"],
-      ]);
-      expect(r.items[0]!.detail).toContain(
-        `unauthorised since ${TODAY} (first seen in this run)`,
+      assert.deepEqual(
+        r.items.map((i) => [i.project, i.outcome]),
+        [["dev-zed", "skipped-unauthorised"]],
       );
-      expect(patches(f)).toHaveLength(1);
-      expect(patches(f)[0]!.script).toContain(
-        `'{"membership":{"state":"unauthorised","since":"${TODAY}T00:00:00.000Z"}}'`,
+      assert.ok(
+        r.items[0]!.detail.includes(
+          `unauthorised since ${TODAY} (first seen in this run)`,
+        ),
+      );
+      assert.equal(patches(f).length, 1);
+      assert.ok(
+        patches(f)[0]!.script.includes(
+          `'{"membership":{"state":"unauthorised","since":"${TODAY}T00:00:00.000Z"}}'`,
+        ),
       );
       // The pod is CLOSED the first time it is seen unauthorised: stopped, nothing removed.
       const closes = f.sshScripts.filter((s) =>
         s.script.includes("pod-closed="),
       );
-      expect(closes).toHaveLength(1);
-      expect(closes[0]!.script).toMatch(/docker compose -p 'dev-zed'.* stop\n/);
-      expect(closes[0]!.script).not.toMatch(/down|rm -|volume/);
-      expect(r.items[0]!.detail).toContain("pod closed");
+      assert.equal(closes.length, 1);
+      assert.match(closes[0]!.script, /docker compose -p 'dev-zed'.* stop\n/);
+      assert.doesNotMatch(closes[0]!.script, /down|rm -|volume/);
+      assert.ok(r.items[0]!.detail.includes("pod closed"));
       // Nothing else touched the pod.
-      expect(f.sshScripts.some((s) => s.script.includes("pod-selected="))).toBe(
+      assert.equal(
+        f.sshScripts.some((s) => s.script.includes("pod-selected=")),
         false,
       );
-      expect(f.sshScripts.some((s) => s.script.includes("down --remove"))).toBe(
+      assert.equal(
+        f.sshScripts.some((s) => s.script.includes("down --remove")),
         false,
       );
     });
@@ -1811,12 +1981,15 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         ],
       });
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(r.items[0]!.outcome).toBe("skipped-unauthorised");
-      expect(r.items[0]!.detail).toContain(
-        `unauthorised for 9 days (since ${FIRST_DAY})`,
+      assert.equal(r.items[0]!.outcome, "skipped-unauthorised");
+      assert.ok(
+        r.items[0]!.detail.includes(
+          `unauthorised for 9 days (since ${FIRST_DAY})`,
+        ),
       );
-      expect(patches(f)).toEqual([]);
-      expect(f.sshScripts.some((s) => s.script.includes("down --remove"))).toBe(
+      assert.deepEqual(patches(f), []);
+      assert.equal(
+        f.sshScripts.some((s) => s.script.includes("down --remove")),
         false,
       );
     });
@@ -1835,13 +2008,15 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         ],
       });
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(r.items[0]!.outcome).toBe("skipped-unauthorised");
-      expect(r.items[0]!.detail).toContain("unauthorised for 374 days");
-      expect(r.items[0]!.detail).toContain("pod closed");
-      expect(
-        f.sshScripts.filter((s) => s.script.includes("pod-closed=")),
-      ).toHaveLength(1);
-      expect(f.sshScripts.some((s) => s.script.includes("down --remove"))).toBe(
+      assert.equal(r.items[0]!.outcome, "skipped-unauthorised");
+      assert.ok(r.items[0]!.detail.includes("unauthorised for 374 days"));
+      assert.ok(r.items[0]!.detail.includes("pod closed"));
+      assert.equal(
+        f.sshScripts.filter((s) => s.script.includes("pod-closed=")).length,
+        1,
+      );
+      assert.equal(
+        f.sshScripts.some((s) => s.script.includes("down --remove")),
         false,
       );
     });
@@ -1853,9 +2028,10 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         hostContainers: [gone()],
       });
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(r.items[0]!.outcome).toBe("skipped-unauthorised");
-      expect(r.items[0]!.detail).not.toContain("closed");
-      expect(f.sshScripts.some((s) => s.script.includes("pod-closed="))).toBe(
+      assert.equal(r.items[0]!.outcome, "skipped-unauthorised");
+      assert.ok(!r.items[0]!.detail.includes("closed"));
+      assert.equal(
+        f.sshScripts.some((s) => s.script.includes("pod-closed=")),
         false,
       );
     });
@@ -1871,7 +2047,8 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         if (a[1].includes("pod-closed=")) throw new Error("ssh: refused");
         return run(...a);
       };
-      await expect(fleetSync({ fleetPath: file }, f.deps)).rejects.toThrow(
+      await assert.rejects(
+        fleetSync({ fleetPath: file }, f.deps),
         FleetSyncError,
       );
     });
@@ -1888,11 +2065,12 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         ],
       });
       const e = await fleetSync({ fleetPath: opt(14) }, early.deps);
-      expect(e.items[0]!.outcome).toBe("skipped-unauthorised");
-      expect(e.items[0]!.detail).toContain("torn down after 14 days");
-      expect(
+      assert.equal(e.items[0]!.outcome, "skipped-unauthorised");
+      assert.ok(e.items[0]!.detail.includes("torn down after 14 days"));
+      assert.equal(
         early.sshScripts.some((s) => s.script.includes("down --remove")),
-      ).toBe(false);
+        false,
+      );
 
       const due = await containerFake({
         github: POD_GITHUB,
@@ -1906,20 +2084,25 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         },
       });
       const d = await fleetSync({ fleetPath: opt(7) }, due.deps);
-      expect(d.items.map((i) => [i.project, i.outcome])).toEqual([
-        ["dev-zed", "torn-down"],
-      ]);
-      expect(d.items[0]!.detail).toContain(
-        "unauthorised for 9 day(s) (sync.offboardAfterDays: 7)",
+      assert.deepEqual(
+        d.items.map((i) => [i.project, i.outcome]),
+        [["dev-zed", "torn-down"]],
       );
-      expect(
+      assert.ok(
+        d.items[0]!.detail.includes(
+          "unauthorised for 9 day(s) (sync.offboardAfterDays: 7)",
+        ),
+      );
+      assert.equal(
         due.sshScripts.some((s) => s.script.includes("down --remove")),
-      ).toBe(true);
+        true,
+      );
       // The record goes last, and the pod is never rebuilt.
-      expect(lastPodScript(due).script).toContain("pod-removed=1");
-      expect(
+      assert.ok(lastPodScript(due).script.includes("pod-removed=1"));
+      assert.equal(
         due.sshScripts.some((s) => s.script.includes("pod-selected=")),
-      ).toBe(false);
+        false,
+      );
     });
 
     it("a transient GitHub failure is never a verdict: the row fails and nothing is recorded", async () => {
@@ -1934,10 +2117,10 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         "users: [alice, bob, carol]",
         "org: acme",
       );
-      await expect(
-        fleetSync({ fleetPath: fleetDir(text) }, f.deps),
-      ).rejects.toThrow(/failed/);
-      expect(patches(f)).toEqual([]);
+      await assert.rejects(fleetSync({ fleetPath: fleetDir(text) }, f.deps), {
+        message: /failed/,
+      });
+      assert.deepEqual(patches(f), []);
     });
 
     it("a person allowed again drops the state: the provision's record carries no `membership`", async () => {
@@ -1955,18 +2138,21 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
         frontDoor: 2201,
       });
       const r = await fleetSync({ fleetPath: file }, f.deps);
-      expect(r.items[0]!.outcome).toBe("converged");
+      assert.equal(r.items[0]!.outcome, "converged");
       const script = f.sshScripts.find((s) =>
         s.script.includes("pod-selected="),
       )!.script;
-      expect(
-        JSON.parse(
-          heredocFile(
-            script,
-            "/opt/factory/containers/dev-alice/container.json.tmp",
-          ),
+      assert.ok(
+        !(
+          "membership" in
+          JSON.parse(
+            heredocFile(
+              script,
+              "/opt/factory/containers/dev-alice/container.json.tmp",
+            ),
+          )
         ),
-      ).not.toHaveProperty("membership");
+      );
     });
   });
 
@@ -1991,11 +2177,15 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       devices: [{ id: "d-new", name: "dev-alice.tail.ts.net", online: true }],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-alice", "gone"],
-    ]);
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [["dev-alice", "gone"]],
+    );
     // No DNS record and no device of the live pod is removed.
-    expect(f.calls.filter((c) => c.method === "DELETE")).toEqual([]);
+    assert.deepEqual(
+      f.calls.filter((c) => c.method === "DELETE"),
+      [],
+    );
   });
 
   it("a half-removed pod whose record holds the device id but no hostname still loses its device, by id, before the record goes", async () => {
@@ -2015,14 +2205,16 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       devices: [{ id: "d1", name: "dev-al.tail.ts.net", online: true }],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-al", "torn-down"],
-    ]);
-    expect(
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [["dev-al", "torn-down"]],
+    );
+    assert.deepEqual(
       f.calls
         .filter((c) => c.method === "DELETE" && c.url.includes("/device/"))
         .map((c) => c.url.split("/").pop()),
-    ).toEqual(["d1"]);
+      ["d1"],
+    );
   });
 
   it("a device that is already gone (404 on its delete) does not keep a half-removed pod's record forever", async () => {
@@ -2042,9 +2234,10 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       deleteDeviceStatuses: { d1: 404 },
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-al", "torn-down"],
-    ]);
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [["dev-al", "torn-down"]],
+    );
   });
 
   it("finishing a half-removed pod of login `al` removes al's device by id and spares the pod of `al-2`", async () => {
@@ -2070,15 +2263,19 @@ describe("fleet sync and the developer's verbs share the pod's lock", () => {
       ],
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.items.map((i) => [i.project, i.outcome])).toEqual([
-      ["dev-al", "torn-down"],
-      ["dev-al-2", "skipped-unauthorised"],
-    ]);
-    expect(
+    assert.deepEqual(
+      r.items.map((i) => [i.project, i.outcome]),
+      [
+        ["dev-al", "torn-down"],
+        ["dev-al-2", "skipped-unauthorised"],
+      ],
+    );
+    assert.deepEqual(
       f.calls
         .filter((c) => c.method === "DELETE" && c.url.includes("/device/"))
         .map((c) => c.url.split("/").pop()),
-    ).toEqual(["d1"]);
+      ["d1"],
+    );
   });
 });
 
@@ -2110,16 +2307,22 @@ place:
       frontDoor: 2201,
     });
     const r = await fleetSync({ fleetPath: file }, f.deps);
-    expect(r.hosts).toHaveLength(2);
-    expect(r.items.map((i) => [i.host, i.user, i.outcome])).toEqual([
-      ["eu", "alice", "converged"],
-      ["eu", "bob", "misplaced"],
-      ["us", "alice", "misplaced"],
-      ["us", "bob", "converged"],
-    ]);
+    assert.equal(r.hosts?.length, 2);
+    assert.deepEqual(
+      r.items.map((i) => [i.host, i.user, i.outcome]),
+      [
+        ["eu", "alice", "converged"],
+        ["eu", "bob", "misplaced"],
+        ["us", "alice", "misplaced"],
+        ["us", "bob", "converged"],
+      ],
+    );
     const bobOnEu = r.items.find((i) => i.host === "eu" && i.user === "bob")!;
-    expect(bobOnEu.detail).toContain("places bob on another host");
-    expect(bobOnEu.detail).toContain("teardown");
+    assert.ok(
+      bobOnEu.detail.includes("places bob on another host"),
+      bobOnEu.detail,
+    );
+    assert.ok(bobOnEu.detail.includes("teardown"), bobOnEu.detail);
   });
 
   it("a host that cannot be synced is a failed row for that host and the other host still converges", async () => {
@@ -2141,12 +2344,15 @@ place:
     } catch (e) {
       error = e;
     }
-    expect(error).toBeInstanceOf(FleetSyncError);
+    assert.ok(error instanceof FleetSyncError);
     const result = (error as FleetSyncError).result;
-    expect(result.items.map((i) => [i.host, i.user, i.outcome])).toEqual([
-      ["eu", "alice", "converged"],
-      ["us", "", "failed"],
-    ]);
+    assert.deepEqual(
+      result.items.map((i) => [i.host, i.user, i.outcome]),
+      [
+        ["eu", "alice", "converged"],
+        ["us", "", "failed"],
+      ],
+    );
   });
 
   it("`--host` runs the host asked for even when another host's spec cannot be read", async () => {
@@ -2168,9 +2374,10 @@ place:
       { fleetPath: file, hostSpec: { spec, source: "test" } },
       f.deps,
     );
-    expect(r.items.map((i) => [i.host, i.user, i.outcome])).toEqual([
-      ["eu", "alice", "converged"],
-    ]);
+    assert.deepEqual(
+      r.items.map((i) => [i.host, i.user, i.outcome]),
+      [["eu", "alice", "converged"]],
+    );
   });
 
   it("a verb for a person is run on the host the fleet places them on: another host named on the command line is refused before anything is opened", async () => {
@@ -2202,32 +2409,34 @@ place:
       user: "alice",
       host: path.join(dir, "hosts", "acme-fsn.yml"),
     });
-    expect(wrong.ok).toBe(false);
+    assert.equal(wrong.ok, false);
     if (!wrong.ok) {
-      expect(wrong.errors[0]).toContain(
-        "places alice on host `eu` (acme-hel1), not on `acme-fsn`",
+      assert.ok(
+        wrong.errors[0]?.includes(
+          "places alice on host `eu` (acme-hel1), not on `acme-fsn`",
+        ),
       );
-      expect(wrong.errors[0]).toContain("teardown");
+      assert.ok(wrong.errors[0]?.includes("teardown"));
     }
     const right = await loadContainerInput({
       ...base,
       user: "alice",
       host: path.join(dir, "hosts", "acme-hel1.yml"),
     });
-    expect(right.ok).toBe(true);
+    assert.equal(right.ok, true);
     // Without --host the placement chooses: carol is the default, on `us`.
     const chosen = await loadContainerInput({ ...base, user: "carol" });
-    expect(chosen.ok).toBe(true);
-    if (chosen.ok) expect(chosen.input.spec.id).toBe("acme-fsn");
+    assert.equal(chosen.ok, true);
+    if (chosen.ok) assert.equal(chosen.input.spec.id, "acme-fsn");
     // A person no rule names is refused naming the fix.
     const text = fs
       .readFileSync(file, "utf8")
       .replace("  - host: us\n", "  - host: us\n    users: [dave]\n");
     fs.writeFileSync(file, text);
     const nobody = await loadContainerInput({ ...base, user: "carol" });
-    expect(nobody.ok).toBe(false);
+    assert.equal(nobody.ok, false);
     if (!nobody.ok)
-      expect(nobody.errors[0]).toContain("no `place` rule names carol");
+      assert.ok(nobody.errors[0]?.includes("no `place` rule names carol"));
   });
 });
 
@@ -2308,15 +2517,18 @@ place:
     );
     const { f, teamCalls, opened } = await withTeams(() => ["Alice"]);
     const r = await fleetSync({ fleetPath: file, teamOrgToken: token }, f.deps);
-    expect(r.items.map((i) => [i.host, i.user, i.outcome])).toEqual([
-      ["eu", "alice", "converged"],
-      ["eu", "bob", "misplaced"],
-      ["us", "alice", "misplaced"],
-      ["us", "bob", "converged"],
-    ]);
-    expect(teamCalls).toHaveLength(1);
+    assert.deepEqual(
+      r.items.map((i) => [i.host, i.user, i.outcome]),
+      [
+        ["eu", "alice", "converged"],
+        ["eu", "bob", "misplaced"],
+        ["us", "alice", "misplaced"],
+        ["us", "bob", "converged"],
+      ],
+    );
+    assert.equal(teamCalls.length, 1);
     // The same fake does open hosts when the read succeeds, so the refusal test's empty list means something.
-    expect(opened.length).toBeGreaterThan(0);
+    assert.ok(opened.length > 0);
   });
 
   it("a team that cannot be read refuses the sync before any host is opened, naming the team and the App permission", async () => {
@@ -2329,13 +2541,12 @@ place:
     const { f, opened } = await withTeams(
       () => ({ status: 404 }) as unknown as Response,
     );
-    await expect(
+    await assert.rejects(
       fleetSync({ fleetPath: file, teamOrgToken: token }, f.deps),
-    ).rejects.toThrow(
-      /team `acme\/platform` could not be read.*"Members: read"/,
+      { message: /team `acme\/platform` could not be read.*"Members: read"/ },
     );
-    expect(opened).toEqual([]);
-    expect(f.sshScripts).toEqual([]);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(f.sshScripts, []);
   });
 
   it("a verb for a person is placed by the team read, and refused before anything is opened when the team cannot be read", async () => {
@@ -2356,11 +2567,11 @@ place:
     });
     const ok = await withTeams(() => ["alice"]);
     const alice = await loadContainerInput({ ...base(ok.f), user: "alice" });
-    expect(alice.ok).toBe(true);
-    if (alice.ok) expect(alice.input.spec.id).toBe("acme-hel1");
+    assert.equal(alice.ok, true);
+    if (alice.ok) assert.equal(alice.input.spec.id, "acme-hel1");
     const carol = await loadContainerInput({ ...base(ok.f), user: "carol" });
-    expect(carol.ok).toBe(true);
-    if (carol.ok) expect(carol.input.spec.id).toBe("acme-fsn");
+    assert.equal(carol.ok, true);
+    if (carol.ok) assert.equal(carol.input.spec.id, "acme-fsn");
 
     const down = await withTeams(
       () => ({ status: 403 }) as unknown as Response,
@@ -2369,19 +2580,20 @@ place:
       ...base(down.f),
       user: "alice",
     });
-    expect(refused.ok).toBe(false);
+    assert.equal(refused.ok, false);
     if (!refused.ok)
-      expect(refused.errors[0]).toMatch(
+      assert.match(
+        refused.errors[0]!,
         /team `acme\/platform` could not be read.*"Members: read"/,
       );
-    expect(down.opened).toEqual([]);
+    assert.deepEqual(down.opened, []);
 
     const noAccess = await loadContainerInput({
       ...base(ok.f),
       deps: undefined,
       user: "alice",
     });
-    expect(noAccess.ok).toBe(false);
-    if (!noAccess.ok) expect(noAccess.errors[0]).toContain("names a team");
+    assert.equal(noAccess.ok, false);
+    if (!noAccess.ok) assert.ok(noAccess.errors[0]?.includes("names a team"));
   });
 });

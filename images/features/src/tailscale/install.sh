@@ -18,7 +18,7 @@ curl -fsSL "$key" -o "$work/tailscale.gpg"
 test "$(gpg --show-keys --with-colons "$work/tailscale.gpg" | awk -F: '/^fpr/{print $10; exit}')" = "$fpr"
 test "$(gpg --show-keys --with-colons "$work/tailscale.gpg" | grep -c '^pub:')" = 1
 install -m 0644 "$work/tailscale.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] $source" > /etc/apt/sources.list.d/tailscale.list
+echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] $source" >/etc/apt/sources.list.d/tailscale.list
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update

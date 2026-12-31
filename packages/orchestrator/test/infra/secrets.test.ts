@@ -1,23 +1,26 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   OrchestratorSecrets,
   unwrapValue,
   wrapValue,
-} from "../../src/infra/secrets.js";
-import { InfraDriver } from "../../src/infra/driver.js";
-import { fakeInfra, memorySecrets } from "../helpers/fake-infra.js";
-import { MissingSecretsError } from "../../src/providers/secrets/types.js";
+} from "../../src/infra/secrets.ts";
+import { InfraDriver } from "../../src/infra/driver.ts";
+import { fakeInfra, memorySecrets } from "../helpers/fake-infra.ts";
+import { MissingSecretsError } from "../../src/providers/secrets/types.ts";
 
 describe("single-line secret values", () => {
   it("stores a multi-line value wrapped and everything else as it is", () => {
     const pem = "-----BEGIN KEY-----\nAAAA\n-----END KEY-----\n";
-    expect(wrapValue(pem)).toMatch(/^b64:/);
-    expect(wrapValue(pem)).not.toMatch(/[\r\n]/);
-    expect(unwrapValue(wrapValue(pem))).toBe(pem);
-    expect(wrapValue("plain=value with spaces ")).toBe(
+    assert.match(wrapValue(pem), /^b64:/);
+    assert.doesNotMatch(wrapValue(pem), /[\r\n]/);
+    assert.equal(unwrapValue(wrapValue(pem)), pem);
+    assert.equal(
+      wrapValue("plain=value with spaces "),
       "plain=value with spaces ",
     );
     // a value that merely starts like the wrapper is wrapped, so it survives a read
-    expect(unwrapValue(wrapValue("b64:not-really"))).toBe("b64:not-really");
+    assert.equal(unwrapValue(wrapValue("b64:not-really")), "b64:not-really");
   });
 });
 
@@ -49,17 +52,20 @@ describe("OrchestratorSecrets", () => {
       "-----BEGIN OPENSSH PRIVATE KEY-----\nQUJD=\n-----END OPENSSH PRIVATE KEY-----\n";
     await secrets.set("hostSshPrivateKey", key);
     await secrets.set("REDIS_URL", " https://x.example/?a=b ");
-    expect(stored().ShostSshPrivateKey).toMatch(/^b64:/);
-    expect(await secrets.resolve(["hostSshPrivateKey", "REDIS_URL"])).toEqual({
-      hostSshPrivateKey: key,
-      REDIS_URL: " https://x.example/?a=b ",
-    });
-    expect(await secrets.list()).toEqual(["REDIS_URL", "hostSshPrivateKey"]);
+    assert.match(stored().ShostSshPrivateKey!, /^b64:/);
+    assert.deepEqual(
+      await secrets.resolve(["hostSshPrivateKey", "REDIS_URL"]),
+      {
+        hostSshPrivateKey: key,
+        REDIS_URL: " https://x.example/?a=b ",
+      },
+    );
+    assert.deepEqual(await secrets.list(), ["REDIS_URL", "hostSshPrivateKey"]);
   });
 
   it("names every missing secret at once and ignores stored names it did not write", async () => {
     const { secrets } = make({ DemoToken: "x", ShetznerToken: "tok" });
-    expect(await secrets.resolve(["hetznerToken"])).toEqual({
+    assert.deepEqual(await secrets.resolve(["hetznerToken"]), {
       hetznerToken: "tok",
     });
     const err = await secrets
@@ -68,8 +74,11 @@ describe("OrchestratorSecrets", () => {
         () => null,
         (e: unknown) => e,
       );
-    expect(err).toBeInstanceOf(MissingSecretsError);
-    expect((err as MissingSecretsError).missing).toEqual(["alsoNope", "nope"]);
-    expect(await secrets.list()).toEqual(["hetznerToken"]);
+    assert.ok(err instanceof MissingSecretsError);
+    assert.deepEqual((err as MissingSecretsError).missing, [
+      "alsoNope",
+      "nope",
+    ]);
+    assert.deepEqual(await secrets.list(), ["hetznerToken"]);
   });
 });

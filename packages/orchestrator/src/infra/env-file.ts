@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { sharedMasker } from "../providers/secrets/mask.js";
+import { sharedMasker } from "../providers/secrets/mask.ts";
 
 /**
  * The reserved program output `__env`: the environment a stage's application

@@ -1,9 +1,11 @@
-import { fakeFetch } from "./helpers/fake-fetch.js";
-import { assertOwned, resolveZoneId } from "../src/providers/dns/cloudflare.js";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { fakeFetch } from "./helpers/fake-fetch.ts";
+import { assertOwned, resolveZoneId } from "../src/providers/dns/cloudflare.ts";
 import {
   fetchTunnelToken,
   tunnelCnameTarget,
-} from "../src/providers/ingress/cloudflare-tunnel.js";
+} from "../src/providers/ingress/cloudflare-tunnel.ts";
 
 /**
  * Container records are API writes with an IN-CODE ownership assertion:
@@ -22,12 +24,13 @@ describe("DNS records", () => {
       proxied: true,
       comment: "handmade",
     };
-    expect(assertOwned(record, TAG)).toBe(false);
-    expect(assertOwned({ ...record, comment: TAG }, TAG)).toBe(true);
+    assert.equal(assertOwned(record, TAG), false);
+    assert.equal(assertOwned({ ...record, comment: TAG }, TAG), true);
     // Another host's tag is foreign too.
-    expect(
+    assert.equal(
       assertOwned({ ...record, comment: "managed-by=factory/other-host" }, TAG),
-    ).toBe(false);
+      false,
+    );
   });
 
   it("resolveZoneId finds the exact zone and refuses an unknown one", async () => {
@@ -42,12 +45,14 @@ describe("DNS records", () => {
             }
           : { body: { success: true, result: [] } },
     ]);
-    await expect(
-      resolveZoneId({ zone: "acme.example", apiToken: "t", fetch }),
-    ).resolves.toBe("zid");
-    await expect(
+    assert.equal(
+      await resolveZoneId({ zone: "acme.example", apiToken: "t", fetch }),
+      "zid",
+    );
+    await assert.rejects(
       resolveZoneId({ zone: "nope.example", apiToken: "t", fetch }),
-    ).rejects.toThrow(/not in this account/);
+      { message: /not in this account/ },
+    );
   });
 });
 
@@ -59,15 +64,16 @@ describe("tunnel token (runner side)", () => {
           ? { body: { success: true, result: "eyJ.JWT" } }
           : undefined,
     ]);
-    await expect(
-      fetchTunnelToken({
+    assert.equal(
+      await fetchTunnelToken({
         accountId: "acct",
         tunnelId: "tid",
         apiToken: "cf-token",
         fetch,
       }),
-    ).resolves.toBe("eyJ.JWT");
-    expect(calls[0]!.headers.Authorization).toBe("Bearer cf-token");
-    expect(tunnelCnameTarget("tid")).toBe("tid.cfargotunnel.com");
+      "eyJ.JWT",
+    );
+    assert.equal(calls[0]!.headers.Authorization, "Bearer cf-token");
+    assert.equal(tunnelCnameTarget("tid"), "tid.cfargotunnel.com");
   });
 });

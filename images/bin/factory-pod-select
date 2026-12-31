@@ -80,9 +80,8 @@ TRAEFIK_URL="${FACTORY_POD_TRAEFIK_URL-http://traefik:80}"
 SEL_DIR="$STATE/selection"
 SEL_STATE="$SEL_DIR/selection.state"
 SEL_INTENT=select
-STATE_LIB="${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
-# shellcheck disable=SC1090
-[ -r "$STATE_LIB" ] && . "$STATE_LIB"
+# shellcheck source=images/lib/state.sh
+. "${FACTORY_STATE_LIB:-/usr/local/lib/factory/state.sh}"
 
 # selection_transition STATE EVENT -- the machine of the header: the next state
 # on stdout, or status 1 (refused). Data, no side effect.
@@ -178,7 +177,7 @@ commit_record() {
   if jq --argjson m "$1" --arg at "$now" '
        .selected = $m.slug | .selectedAt = $at
        | .repo = ((.repo // {}) + {url: $m.url, slug: $m.slug, name: $m.name})
-       | .pod.frontDoor.target = $m.sshPort' "$RECORD" > "$tmp" && cat "$tmp" > "$RECORD"; then
+       | .pod.frontDoor.target = $m.sshPort' "$RECORD" >"$tmp" && cat "$tmp" >"$RECORD"; then
     rm -f "$tmp"
     return 0
   fi
@@ -198,11 +197,17 @@ revert_to_record() {
     echo "selection: the record names no container member to go back to ('$sel')" >&2
     return 1
   fi
-  service="$(jq -r '.service // .name' <<< "$member")"
-  port="$(jq -r '.sshPort' <<< "$member")"
-  install_routes "$service" || { echo "selection: could not put the routes of $service back" >&2; rc=1; }
+  service="$(jq -r '.service // .name' <<<"$member")"
+  port="$(jq -r '.sshPort' <<<"$member")"
+  install_routes "$service" || {
+    echo "selection: could not put the routes of $service back" >&2
+    rc=1
+  }
   if [ "$1" = 1 ]; then
-    factory-pod-front "$port" >/dev/null || { echo "selection: could not put the front door back to :$port" >&2; rc=1; }
+    factory-pod-front "$port" >/dev/null || {
+      echo "selection: could not put the front door back to :$port" >&2
+      rc=1
+    }
   fi
   return "$rc"
 }
@@ -237,7 +242,7 @@ selection_recover_locked() {
   for name in $pend; do
     acted=1
     payload="$(state_intent_payload "$SEL_DIR" "$name" 2>/dev/null)"
-    slug="$(jq -r '.slug // empty' <<< "$payload" 2>/dev/null)"
+    slug="$(jq -r '.slug // empty' <<<"$payload" 2>/dev/null)"
     if [ "$name" != "$SEL_INTENT" ] || [ -z "$slug" ]; then
       echo "selection: dropping the unreadable intent '$name'"
       state_intent_abort "$SEL_DIR" "$name" || rc=1
@@ -248,7 +253,9 @@ selection_recover_locked() {
       # the record was written: the switch is done; make the routes follow it.
       case "$cur" in COMMITTED | FRONT_DOOR_APPLIED) ;; *) cur="" ;; esac
       if [ -n "$cur" ]; then sel_move recover_forward || rc=1; else
-        sel_move request >/dev/null 2>&1; sel_move routes_done >/dev/null 2>&1; sel_move front_done >/dev/null 2>&1
+        sel_move request >/dev/null 2>&1
+        sel_move routes_done >/dev/null 2>&1
+        sel_move front_done >/dev/null 2>&1
         sel_move recover_forward || rc=1
       fi
       revert_to_record "$1" || rc=1
@@ -280,7 +287,7 @@ selection_recover_locked() {
     local member service
     member="$(factory_pod_member "$RECORD" "$recorded")"
     if [ -n "$member" ]; then
-      service="$(jq -r '.service // .name' <<< "$member")"
+      service="$(jq -r '.service // .name' <<<"$member")"
       if [ -f "$DYNAMIC_DIR/$PROJECT.yml" ] && [ -f "$HOST_DIR/routes/$service.yml" ] \
         && ! cmp -s "$HOST_DIR/routes/$service.yml" "$DYNAMIC_DIR/$PROJECT.yml"; then
         install_routes "$service" && echo "selection: the apex file did not match $recorded's routes; reinstalled" || rc=1
@@ -292,13 +299,22 @@ selection_recover_locked() {
 
 # open_pod -- the record, the project, the apex; the lock (WAIT seconds). 3 / 2 on refusal.
 open_pod() {
-  [ -f "$RECORD" ] || { echo "no pod: $RECORD is missing" >&2; return 3; }
+  [ -f "$RECORD" ] || {
+    echo "no pod: $RECORD is missing" >&2
+    return 3
+  }
   jq -e '.v == 2 and .kind == "pod"' "$RECORD" >/dev/null 2>&1 \
-    || { echo "no pod: $RECORD is not a v2 pod record" >&2; return 3; }
+    || {
+      echo "no pod: $RECORD is not a v2 pod record" >&2
+      return 3
+    }
   PROJECT="$(jq -r '.project' "$RECORD")"
   APEX="$(jq -r '.pod.hostname // empty' "$RECORD")"
   local lock="$LOCK_DIR/.$PROJECT.lock" wait="$1"
-  exec 9>>"$lock" || { echo "failed: cannot open the pod lock $lock" >&2; return 1; }
+  exec 9>>"$lock" || {
+    echo "failed: cannot open the pod lock $lock" >&2
+    return 1
+  }
   if ! flock -w "$wait" 9; then
     echo "refused: another factory verb (a provision, fleet-sync or teardown) holds $lock (waited ${wait}s) -- retry when it finishes" >&2
     return 2
@@ -320,7 +336,10 @@ factory_pod_select() {
   # is never applied after the developer's factory-select gave up.
   open_pod "${FACTORY_POD_LOCK_WAIT:-120}" || return $?
   local project="$PROJECT" apex="$APEX"
-  mkdir -p "$SEL_DIR" 2>/dev/null || { echo "failed: cannot create $SEL_DIR" >&2; return 1; }
+  mkdir -p "$SEL_DIR" 2>/dev/null || {
+    echo "failed: cannot create $SEL_DIR" >&2
+    return 1
+  }
   # A switch an earlier crash (or a killed applier) left in flight is settled FIRST.
   if ! selection_recover_locked 1 >/dev/null; then
     echo "failed: an earlier switch is unfinished and could not be undone; nothing was changed" >&2
@@ -338,27 +357,41 @@ factory_pod_select() {
     return 2
   fi
   local slug service sshPort health mname url prev
-  slug="$(jq -r '.slug' <<< "$member")"
-  mname="$(jq -r '.name' <<< "$member")"
-  service="$(jq -r '.service // .name' <<< "$member")"
-  sshPort="$(jq -r '.sshPort' <<< "$member")"
-  health="$(jq -r '.health // "/"' <<< "$member")"
-  url="$(jq -r '.url // ("https://github.com/" + .slug)' <<< "$member")"
+  slug="$(jq -r '.slug' <<<"$member")"
+  mname="$(jq -r '.name' <<<"$member")"
+  service="$(jq -r '.service // .name' <<<"$member")"
+  sshPort="$(jq -r '.sshPort' <<<"$member")"
+  health="$(jq -r '.health // "/"' <<<"$member")"
+  url="$(jq -r '.url // ("https://github.com/" + .slug)' <<<"$member")"
   prev="$(jq -r '.selected // empty' "$RECORD")"
-  case "$sshPort" in *[!0-9]*|"") echo "refused: member $slug has no sshPort in the record" >&2; return 2 ;; esac
+  case "$sshPort" in *[!0-9]* | "")
+    echo "refused: member $slug has no sshPort in the record" >&2
+    return 2
+    ;;
+  esac
   if ! port_answers "$sshPort"; then
     echo "refused: $slug ($service) is not running: nothing answers on 127.0.0.1:$sshPort" >&2
     return 2
   fi
   local routes="$HOST_DIR/routes/$service.yml"
-  [ -f "$routes" ] || { echo "refused: no routes file $routes for $service (provision renders one per member)" >&2; return 2; }
+  [ -f "$routes" ] || {
+    echo "refused: no routes file $routes for $service (provision renders one per member)" >&2
+    return 2
+  }
 
   # The intent first, then the three artifacts in order, the record LAST.
   local payload
   payload="$(jq -nc --arg slug "$slug" --arg name "$mname" --arg service "$service" --arg url "$url" --argjson sshPort "$sshPort" \
     '{slug: $slug, name: $name, service: $service, url: $url, sshPort: $sshPort}')"
-  state_intent_begin "$SEL_DIR" "$SEL_INTENT" "$payload" || { echo "failed: could not record the switch intent in $SEL_DIR" >&2; return 1; }
-  sel_move request || { state_intent_abort "$SEL_DIR" "$SEL_INTENT" >/dev/null 2>&1; echo "failed: the selection machine refused a new switch" >&2; return 1; }
+  state_intent_begin "$SEL_DIR" "$SEL_INTENT" "$payload" || {
+    echo "failed: could not record the switch intent in $SEL_DIR" >&2
+    return 1
+  }
+  sel_move request || {
+    state_intent_abort "$SEL_DIR" "$SEL_INTENT" >/dev/null 2>&1
+    echo "failed: the selection machine refused a new switch" >&2
+    return 1
+  }
   crash_point after-begin
 
   # undo STEP -- put the artifacts back to the record's, close the intent as failed.
@@ -407,13 +440,12 @@ factory_pod_select() {
 
 [ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
 
-if ! command -v state_move >/dev/null 2>&1; then
-  echo "failed: the state library $STATE_LIB is missing (images/lib/state.sh); the pod's image is incomplete" >&2
-  exit 1
-fi
 if [ "${1:-}" = "--recover" ] && [ $# -eq 1 ]; then
   factory_pod_recover
   exit $?
 fi
-[ $# -eq 1 ] || { echo "usage: factory-pod-select SLUG_OR_NAME | --recover" >&2; exit 2; }
+[ $# -eq 1 ] || {
+  echo "usage: factory-pod-select SLUG_OR_NAME | --recover" >&2
+  exit 2
+}
 factory_pod_select "$1"

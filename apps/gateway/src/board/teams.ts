@@ -12,7 +12,7 @@
 // refused too: `team_unavailable`, a 503, is not a "no" and says why.
 import { teamStillOk } from "../auth/access.ts";
 import { githubSettings } from "../auth/settings.ts";
-import type { Env } from "../env.ts";
+import type { Env } from "../shared/env.ts";
 import type { BoardTeam } from "../shared/gate.ts";
 import { envelope } from "../shared/http.ts";
 

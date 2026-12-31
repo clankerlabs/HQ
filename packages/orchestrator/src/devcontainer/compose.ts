@@ -1,11 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isObject } from "@clankerlabs/common/core/values";
 import * as yaml from "yaml";
-import type { SideService } from "../schema/container-config.js";
-import { SLUG_PATTERN } from "../schema/refs.js";
-import { isRecord, parseJsonc } from "./jsonc.js";
-import { mebibytes, NOT_GRANTED, volumeSlug } from "./container.js";
-import { shellJoin } from "./lifecycle.js";
+import type { SideService } from "../schema/container-config.ts";
+import { SLUG_PATTERN } from "../schema/refs.ts";
+import { parseJsonc } from "./jsonc.ts";
+import { mebibytes, NOT_GRANTED, volumeSlug } from "./container.ts";
+import { shellJoin } from "./lifecycle.ts";
 
 /**
  * THE COMPOSE FILE of a dev-container file (`dockerComposeFile`). `service` is the dev container; every other
@@ -109,7 +110,7 @@ function seconds(v: unknown, otherwise: number): number {
 
 /** `NAME=value` lines, or a map; a name with no value is one of the machine that runs Compose. */
 function environment(v: unknown): Record<string, unknown> {
-  if (isRecord(v)) return v;
+  if (isObject(v)) return v;
   return Object.fromEntries(
     list(v).map((line) => {
       const text = String(line);
@@ -133,7 +134,7 @@ export function envLines(text: string): Record<string, string> {
 
 /** The container's side of a `ports:` entry; a range is nothing one port can stand for. */
 function targetPort(entry: unknown): number | undefined {
-  const text = String(isRecord(entry) ? entry.target : entry);
+  const text = String(isObject(entry) ? entry.target : entry);
   const port = Number(
     text
       .replace(/\/\w+$/, "")
@@ -148,12 +149,12 @@ function merged(a: unknown, b: unknown, key = ""): unknown {
   if (key === "environment")
     return { ...environment(a), ...environment(b) } as Rec;
   if (["ports", "expose", "volumes", "env_file"].includes(key))
-    return isRecord(a) || isRecord(b)
+    return isObject(a) || isObject(b)
       ? { ...(a as Rec), ...(b as Rec) }
       : [...list(a), ...list(b)];
   if (key === "depends_on" && a !== undefined)
     return { ...dependencies(a), ...dependencies(b) };
-  if (isRecord(a) && isRecord(b)) {
+  if (isObject(a) && isObject(b)) {
     const out: Rec = { ...a };
     for (const [k, v] of Object.entries(b))
       out[k] = k in out ? merged(out[k], v, k) : v;
@@ -163,7 +164,7 @@ function merged(a: unknown, b: unknown, key = ""): unknown {
 }
 
 const dependencies = (v: unknown): Rec =>
-  isRecord(v)
+  isObject(v)
     ? v
     : Object.fromEntries(
         list(v).map((n) => [String(n), { condition: "service_started" }]),
@@ -172,7 +173,7 @@ const dependencies = (v: unknown): Rec =>
 const envFiles = (s: Rec): { path: string; required: boolean }[] =>
   list(s.env_file)
     .map((e) =>
-      isRecord(e)
+      isObject(e)
         ? { path: String(e.path ?? ""), required: e.required !== false }
         : { path: String(e), required: true },
     )
@@ -191,7 +192,7 @@ function placed(s: Rec, dir: string): Rec {
         ? { repo: at(source), target }
         : v;
     }
-    return isRecord(v) &&
+    return isObject(v) &&
       v.type === "bind" &&
       typeof v.source === "string" &&
       !/^[/~$]/.test(v.source)
@@ -228,7 +229,7 @@ function joined(paths: string[], get: (path: string) => string | null): Joined {
     }
     try {
       const doc: unknown = yaml.parse(text, { merge: true });
-      return isRecord(doc) ? doc : {};
+      return isObject(doc) ? doc : {};
     } catch (e) {
       errors.push(
         `${p} is not valid YAML: ${(e as Error).message.split("\n")[0]}`,
@@ -244,14 +245,14 @@ function joined(paths: string[], get: (path: string) => string | null): Joined {
     dir: string,
     seen: string[] = [],
   ): Rec => {
-    const { extends: base, ...own } = isRecord(services[name])
+    const { extends: base, ...own } = isObject(services[name])
       ? services[name]
       : {};
     const here = placed(own, dir);
     if (base === undefined) return here;
-    const from = isRecord(base) ? String(base.service) : String(base);
+    const from = isObject(base) ? String(base.service) : String(base);
     const file =
-      isRecord(base) && typeof base.file === "string"
+      isObject(base) && typeof base.file === "string"
         ? path.posix.join(dir, base.file)
         : p;
     const id = `${file} ${from}`;
@@ -260,7 +261,7 @@ function joined(paths: string[], get: (path: string) => string | null): Joined {
       return here;
     }
     const theirs = file === p ? services : parsed(file).services;
-    if (!isRecord(theirs) || !isRecord(theirs[from])) {
+    if (!isObject(theirs) || !isObject(theirs[from])) {
       errors.push(
         `${p}: the service \`${name}\` extends \`${from}\`, which ${file} does not have`,
       );
@@ -283,7 +284,7 @@ function joined(paths: string[], get: (path: string) => string | null): Joined {
     for (const p of files) {
       const { include, ...own } = parsed(p);
       for (const i of depth < 8 ? list(include) : []) {
-        const entry = isRecord(i) ? i : { path: i };
+        const entry = isObject(i) ? i : { path: i };
         const theirs = list(entry.path).map((x) =>
           path.posix.join(dir, String(x)),
         );
@@ -299,7 +300,7 @@ function joined(paths: string[], get: (path: string) => string | null): Joined {
             ),
           ) as Rec;
       }
-      const services = isRecord(own.services) ? own.services : {};
+      const services = isObject(own.services) ? own.services : {};
       doc = merged(doc, {
         ...own,
         services: Object.fromEntries(
@@ -333,7 +334,7 @@ export async function loadComposeFiles(
   } catch {
     return undefined; // said by the reader
   }
-  if (!isRecord(raw) || raw.dockerComposeFile === undefined) return undefined;
+  if (!isObject(raw) || raw.dockerComposeFile === undefined) return undefined;
   const files = new Map<string, string | null>();
   for (;;) {
     const needs = new Set<string>();
@@ -342,8 +343,8 @@ export async function loadComposeFiles(
       return files.get(p) ?? null;
     };
     const { doc } = joined(composePaths(raw, file), ask);
-    for (const s of Object.values(isRecord(doc.services) ? doc.services : {}))
-      if (isRecord(s)) for (const e of envFiles(s)) ask(e.path);
+    for (const s of Object.values(isObject(doc.services) ? doc.services : {}))
+      if (isObject(s)) for (const e of envFiles(s)) ask(e.path);
     if (needs.size === 0) return files;
     const wanted = [...needs];
     for (const [i, t] of (await Promise.all(wanted.map(get))).entries())
@@ -390,9 +391,9 @@ export function readCompose(
   vars.COMPOSE_PROJECT_NAME ??= o.project;
   out.errors.push(...errors);
   if (out.errors.length) return out;
-  const services = isRecord(doc.services) ? doc.services : {};
+  const services = isObject(doc.services) ? doc.services : {};
   const main = raw.service;
-  if (typeof main !== "string" || !isRecord(services[main])) {
+  if (typeof main !== "string" || !isObject(services[main])) {
     out.errors.push(
       `\`service\` must name the dev container among the services of ${paths.join(", ")} (${Object.keys(services).join(", ") || "it has none"})`,
     );
@@ -402,7 +403,7 @@ export function readCompose(
   /** `${NAME}` and its forms, in every string of a value. */
   const filled = (value: unknown, where: string): unknown => {
     if (Array.isArray(value)) return value.map((v) => filled(v, where));
-    if (isRecord(value))
+    if (isObject(value))
       return Object.fromEntries(
         Object.entries(value).map(([k, v]) => [k, filled(v, where)]),
       );
@@ -462,7 +463,7 @@ export function readCompose(
   // Which run: those `runServices` names, else all but a `profiles:` one, and whatever they depend on.
   const wanted = new Set<string>();
   const want = (name: string): void => {
-    if (name === main || wanted.has(name) || !isRecord(services[name])) return;
+    if (name === main || wanted.has(name) || !isObject(services[name])) return;
     wanted.add(name);
     for (const d of Object.keys(dependencies(services[name].depends_on)))
       want(d);
@@ -470,12 +471,12 @@ export function readCompose(
   for (const name of Array.isArray(raw.runServices)
     ? raw.runServices.map(String)
     : Object.keys(services).filter(
-        (n) => isRecord(services[n]) && services[n].profiles === undefined,
+        (n) => isObject(services[n]) && services[n].profiles === undefined,
       ))
     want(name);
   for (const d of Object.keys(dependencies(app.depends_on))) want(d);
 
-  const topVolumes = isRecord(doc.volumes) ? doc.volumes : {};
+  const topVolumes = isObject(doc.volumes) ? doc.volumes : {};
   const holder = new Map<number, string>();
   for (const name of wanted) {
     const where = `the service \`${name}\``;
@@ -510,15 +511,15 @@ export function readCompose(
     const files: ComposeBuild["files"] = [];
     for (const entry of byTarget(list(s.volumes))) {
       const v = filled(entry, where);
-      if (isRecord(v) && v.repo !== undefined) {
+      if (isObject(v) && v.repo !== undefined) {
         files.push({ from: String(v.repo), to: String(v.target) });
         continue;
       }
-      if (isRecord(v) && v.type === "tmpfs") {
+      if (isObject(v) && v.type === "tmpfs") {
         tmpfs.push(String(v.target));
         continue;
       }
-      const [source, target, mode] = isRecord(v)
+      const [source, target, mode] = isObject(v)
         ? [v.source, v.target, v.read_only === true ? "ro" : ""]
         : splitVolume(String(v));
       if (typeof source === "string" && /^[./~]/.test(source)) {
@@ -539,7 +540,7 @@ export function readCompose(
       });
       if (
         typeof source === "string" &&
-        isRecord(topVolumes[source]) &&
+        isObject(topVolumes[source]) &&
         topVolumes[source].external
       )
         out.warnings.push(
@@ -589,9 +590,9 @@ export function readCompose(
       holder.set(p, name);
     }
 
-    const deploy = isRecord(s.deploy) ? s.deploy : {};
+    const deploy = isObject(s.deploy) ? s.deploy : {};
     const limits =
-      isRecord(deploy.resources) && isRecord(deploy.resources.limits)
+      isObject(deploy.resources) && isObject(deploy.resources.limits)
         ? deploy.resources.limits
         : {};
     const command = filled(s.command, where);
@@ -621,9 +622,9 @@ export function readCompose(
         .map(([d, how]) => ({
           name: d,
           until:
-            isRecord(how) &&
+            isObject(how) &&
             how.condition === "service_healthy" &&
-            isRecord((services[d] as Rec).healthcheck)
+            isObject((services[d] as Rec).healthcheck)
               ? ("healthy" as const)
               : ("started" as const),
         })),
@@ -646,7 +647,7 @@ function byTarget(volumes: unknown[]): unknown[] {
   return [
     ...new Map(
       volumes.map((v) => [
-        String(isRecord(v) ? v.target : splitVolume(String(v))[1]),
+        String(isObject(v) ? v.target : splitVolume(String(v))[1]),
         v,
       ]),
     ).values(),
@@ -662,7 +663,7 @@ function splitVolume(v: string): [string | undefined, string, string?] {
 }
 
 function health(v: unknown): Pick<SideService, "health"> {
-  if (!isRecord(v) || v.disable === true || v.test === undefined) return {};
+  if (!isObject(v) || v.disable === true || v.test === undefined) return {};
   const test = v.test;
   const command = Array.isArray(test)
     ? test[0] === "CMD-SHELL"

@@ -1,4 +1,4 @@
-import { shellQuote } from "../host/shell.js";
+import { shellQuote } from "../host/shell.ts";
 
 /** The delimiter of every heredoc the engine writes into a script (a file's content must never hold it). */
 const EOF_MARK = "FACTORY_FILE_EOF";

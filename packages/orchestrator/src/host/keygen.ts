@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
  * Mint the host root keypair ON THE RUNNER. `ssh-keygen -t ed25519`, in a
  * 0700 temp dir that is removed in `finally`, so the private half exists on
  * disk for exactly one call and then only in the secrets provider
- * (host/engine.ts `ensureHostKeypair`). Node's `crypto.generateKeyPair`
+ * (host/up.ts `ensureHostKeypair`). Node's `crypto.generateKeyPair`
  * cannot write the OpenSSH private-key container for ed25519 (only PKCS#8,
  * which `ssh` does not read for that curve), so the binary every runner
  * image ships is the implementation.

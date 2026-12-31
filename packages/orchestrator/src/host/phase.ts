@@ -1,4 +1,4 @@
-import { transition, type Lifecycle } from "../lifecycle/lifecycle.js";
+import { transition, type Lifecycle } from "@clankerlabs/common/core/lifecycle";
 
 /**
  * A run's place in a lifecycle: where it is, and the one way to move it. A verb that is a sequence of

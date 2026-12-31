@@ -1,16 +1,12 @@
 // The repositories of a workspace: the list every syncing agent clones and fetches, and the head each is at. This server
 // never runs git: an agent publishes a new head after its push, and the others move to it.
+import { isObject } from "@clankerlabs/common/core/values";
 import {
   branchProblem,
   repoUrlProblem,
-} from "@clankerlabs/coordinator/repo-spec";
+} from "@clankerlabs/coordinator/repositories/repo-spec";
 import { fail, json, Refused } from "../shared/http.ts";
-import {
-  isObject,
-  type JsonObject,
-  parseJson,
-  string,
-} from "../shared/json.ts";
+import { type JsonObject, parseJson, string } from "../shared/json.ts";
 import { WORKSPACE_NAME } from "../shared/names.ts";
 import { rows } from "../shared/sql.ts";
 import type { Actor, WorkspaceHost } from "./host.ts";

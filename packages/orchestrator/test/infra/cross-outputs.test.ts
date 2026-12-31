@@ -1,11 +1,13 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   listOutputEdges,
   publishable,
   resolveCrossOutputs,
   SAME_STATE_ACCOUNT,
-} from "../../src/infra/cross-outputs.js";
-import type { StoredOutputs } from "../../src/infra/outputs-store.js";
-import { memoryOutputsStore } from "../helpers/memory-stores.js";
+} from "../../src/infra/cross-outputs.ts";
+import type { StoredOutputs } from "../../src/infra/outputs-store.ts";
+import { memoryOutputsStore } from "../helpers/memory-stores.ts";
 
 const ACCOUNT = "1234567890abcdef1234567890abcdef";
 const OTHER = "11111111111111111111111111111111";
@@ -32,7 +34,7 @@ describe("resolveCrossOutputs", () => {
       ],
       store,
     );
-    expect(got).toEqual({
+    assert.deepEqual(got, {
       "api/staging#publicUrl": "https://api.example.test",
       "api/staging#port": "8080",
       "api/staging#live": "true",
@@ -52,35 +54,39 @@ describe("resolveCrossOutputs", () => {
       ],
       store,
     );
-    expect(reads).toBe(1);
+    assert.equal(reads, 1);
   });
 
   it("fails a stage that published nothing, naming both apps, the stage and the key", async () => {
-    await expect(
+    await assert.rejects(
       resolveCrossOutputs(
         consumer,
         [{ app: "api", stage: "production", key: "publicUrl" }],
         memoryOutputsStore(ACCOUNT, [published()]),
       ),
-    ).rejects.toThrow(
-      /web\/staging reads output `publicUrl` of api\/production, but api\/production has published no outputs.*deploy api\/production first/,
+      {
+        message:
+          /web\/staging reads output `publicUrl` of api\/production, but api\/production has published no outputs.*deploy api\/production first/,
+      },
     );
   });
 
   it("fails a missing key, naming both apps, the key and what the producer does publish", async () => {
-    await expect(
+    await assert.rejects(
       resolveCrossOutputs(
         consumer,
         [{ app: "api", stage: "staging", key: "adminUrl" }],
         memoryOutputsStore(ACCOUNT, [published()]),
       ),
-    ).rejects.toThrow(
-      /web\/staging reads output `adminUrl` of api\/staging, but api\/staging has no output `adminUrl` \(it publishes: live, port, publicUrl\)/,
+      {
+        message:
+          /web\/staging reads output `adminUrl` of api\/staging, but api\/staging has no output `adminUrl` \(it publishes: live, port, publicUrl\)/,
+      },
     );
   });
 
   it("refuses an output that is not a plain value", async () => {
-    await expect(
+    await assert.rejects(
       resolveCrossOutputs(
         consumer,
         [{ app: "api", stage: "staging", key: "nested" }],
@@ -88,24 +94,26 @@ describe("resolveCrossOutputs", () => {
           published({ outputs: { nested: { a: 1 } } }),
         ]),
       ),
-    ).rejects.toThrow(/`nested` of api\/staging is not a plain value/);
+      { message: /`nested` of api\/staging is not a plain value/ },
+    );
   });
 
   it("refuses an edge that names another state account, by the rule's name", async () => {
-    await expect(
+    await assert.rejects(
       resolveCrossOutputs(
         consumer,
         [{ app: "api", stage: "staging", key: "publicUrl", accountId: OTHER }],
         memoryOutputsStore(ACCOUNT, [published()]),
       ),
-    ).rejects.toThrow(
-      new RegExp(`${SAME_STATE_ACCOUNT}.*${OTHER}.*${ACCOUNT}`, "s"),
+      {
+        message: new RegExp(`${SAME_STATE_ACCOUNT}.*${OTHER}.*${ACCOUNT}`, "s"),
+      },
     );
   });
 
   it("accepts an edge that names the consumer's own account", async () => {
-    await expect(
-      resolveCrossOutputs(
+    assert.deepEqual(
+      await resolveCrossOutputs(
         consumer,
         [
           {
@@ -117,24 +125,27 @@ describe("resolveCrossOutputs", () => {
         ],
         memoryOutputsStore(ACCOUNT, [published()]),
       ),
-    ).resolves.toEqual({ "api/staging#publicUrl": "https://api.example.test" });
+      { "api/staging#publicUrl": "https://api.example.test" },
+    );
   });
 
   it("refuses an object written into another account, and a store of another account", async () => {
-    await expect(
+    await assert.rejects(
       resolveCrossOutputs(
         consumer,
         [{ app: "api", stage: "staging", key: "publicUrl" }],
         memoryOutputsStore(ACCOUNT, [published({ accountId: OTHER })]),
       ),
-    ).rejects.toThrow(new RegExp(`${SAME_STATE_ACCOUNT}.*${OTHER}`, "s"));
-    await expect(
+      { message: new RegExp(`${SAME_STATE_ACCOUNT}.*${OTHER}`, "s") },
+    );
+    await assert.rejects(
       resolveCrossOutputs(
         consumer,
         [{ app: "api", stage: "staging", key: "publicUrl" }],
         memoryOutputsStore(OTHER, [published({ accountId: OTHER })]),
       ),
-    ).rejects.toThrow(new RegExp(SAME_STATE_ACCOUNT));
+      { message: new RegExp(SAME_STATE_ACCOUNT) },
+    );
   });
 
   it("needs no store call when there is no edge", async () => {
@@ -142,7 +153,7 @@ describe("resolveCrossOutputs", () => {
     store.get = async () => {
       throw new Error("must not read");
     };
-    await expect(resolveCrossOutputs(consumer, [], store)).resolves.toEqual({});
+    assert.deepEqual(await resolveCrossOutputs(consumer, [], store), {});
   });
 });
 
@@ -159,7 +170,7 @@ describe("publishable", () => {
       },
       credentials: [],
     });
-    expect(doc).toEqual({
+    assert.deepEqual(doc, {
       version: 1,
       ...base,
       outputs: { publicUrl: "https://api.example.test" },
@@ -167,23 +178,27 @@ describe("publishable", () => {
   });
 
   it("refuses an output carrying a value the app stored as a secret", () => {
-    expect(() =>
-      publishable({
-        ...base,
-        outputs: { url: "https://x.test/?k=hunter2hunter2" },
-        credentials: [{ name: "apiKey", value: "hunter2hunter2" }],
-      }),
-    ).toThrow(/output\(s\) url hold a value stored as a secret/);
+    assert.throws(
+      () =>
+        publishable({
+          ...base,
+          outputs: { url: "https://x.test/?k=hunter2hunter2" },
+          credentials: [{ name: "apiKey", value: "hunter2hunter2" }],
+        }),
+      { message: /output\(s\) url hold a value stored as a secret/ },
+    );
   });
 
   it("refuses an output named for a stored secret, even with another value", () => {
-    expect(() =>
-      publishable({
-        ...base,
-        outputs: { ApiKey: "masked" },
-        credentials: [{ name: "apiKey", value: "hunter2hunter2" }],
-      }),
-    ).toThrow(/ApiKey of api\/staging are named for a stored secret/);
+    assert.throws(
+      () =>
+        publishable({
+          ...base,
+          outputs: { ApiKey: "masked" },
+          credentials: [{ name: "apiKey", value: "hunter2hunter2" }],
+        }),
+      { message: /ApiKey of api\/staging are named for a stored secret/ },
+    );
   });
 });
 
@@ -204,7 +219,7 @@ describe("listOutputEdges", () => {
         },
       });
     `;
-    expect(listOutputEdges(text)).toEqual([
+    assert.deepEqual(listOutputEdges(text), [
       { app: "api", stage: "staging", key: "publicUrl", declared: true },
       {
         app: "docs",
@@ -227,12 +242,15 @@ describe("listOutputEdges", () => {
         run() { return {}; },
       });
     `;
-    expect(listOutputEdges(text)).toEqual([]);
-    expect(listOutputEdges("export default 1;")).toEqual([]);
+    assert.deepEqual(listOutputEdges(text), []);
+    assert.deepEqual(listOutputEdges("export default 1;"), []);
   });
 
   it("de-duplicates and sorts", () => {
     const text = `dependsOn: [{ app: "b", stage: "s", key: "k" }, { app: "a", stage: "s", key: "k" }, { app: "b", stage: "s", key: "k" }]`;
-    expect(listOutputEdges(text).map((e) => e.app)).toEqual(["a", "b"]);
+    assert.deepEqual(
+      listOutputEdges(text).map((e) => e.app),
+      ["a", "b"],
+    );
   });
 });

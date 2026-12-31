@@ -1,12 +1,12 @@
-import type { Automation, ExportedResource } from "../../host/engine.js";
-import { isInfrastructure, urnLogicalName } from "../../host/engine.js";
-import type { HostSpec } from "../../schema/host.js";
-import { stateFor } from "../../infra/state.js";
-import { engineModule } from "../../infra/workdir.js";
-import { customModules, resolveModule, specDirOf } from "../custom.js";
-import type { FetchLike } from "../ingress/cloudflare-tunnel.js";
-import { dnsProvider } from "./index.js";
-import type { ContainerDnsResult, DnsTarget } from "./types.js";
+import type { Automation, ExportedResource } from "../../host/deps.ts";
+import { isInfrastructure, urnLogicalName } from "../../host/stack.ts";
+import type { HostSpec } from "../../schema/host.ts";
+import { stateFor } from "../../infra/state.ts";
+import { engineModule } from "../../infra/workdir.ts";
+import { customModules, resolveModule, specDirOf } from "../custom.ts";
+import type { FetchLike } from "../ingress/cloudflare-tunnel.ts";
+import { dnsProvider } from "./index.ts";
+import type { ContainerDnsResult, DnsTarget } from "./types.ts";
 
 /**
  * PER-DEVELOPER NAMES AS RESOURCES. A DNS provider that says

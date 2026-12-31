@@ -7,8 +7,9 @@
 //
 // The object trusts the headers below because only this Worker holds the bindings that reach an object: a Durable Object
 // has no network address, and a client's own copy of them is dropped before the call (`DROPPED_HEADERS`).
-import { base64url, unbase64Text, utf8 } from "../shared/encoding.ts";
-import { at, isObject, parseJson } from "../shared/json.ts";
+import { isObject } from "@clankerlabs/common/core/values";
+import { unbase64Text, base64urlJson } from "../shared/encoding.ts";
+import { at, parseJson } from "../shared/json.ts";
 import { LOGIN_RE } from "../shared/names.ts";
 
 /** The verified caller: `{login, peer?}` as base64url JSON. */
@@ -95,8 +96,6 @@ export const principalId = (login: string, peer?: string): string =>
     ? `gateway:peer:${peer}:${login.toLowerCase()}`
     : `gateway:user:${login.toLowerCase()}`;
 
-const encoded = (value: object): string =>
-  base64url(utf8(JSON.stringify(value)));
 function decoded(header: string | null): unknown {
   try {
     return header ? parseJson(unbase64Text(header)) : null;
@@ -110,10 +109,10 @@ export function stateCaller(headers: Headers, caller: BoardCaller): void {
   const { login, label, via, frontend, tokenReference } = caller;
   headers.set(
     CALLER_HEADER,
-    encoded(via ? { login, peer: via.peer } : { login }),
+    base64urlJson(via ? { login, peer: via.peer } : { login }),
   );
   if (label) headers.set(PROFILE_HEADER, profileOf(label));
-  if (tokenReference) headers.set(TOKEN_HEADER, encoded(tokenReference));
+  if (tokenReference) headers.set(TOKEN_HEADER, base64urlJson(tokenReference));
   if (via) headers.set(CAN_HEADER, via.can);
   // A frontend never does more than its registration allows, and it writes as a PROFILE of the person (`web-<its host>`),
   // never as the person: what only the person may do (answering their agent's permission ask) stays theirs.

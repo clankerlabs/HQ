@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { urnLogicalName } from "../host/engine.js";
-import type { DiffEvent } from "./driver.js";
+import { sha256 } from "../shared/values.ts";
+import { urnLogicalName } from "../host/stack.ts";
+import type { DiffEvent } from "./driver.ts";
 
 /**
  * A short, stable name for a reviewed plan, so `infra deploy --approve <digest>`
@@ -36,10 +36,7 @@ export function planDigest(
       ...diffs.map(field),
     );
   }
-  return createHash("sha256")
-    .update(parts.join(""), "utf8")
-    .digest("hex")
-    .slice(0, SHOWN);
+  return sha256(parts.join("")).slice(0, SHOWN);
 }
 
 /** One step as a person reads it: `op type name`. */

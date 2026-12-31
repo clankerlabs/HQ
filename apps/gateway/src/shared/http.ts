@@ -1,6 +1,7 @@
 // The answers this server gives. One shape of an error for its own routes (`{error, code, detail}`); the boards answer
 // in the open board protocol's (`{error: {code, message}}`), and `refusal` says both at once where either client may ask.
 
+import { messageOf } from "@clankerlabs/common/core/values";
 const JSON_TYPE = "application/json; charset=utf-8";
 
 export const json = (
@@ -94,10 +95,6 @@ export function errorAnswer(
   );
   return answer(500, "internal", "internal error");
 }
-
-/** What a caught value says of itself. */
-export const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /** The token of an `Authorization: Bearer` header, or null. */
 export function bearer(request: Request): string | null {

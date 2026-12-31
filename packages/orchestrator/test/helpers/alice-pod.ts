@@ -1,7 +1,7 @@
-import { planPod, type PodPlan } from "../../src/plan.js";
-import { podPaths } from "../../src/container/layout.js";
-import type { PodModelInput } from "../../src/pod/build.js";
-import { acmeHost, memberFile, podRead } from "./pod-read.js";
+import { planPod, type PodPlan } from "../../src/plan/plan.ts";
+import { podPaths } from "../../src/container/layout.ts";
+import type { PodModelInput } from "../../src/pod/build.ts";
+import { acmeHost, memberFile, podRead } from "./pod-read.ts";
 
 /**
  * A two-member + one-workspace pod for alice: `hello` (3000,

@@ -1,8 +1,8 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as cloudflare from "@pulumi/cloudflare";
-import type { OutputRef, RunContext } from "../app.js";
-import { GeneratedSecret } from "./generated-secret.js";
-import { EmailRouting } from "./email-routing.js";
+import type { OutputRef, RunContext } from "../app/app.ts";
+import { GeneratedSecret } from "./generated-secret.ts";
+import { EmailRouting } from "./email-routing.ts";
 import {
   CLIENT_ID,
   MAIL_WIRE_VERSION,
@@ -14,13 +14,12 @@ import {
   type ClientRecord,
   type FormDefinition,
   type ListDefinition,
-} from "../mail/contract.js";
-import { seal, sha256Hex } from "../mail/crypto.js";
+} from "../mail/contract.ts";
+import { seal, sha256Hex } from "../mail/crypto.ts";
 import {
   MAIL_SERVICE_LISTS_OUTPUT,
   MAIL_SERVICE_OUTPUTS,
-} from "./mail-service.js";
-import { withPriorType } from "./prior-type.js";
+} from "./mail-service.ts";
 
 /** The service a client registers with: the plain outputs of one `MailService` stage. */
 export type MailServiceRef = Record<
@@ -185,12 +184,7 @@ export class MailClient extends pulumi.ComponentResource {
     args: MailClientArgs,
     opts?: pulumi.ComponentResourceOptions,
   ) {
-    super(
-      "orchestrator:index:MailClient",
-      name,
-      {},
-      withPriorType("MailClient", opts),
-    );
+    super("orchestrator:index:MailClient", name, {}, opts);
     this.clientId = `${args.app}.${args.stage}`;
     if (!CLIENT_ID.test(this.clientId))
       throw new Error(

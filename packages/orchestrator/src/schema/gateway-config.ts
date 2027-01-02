@@ -60,11 +60,9 @@ export interface GatewayConfigEntry {
   /** The schema description of a top-level reference field. */
   describe?: string;
   /**
-   * How the engine mints a new value for `hq secrets rotate`: `hex32` a random 32-byte hex
-   * string, `ed25519` a PKCS#8 PEM private key (the gateway's peer identity; its public half is what
-   * the peers pin).
+   * The engine mints a new value for `hq secrets rotate`: `hex32` is a random 32-byte hex string.
    */
-  mint?: "hex32" | "ed25519";
+  mint?: "hex32";
   /** What rotating it does to the people using gateway; asked to be confirmed with `--yes`. */
   rotateImpact?: string;
   /** Where to rotate a secret the engine cannot mint. */
@@ -86,14 +84,9 @@ export interface GatewayConfigEntry {
    * `clustered`: the same, for a host whose gateway is a node of a cluster
    * (`gateway.cluster`).
    *
-   * `identified`: the same, for a host whose gateway has an identity of its own among
-   * other gateways (`gateway.identity`): the one value it is taken from is the peers' (experimental).
-   *
    * `tools`: the same, for a host that runs a tools server beside its gateway (`gateway.tools`).
    */
-  when?: "serves-app" | "clustered" | "identified" | "tools";
-  /** How a structured value is written into the env file: `json` is one line of JSON (a list of peers). */
-  format?: "json";
+  when?: "serves-app" | "clustered" | "tools";
 }
 
 /** Where the gateway image holds the built web app (`apps/gateway/Dockerfile`). */
@@ -239,15 +232,6 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     why: "an extra gate: only active members of this GitHub organisation (or of any one of several, comma separated) may sign in",
   },
   {
-    env: "GATEWAY_BOARD_TEAMS",
-    source: "value",
-    field: "boardTeams",
-    sensitive: false,
-    consumer: "service",
-    required: false,
-    why: 'the boards tied to GitHub teams (`board=org/team-slug`, comma separated): only the members of a board\'s team may use it. The server asks GitHub through the App, which needs the organisation permission "Members: read"',
-  },
-  {
     env: "GATEWAY_BOARD_GUESTS",
     source: "value",
     field: "boardGuests",
@@ -273,6 +257,15 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     consumer: "service",
     required: false,
     why: "narrow an existing default board once: if its starting grant was never edited, everyone keeps read, post, react and label and loses manage, which goes to the logins of GATEWAY_DEFAULT_MANAGERS; off unless true",
+  },
+  {
+    env: "GATEWAY_PEOPLE_MAY_ALLOW",
+    source: "value",
+    field: "peopleMayAllow",
+    sensitive: false,
+    consumer: "service",
+    required: false,
+    why: "whether a person may let their own agents reach one more address for an hour, past the list of `egress.allow`; off unless true",
   },
   {
     env: "GATEWAY_TOKEN_TTL_DAYS",
@@ -407,39 +400,6 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
     why: "the store's region (`auto` for R2)",
   },
   {
-    env: "GATEWAY_IDENTITY_ID",
-    source: "value",
-    field: "identity.id",
-    sensitive: false,
-    consumer: "service",
-    required: true,
-    when: "identified",
-    why: "the name this gateway signs its peer tokens with and the peers pin (`gateway.identity.id`): the `iss` of every token it sends",
-    note: "THIS GATEWAY HAS AN IDENTITY AMONG OTHER GATEWAYS (`gateway.identity`,\nexperimental): it signs short-lived tokens that name it and the gateway they\nare for, and it answers a gateway only when its operator pinned that gateway's\npublic key (`gateway.peers`). A gateway that lists no peer answers no peer.",
-  },
-  {
-    env: "GATEWAY_PEERS",
-    source: "value",
-    field: "peers",
-    format: "json",
-    sensitive: false,
-    consumer: "service",
-    required: false,
-    when: "identified",
-    why: "the gateways this one talks to (`gateway.peers`): a JSON list of {id, origin, key, vouch, link}; the keys are public keys, not secrets",
-  },
-  {
-    env: "GATEWAY_BOARD_PEERS",
-    source: "value",
-    field: "boardPeers",
-    format: "json",
-    sensitive: false,
-    consumer: "service",
-    required: false,
-    when: "identified",
-    why: "the teams of a peer that may use one board of this gateway (`gateway.boardPeers`): a JSON object of board -> [{peer, team, can, link}]",
-  },
-  {
     env: "GATEWAY_TOOLS_ORIGIN",
     source: "computed",
     sensitive: false,
@@ -560,22 +520,6 @@ export const GATEWAY_CONFIG: readonly GatewayConfigEntry[] = [
       "gives THIS host a key the other hosts of the cluster do not hold: its node cannot join them until each of them stores the same value (`hq secrets set`, the value on stdin) and has restarted on it. For a cluster of several hosts make one value yourself (`openssl rand -hex 32`) and set it on every host before any converge",
   },
   {
-    env: "GATEWAY_IDENTITY_KEY",
-    source: "ref",
-    field: "identity.keyFrom",
-    sensitive: true,
-    consumer: "service",
-    required: true,
-    when: "identified",
-    defaultRef: "secret:gatewayIdentityKey",
-    why: "the private key (Ed25519, PEM) this gateway signs its peer tokens with: the same value on every node of a cluster, never in a repository, an image or a backup of the data volume",
-    describe:
-      "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
-    mint: "ed25519",
-    rotateImpact:
-      "gives this gateway a new identity: every peer that pinned the old public key refuses it until that peer pins the new one (publish the new public half first; `key` takes two entries for the change). For a cluster of several hosts store ONE value on every host before any converge",
-  },
-  {
     env: "GATEWAY_TOOLS_SECRET",
     source: "ref",
     field: "tools.secretFrom",
@@ -690,14 +634,12 @@ export function appRoutedByTraefik(spec: {
 export function gatewayRowsFor(
   servesApp: boolean,
   clustered = false,
-  identified = false,
   tools = false,
 ): GatewayConfigEntry[] {
   return GATEWAY_CONFIG.filter(
     (e) =>
       (e.when !== "serves-app" || servesApp) &&
       (e.when !== "clustered" || clustered) &&
-      (e.when !== "identified" || identified) &&
       (e.when !== "tools" || tools),
   );
 }
@@ -706,7 +648,6 @@ export function gatewayRowsFor(
 export function gatewayRowsOf(spec: {
   gateway?: {
     cluster?: unknown;
-    identity?: unknown;
     tools?: unknown;
     app?: { serve?: string };
   };
@@ -714,7 +655,6 @@ export function gatewayRowsOf(spec: {
   return gatewayRowsFor(
     spec.gateway?.app?.serve === "host",
     spec.gateway?.cluster !== undefined,
-    spec.gateway?.identity !== undefined,
     spec.gateway?.tools !== undefined,
   );
 }
@@ -843,18 +783,14 @@ export function clusterFleetProblems(
 
 /**
  * The text a `gateway:` value is written into the env file as: a list is comma separated, a board
- * map is `board=org/team` pairs, and a row marked `format: "json"` (the peers) is one line of JSON.
+ * map is `board=login` pairs.
  */
-export function gatewayValueText(
-  v: unknown,
-  format?: GatewayConfigEntry["format"],
-): string {
-  if (format === "json") return JSON.stringify(v);
+export function gatewayValueText(v: unknown): string {
   if (Array.isArray(v)) return v.map(String).join(",");
   if (v !== null && typeof v === "object")
     return Object.entries(v as Record<string, string | string[]>)
-      .flatMap(([board, teams]) =>
-        (Array.isArray(teams) ? teams : [teams]).map((t) => `${board}=${t}`),
+      .flatMap(([board, logins]) =>
+        (Array.isArray(logins) ? logins : [logins]).map((l) => `${board}=${l}`),
       )
       .join(",");
   return String(v);
@@ -906,260 +842,16 @@ const REMOTE_GATEWAY_ENVS: ReadonlySet<string> = new Set([
 export function gatewayRefEntriesFor(block: {
   remote?: boolean | undefined;
   cluster?: unknown;
-  identity?: unknown;
   tools?: unknown;
 }): GatewayConfigEntry[] {
   const rows = gatewayRefEntries().filter(
     (r) =>
       (r.when !== "clustered" || block.cluster !== undefined) &&
-      (r.when !== "identified" || block.identity !== undefined) &&
       (r.when !== "tools" || block.tools !== undefined),
   );
   return block.remote
     ? rows.filter((r) => REMOTE_GATEWAY_ENVS.has(r.env))
     : rows;
-}
-
-// ── Peers (experimental): this gateway's identity among other gateways ──────────────────────
-
-/** A gateway's name among others, as a peer pins it (the shape of an id in the app's `GATEWAYS`). */
-export const PEER_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
-/** A public key as a peer's entry writes it: `ed25519:` and the 32 raw bytes in base64url. */
-export const PEER_KEY_PATTERN = /^ed25519:[A-Za-z0-9_-]{43}$/;
-/** The permissions a peer's person may be given: never `manage` (nor `all` and `sync`, which include it or act as the board's). */
-const PEER_CAN_PERMISSIONS = new Set(["read", "post", "react", "label"]);
-const PEER_CAN_PATTERN =
-  /^(?:\*|[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?)$/;
-
-/**
- * What is wrong with a ceiling written as the board's own form (`dev/=read,post;*=read`), or undefined.
- * A peer's person is never a manager of this gateway's board, so `manage`, `all` and `sync` are refused
- * here, not dropped: the operator must not believe a grant exists that does not.
- */
-export function peerCeilingProblem(can: string): string | undefined {
-  if (can.length > 1000) return "is at most 1000 characters";
-  const seen = new Set<string>();
-  const entries = can
-    .split(";")
-    .map((e) => e.trim())
-    .filter(Boolean);
-  if (entries.length === 0)
-    return "lists what the peer's people may do, like `*=read,post`";
-  for (const entry of entries) {
-    const at = entry.indexOf("=");
-    if (at < 1)
-      return `entry \`${entry}\` is channel-pattern=permissions, like \`*=read,post\``;
-    const pattern = entry.slice(0, at).trim();
-    if (!PEER_CAN_PATTERN.test(pattern) || seen.has(pattern))
-      return `names \`${pattern}\` twice or it is not a channel pattern`;
-    seen.add(pattern);
-    const list = entry
-      .slice(at + 1)
-      .split(",")
-      .map((p) => p.trim());
-    const bad = list.find((p) => !PEER_CAN_PERMISSIONS.has(p));
-    if (bad !== undefined)
-      return `entry \`${entry}\` lists \`${bad}\`: a peer's people may be given read, post, react and label, never manage`;
-  }
-  return undefined;
-}
-
-/** One peer as the host spec writes it. */
-interface PeerFacts {
-  id: string;
-  origin: string;
-  key: string | readonly string[];
-}
-
-/** The public keys of a peer's entry, as a list (the entry takes one, or two for a rotation). */
-function peerKeys(peer: Pick<PeerFacts, "key">): string[] {
-  return typeof peer.key === "string" ? [peer.key] : [...peer.key];
-}
-
-/** The name of the stored secret holding a gateway's identity key (no `secret:`). */
-export function identityKeyRef(spec: {
-  gateway?: { identity?: { keyFrom?: string | undefined } | undefined };
-}): string | undefined {
-  const identity = spec.gateway?.identity;
-  if (!identity) return undefined;
-  const from = identity.keyFrom ?? "secret:gatewayIdentityKey";
-  return from.startsWith("secret:") ? from.slice(7) : from;
-}
-
-/** The origin a gateway answers on: `https://<gateway.host>`. */
-const ownOrigin = (host: string): string => `https://${host}`;
-
-/**
- * What is wrong with the peers a host spec declares, read together (the checks a schema field cannot
- * make): one line each, with the path it is about. `identity` missing while `peers` or `boardPeers`
- * is set; two peers with one id, one origin or one key; a peer that is this gateway (its id or its
- * origin); a `boardPeers` entry naming a peer that is not declared, or listed twice.
- */
-export function gatewayPeerProblems(spec: {
-  gateway?:
-    | {
-        host: string;
-        identity?: { id: string } | undefined;
-        peers?: readonly PeerFacts[] | undefined;
-        boardPeers?:
-          | Readonly<Record<string, readonly { peer: string; team: string }[]>>
-          | undefined;
-      }
-    | undefined;
-}): { path: (string | number)[]; message: string }[] {
-  const g = spec.gateway;
-  if (!g) return [];
-  const out: { path: (string | number)[]; message: string }[] = [];
-  const peers = g.peers ?? [];
-  if (!g.identity && (peers.length > 0 || g.boardPeers !== undefined))
-    out.push({
-      path: ["gateway", g.peers !== undefined ? "peers" : "boardPeers"],
-      message:
-        "`gateway.peers` and `gateway.boardPeers` need `gateway.identity`: a gateway signs the tokens it sends to its peers, so it needs a name and a key of its own (`identity: { id: <name> }`)",
-    });
-  if (g.boardPeers !== undefined && peers.length === 0)
-    out.push({
-      path: ["gateway", "boardPeers"],
-      message:
-        "`gateway.boardPeers` names peers, and `gateway.peers` declares none: declare each peer (id, origin, public key) first",
-    });
-  const ids = new Map<string, number>();
-  const origins = new Map<string, number>();
-  const keys = new Map<string, number>();
-  peers.forEach((p, i) => {
-    const at = (field: string): (string | number)[] => [
-      "gateway",
-      "peers",
-      i,
-      field,
-    ];
-    if (ids.has(p.id))
-      out.push({
-        path: at("id"),
-        message: `peer \`${p.id}\` is declared twice (entries ${ids.get(p.id)! + 1} and ${i + 1}): a peer id names one gateway`,
-      });
-    ids.set(p.id, i);
-    if (g.identity && p.id === g.identity.id)
-      out.push({
-        path: at("id"),
-        message: `peer \`${p.id}\` is this gateway (\`gateway.identity.id\`): a gateway does not list itself`,
-      });
-    const origin = p.origin.toLowerCase();
-    if (origin === ownOrigin(g.host))
-      out.push({
-        path: at("origin"),
-        message: `peer \`${p.id}\` has the origin of this gateway (${p.origin}): a gateway does not list itself`,
-      });
-    const sameOrigin = origins.get(origin);
-    if (sameOrigin !== undefined)
-      out.push({
-        path: at("origin"),
-        message: `peers \`${peers[sameOrigin]!.id}\` and \`${p.id}\` have one origin (${p.origin}): one gateway is one peer`,
-      });
-    origins.set(origin, i);
-    const mine = peerKeys(p);
-    if (new Set(mine).size !== mine.length)
-      out.push({
-        path: at("key"),
-        message: `peer \`${p.id}\` lists one key twice`,
-      });
-    for (const k of new Set(mine)) {
-      const other = keys.get(k);
-      if (other !== undefined && other !== i)
-        out.push({
-          path: at("key"),
-          message: `peers \`${peers[other]!.id}\` and \`${p.id}\` pin one public key: a key belongs to one gateway`,
-        });
-      keys.set(k, i);
-    }
-  });
-  for (const [board, entries] of Object.entries(g.boardPeers ?? {})) {
-    const seen = new Set<string>();
-    entries.forEach((e, i) => {
-      if (!ids.has(e.peer))
-        out.push({
-          path: ["gateway", "boardPeers", board, i, "peer"],
-          message: `board \`${board}\` names the peer \`${e.peer}\`, which \`gateway.peers\` does not declare`,
-        });
-      const k = `${e.peer}\u0000${e.team.toLowerCase()}`;
-      if (seen.has(k))
-        out.push({
-          path: ["gateway", "boardPeers", board, i],
-          message: `board \`${board}\` lists the team \`${e.team}\` of the peer \`${e.peer}\` twice`,
-        });
-      seen.add(k);
-    });
-  }
-  return out;
-}
-
-/**
- * What is wrong with the identities of the hosts of ONE fleet, read together. Hosts that run the
- * SAME gateway (one `gateway.host`) must agree on the identity id and the stored key (every node of
- * a cluster signs as one gateway), as the cluster key is checked; hosts that run DIFFERENT gateways
- * must not share an identity id or a key (a key names one gateway). One line per problem, naming the hosts.
- */
-export function gatewayIdentityFleetProblems(
-  hosts: Readonly<
-    Record<
-      string,
-      {
-        gateway?:
-          | {
-              host: string;
-              remote?: boolean | undefined;
-              identity?:
-                | { id: string; keyFrom?: string | undefined }
-                | undefined;
-            }
-          | undefined;
-      }
-    >
-  >,
-): string[] {
-  const out: string[] = [];
-  const runs = Object.keys(hosts)
-    .sort()
-    .filter((n) => {
-      const g = hosts[n]!.gateway;
-      return g !== undefined && g.remote !== true;
-    });
-  for (let i = 0; i < runs.length; i++) {
-    for (let j = i + 1; j < runs.length; j++) {
-      const a = runs[i]!;
-      const b = runs[j]!;
-      const ga = hosts[a]!.gateway!;
-      const gb = hosts[b]!.gateway!;
-      const ka = identityKeyRef(hosts[a]!);
-      const kb = identityKeyRef(hosts[b]!);
-      if (ga.host === gb.host) {
-        if (!ga.identity !== !gb.identity)
-          out.push(
-            `hosts ${a} and ${b} both run the gateway ${ga.host}, and only one of them has \`gateway.identity\`: give both the same \`gateway.identity\`, or give each its own \`gateway.host\``,
-          );
-        else if (ga.identity && gb.identity) {
-          if (ga.identity.id !== gb.identity.id)
-            out.push(
-              `hosts ${a} and ${b} both run the gateway ${ga.host} but sign as different gateways (\`gateway.identity.id\`: ${ga.identity.id} and ${gb.identity.id}): the hosts of one gateway share one identity`,
-            );
-          if (ka !== kb)
-            out.push(
-              `hosts ${a} and ${b} both run the gateway ${ga.host} but name different identity keys (\`gateway.identity.keyFrom\`: ${ka} and ${kb}): the hosts of one gateway share one key`,
-            );
-        }
-      } else if (ga.identity && gb.identity) {
-        if (ga.identity.id === gb.identity.id)
-          out.push(
-            `hosts ${a} and ${b} run different gateways (${ga.host} and ${gb.host}) with one \`gateway.identity.id\` (${ga.identity.id}): each gateway is named once`,
-          );
-        if (ka === kb)
-          out.push(
-            `hosts ${a} and ${b} run different gateways (${ga.host} and ${gb.host}) with one identity key (\`${ka}\`): each gateway signs with a key of its own`,
-          );
-      }
-    }
-  }
-  return out;
 }
 
 /** What is wrong with a host's \`gateway.tools\`, one line for each thing (the checks a schema field cannot make). */

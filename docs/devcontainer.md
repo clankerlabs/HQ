@@ -30,7 +30,7 @@ flowchart LR
 
 ```jsonc
 {
-  "image": "ghcr.io/acme/factory-base:5", // your HQ's own, with every tool in it
+  "image": "ghcr.io/acme/factory-base:6", // your HQ's own, with every tool in it
   "forwardPorts": [3000, 5432],
   "portsAttributes": {
     "3000": { "label": "web" },
@@ -67,9 +67,9 @@ flowchart LR
 ```
 
 - **The base image** is your HQ's own. A repository whose container is built `FROM` the engine's base image names
-  the registry namespace its HQ builds into (`FROM ghcr.io/acme/factory-base:5`), and
+  the registry namespace its HQ builds into (`FROM ghcr.io/acme/factory-base:6`), and
   `hq init devcontainer --image-namespace ghcr.io/acme` writes the `image` of a file that uses that image as it is
-  (`ghcr.io/acme/factory-base:5`). The project publishes no image: your HQ builds `factory-base` with its `Images`
+  (`ghcr.io/acme/factory-base:6`). The project publishes no image: your HQ builds `factory-base` with its `Images`
   workflow ([Build your images first](quickstart.md#build-your-images-first)), and without `--image-namespace` the
   command, run in your HQ, writes your HQ's own.
 - **Schema** for the block: `https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json`.
@@ -166,7 +166,7 @@ agents. `hq devcontainer build` adds them to the image the file describes, whate
 
 ```sh
 hq devcontainer build ../shop --host local     # a host that is this machine: the image stays here
-hq devcontainer build ../shop --from ghcr.io/acme/factory-base:5 --push   # any other host: to the registry
+hq devcontainer build ../shop --from ghcr.io/acme/factory-base:6 --push   # any other host: to the registry
 ```
 
 1. It builds the repository's own image, with the standard's own command line tool (the
@@ -178,7 +178,7 @@ hq devcontainer build ../shop --from ghcr.io/acme/factory-base:5 --push   # any 
    one, does not matter. The image's `ENV` lines hold in every shell, over ssh and in the file's commands.
 
 An image of yours that is already built `FROM` your HQ's `factory-base` needs none of this. Say so in the file, and it runs
-as it is: `"customizations": { "orchestrator": { "image": { "base": "ghcr.io/acme/factory-base:5" } } }`.
+as it is: `"customizations": { "orchestrator": { "image": { "base": "ghcr.io/acme/factory-base:6" } } }`.
 
 Any Linux image with `apt`, `apk`, `dnf`, `yum`, `zypper` or `pacman` will do: the command installs what is missing (ssh, git,
 tmux) with it, and an Alpine image also gets the C library HQ's programs are built for, beside its own. The HQ Features
@@ -206,7 +206,7 @@ jobs:
       - uses: clankerlabs/hq/.github/actions/setup-orchestrator@<40-character commit>
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env: { TOKEN: "${{ github.token }}" }
-      - run: node "$FACTORY_BIN" devcontainer build . --from ghcr.io/acme/factory-base:5 --push
+      - run: node "$FACTORY_BIN" devcontainer build . --from ghcr.io/acme/factory-base:6 --push
 ```
 
 A private image needs a read token on the host, by name: [`image.pull`](#customizationsorchestrator). The package
@@ -406,6 +406,30 @@ A check must fail twice in a row before anything restarts, each window then
 sits out about ten minutes, and every restart is one line in the `watchdog`
 window. `watchdog: false` leaves a window alone entirely — for a process that
 manages its own lifetime, or one whose port is deliberately not always open.
+
+### Try a change before you approve it
+
+**Try it** on a review runs the app with that change in the pod of the person who presses it. The reviewed commit is checked
+out beside the clone, each local database is copied while the app goes on using it, `updateContentCommand` and
+`postCreateCommand` run there, and the Procfile's processes then run from that copy. They keep their ports and names, so the
+change answers at the dev address, behind the same sign-in, in the place of the clone. The clone and its databases are not
+touched. Stopping it starts the processes from the clone again and deletes the code and the databases that were copied.
+`/try <review>` and `/try stop`, written to your agent, do the same.
+
+It is offered for a repository that has all of these:
+
+- a `procfile`, whose processes start the app;
+- `services.postgres`, with a name in `exports` for every one of its databases, so that the app can be told of the copy;
+- a `coordination` block, and a network shared with the pod (not `isolated`).
+
+What to know:
+
+- One change at a time in a pod. Trying another takes its place.
+- Only the databases are copied. The object store, the cache and every outside service are the ones the app always uses, so an
+  email or a payment the app sends is real.
+- The setup commands run as the developer, with the `sudo` a terminal there has.
+- The disk needs free space for twice the size of the databases, or it is not started.
+- A change that does not start leaves nothing behind, and the review says why.
 
 ### Who may open a public port
 

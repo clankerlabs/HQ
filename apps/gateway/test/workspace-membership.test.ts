@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { fakeGithub, testServer, wsClient } from "./helpers.ts";
-import { call as callAt } from "./peers-kit.ts";
+import { call as callAt } from "./two-hqs-kit.ts";
 
 const USERS = {
   ghp_octo: { login: "octo", id: 1001 },

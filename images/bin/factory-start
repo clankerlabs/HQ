@@ -94,6 +94,21 @@ if [ -r "$POD" ] && own="$(jq -er --arg me "$ME" '.repos[]? | select(.name == $m
   IN_POD=1
 fi
 
+# TRYING A CHANGE (factory-try). While a review's change is being tried, the
+# Procfile windows run from its copy of the code, with the env file that names
+# the copies of the databases; every other window (the chat agents, the sync)
+# stays in the checkout. The mark is a file, so a restart, the watchdog and a
+# container that boots again all start the windows from the same place.
+if [ "$IN_POD" = 1 ]; then WORKTREES_DIR="$WORKSPACES_DIR/.worktrees"; else WORKTREES_DIR="$(dirname "$WORK_DIR")/.worktrees"; fi
+TRY_DIR="$WORKTREES_DIR/.try"
+TRY_COPY="$WORKTREES_DIR/try/$ME"
+case "$ENV_FILE" in /*) TRY_ENV="$TRY_DIR/$ME.env" ;; *) TRY_ENV="$TRY_COPY/$ENV_FILE" ;; esac
+trying() { [ -e "$TRY_DIR/$ME.shown" ]; }
+case "$PROCFILE" in "$REPO_DIR"/*) TRY_PROCFILE="$TRY_COPY/${PROCFILE#"$REPO_DIR"/}" ;; *) TRY_PROCFILE="$PROCFILE" ;; esac
+# shellcheck disable=SC2034 # factory-try puts the processes back from it
+MAIN_PROCFILE="$PROCFILE"
+if trying; then PROCFILE="$TRY_PROCFILE"; fi
+
 # factory_sibling_repos FILE ME -- "name<TAB>path<TAB>kind" per repo of the
 # pod other than this member (ME = this member's repo.name): container
 # members first, in record order, then workspaces. Every repo is a
@@ -172,9 +187,13 @@ sq() {
   printf "'%s'" "$out"
 }
 
-# window_run_line CMD -- what a window is sent: the repo's environment, then CMD.
+# window_run_line NAME CMD -- what a window is sent: the repo's environment, then CMD.
 window_run_line() {
-  printf 'cd %s && set -a && . %s && set +a && %s' "$(sq "$WORK_DIR")" "$(sq "$ENV_PATH")" "$1"
+  local dir="$WORK_DIR" env="$ENV_PATH"
+  if trying && factory_procfile_entries "$PROCFILE" | cut -f1 | grep -Fqx -- "$1"; then
+    dir="$TRY_COPY" env="$TRY_ENV"
+  fi
+  printf 'cd %s && set -a && . %s && set +a && %s' "$(sq "$dir")" "$(sq "$env")" "$2"
 }
 
 # window_backoff_active NAME [STATE_DIR [SECONDS]] -- the watchdog restarted
@@ -219,7 +238,7 @@ window_create() {
     flock -w "${FACTORY_WINDOW_LOCK_WAIT:-15}" 9 || exit 3
     window_transition "$(window_state "$1")" start >/dev/null || exit 10
     tmux new-window -t "$SESSION" -n "$1" || exit 4
-    tmux send-keys -t "$SESSION:$1" "$(window_run_line "$2")" Enter || exit 4
+    tmux send-keys -t "$SESSION:$1" "$(window_run_line "$1" "$2")" Enter || exit 4
   ) 9>>"$(window_lock_file "$1")"
 }
 
@@ -230,7 +249,7 @@ window_relaunch() {
   (
     flock -w "${FACTORY_WINDOW_LOCK_WAIT:-15}" 9 || exit 3
     window_transition "$(window_state "$1")" relaunch >/dev/null || exit 10
-    tmux send-keys -t "$SESSION:$1" "$(window_run_line "$2")" Enter || exit 4
+    tmux send-keys -t "$SESSION:$1" "$(window_run_line "$1" "$2")" Enter || exit 4
   ) 9>>"$(window_lock_file "$1")"
 }
 
@@ -410,6 +429,17 @@ if ! grep -Fqx -- "watchdog" <<<"$windows" \
   launch "watchdog" "factory-watchdog"
 fi
 
+# Trying a change before it is approved (factory-try): where a person can ask for it (the board), and
+# every database is a local one the app is told of by a variable, so that a copy of it can take its place.
+# A member in a network of its own is left out: the pod's address cannot show it.
+if [ -n "$PROC_NAMES" ] \
+  && jq -e '.coordination != null and (.services.postgres // empty | .databases - [.exports[]] == [])' "$M" >/dev/null \
+  && [ "$(jq -r --arg me "$ME" '.repos[]? | select(.name == $me) | .netns' "$POD" 2>/dev/null)" != isolated ]; then
+  grep -Fqx -- "try" <<<"$windows" || grep -Fqx -- "try" <<<"$PROC_NAMES" || launch "try" "factory-try watch"
+else
+  rm -f "$TRY_DIR/$ME.ready"
+fi
+
 # The chat agents: the coding agents answering in the app's chat
 # (`coordinator agent run`, packages/coordinator/src/agent/runner.ts), one window each,
 # unless the Procfile declared its own `chat` entry, and only under `coordination:`
@@ -466,7 +496,6 @@ CHAT_FIRST="${CHAT_HARNESSES%% *}"
 # agent, under WORKTREES_DIR/<agent label>); the first keeps the checkout. With one agent there is
 # no "after the first".
 CHAT_TREES="$(jq -r 'if .agents.chat.worktrees == true then "1" else "0" end' "$M" 2>/dev/null || echo 0)"
-if [ "$IN_POD" = 1 ]; then WORKTREES_DIR="$WORKSPACES_DIR/.worktrees"; else WORKTREES_DIR="$(dirname "$WORK_DIR")/.worktrees"; fi
 chat_window() { # HARNESS -- the window's name: `chat` for Claude Code, `chat-<harness>` for the others
   if [ "$1" = claude ]; then echo chat; else echo "chat-$1"; fi
 }
@@ -477,7 +506,7 @@ if [ "$CHAT_ON" = 1 ] && ! grep -Fqx -- "chat" <<<"$PROC_NAMES"; then
     wanted="$wanted$win "
     grep -Fqx -- "$win" <<<"$PROC_NAMES" && continue
     clear_label="$(factory_chat_label "$CHAT_LABEL" "$h")"
-    label_env="FACTORY_GATEWAY_LABEL=$clear_label "
+    label_env="FACTORY_GATEWAY_LABEL=$clear_label FACTORY_TRY_DIR=$(sq "$TRY_DIR") "
     who="the $h chat agent"
     # The agent's own worktrees (agents.chat.worktrees, every agent after the first): made when the
     # window starts and checked again at every start, so a repository the pod gained since is

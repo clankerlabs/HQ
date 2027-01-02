@@ -402,14 +402,14 @@ describe("devcontainer build", () => {
   });
 
   it("says what to do when the base image is not there", async () => {
-    const w = world({ image: "python:3.12" }, ["localhost/hq/factory-base:5"]);
-    await assert.rejects(w.build({ from: "localhost/hq/factory-base:5" }), {
+    const w = world({ image: "python:3.12" }, ["localhost/hq/factory-base:6"]);
+    await assert.rejects(w.build({ from: "localhost/hq/factory-base:6" }), {
       message: /hq host images/,
     });
   });
 
   it("a file whose image runs as it is has nothing to build; --print prints and runs nothing", async () => {
-    const none = world({ image: "ghcr.io/acme/factory-base:5" });
+    const none = world({ image: "ghcr.io/acme/factory-base:6" });
     await none.build();
     assert.ok(none.out.join("\n").includes("nothing to build"));
     const print = world({ image: "python:3.12" });

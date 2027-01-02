@@ -744,8 +744,8 @@ test("the space in You is a menu even with one board: on a phone a sheet that sa
   assert.match(await sheet.locator(id("board-e2e")).innerText(), /e2e/);
   assert.equal(
     await sheet.locator("button").count(),
-    2,
-    "the one board, and New board",
+    3,
+    "the one board, New board, and a channel by link",
   );
   // New board opens the form (the form itself is create.tsx's); closed again without making one.
   await sheet.locator(id("menu-new-board")).click();

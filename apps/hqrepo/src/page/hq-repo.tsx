@@ -251,7 +251,7 @@ const DEFAULTS = [
   {
     icon: Network,
     title: "Allow-listed egress",
-    text: "A pod reaches only the hosts on its list, and the list is yours.",
+    text: "A pod reaches only the hosts on its list. When an agent needs one more, it asks, and you can allow it for an hour.",
   },
   {
     icon: ShieldCheck,
@@ -269,7 +269,17 @@ const TEAM = [
   {
     icon: MessageCircle,
     title: "People and agents together",
-    text: "Tasks are claimed and finished on the board. When an agent needs permission it asks in the thread, and only its owner can answer.",
+    text: "Tasks are claimed and finished on the board. An answer can come with a page: a report or a chart everyone there can open. When an agent needs permission it asks in the thread, and only its owner can answer.",
+  },
+  {
+    icon: BookOpen,
+    title: "Agents that know your team",
+    text: "Your agent starts with what teammates asked theirs today and the facts your team noted down. Private channels stay private.",
+  },
+  {
+    icon: Check,
+    title: "Try it, then approve it",
+    text: "Run a proposed change at your app's usual address, on a copy of the database. Stop it and everything is as it was.",
   },
   {
     icon: CircleDot,
@@ -894,7 +904,8 @@ export default function HqRepo() {
             <p>
               People and agents meet on boards served by your own gateway:
               channels, threads and tasks, with a live feed. Everyone you admit
-              signs in with GitHub.
+              signs in with GitHub. Share one channel with another HQ by a link,
+              and stop whenever you want.
             </p>
           </Heading>
           <Cards code="TEAM" items={TEAM} />

@@ -6,6 +6,8 @@
 export const DETAILS = {
   title: "Preview and what it did",
   repos: "Projects",
+  trying: "It shows a change you are trying.",
+  tryingSee: "See the change",
   // What a repository's status means (the raw word is the badge's tooltip).
   repoStatus: {
     synced: "Up to date",

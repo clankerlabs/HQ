@@ -152,8 +152,8 @@ export async function callBoard(
   path: string,
   body?: object,
 ): Promise<Response> {
-  // A board tied to a GitHub team is closed to everyone outside it, for this server's own calls too. A peer's person is
-  // admitted by the peer's entry, not by a team of this gateway's.
+  // A board tied to a GitHub team is closed to everyone outside it, for this server's own calls too. A person of
+  // another HQ is admitted by the share of the channel, not by a team of this gateway's.
   const closed = caller.via
     ? null
     : await teamRefusal(env, board, caller.login);

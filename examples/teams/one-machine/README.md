@@ -79,7 +79,6 @@ the GitHub App on `acme` with the organisation permission "Members: read" so the
 | `pod.limits.memory`, `pod.limits.cpus` | `.hq/factory.yml`           | The ceiling on each container of a pod. Required on a host that is this machine; memory is also the swap ceiling. |
 | `machine.capacity`                     | `.hq/hosts/one-machine.yml` | The share of the computer the pods may use. Without it the engine reads the whole computer's.                     |
 | `pods.max`, `pods.memoryOvercommit`    | `.hq/hosts/one-machine.yml` | At most four pods, and their memory ceilings may not add up to more than the stated memory (1 is no overcommit).  |
-| `gateway.boardTeams`                   | `.hq/hosts/one-machine.yml` | Ties each board to a GitHub team. The GitHub App needs the organisation permission "Members: read".               |
 | `gateway.boardGuests`                  | `.hq/hosts/one-machine.yml` | Logins that may use one board and nothing else. Only whoever writes the host spec can add one.                    |
 
 ## Good to know

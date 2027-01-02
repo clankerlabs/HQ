@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { ActionNeededError } from "../shared/action-needed.ts";
 import { FLEET_FILE } from "../fleet/fleet-file.ts";
 import { sharedMasker } from "../providers/secrets/mask.ts";
@@ -210,7 +210,7 @@ export async function secretsRotate(
         `secrets rotate: rotating ${row.env} ${row.rotateImpact}. Re-run with --yes to do it`,
       );
     }
-    const value = mintValue(row.mint);
+    const value = mintValue();
     sharedMasker.add([value]);
     await secretsSet(spec, provided, value, deps, source);
     return {
@@ -260,7 +260,7 @@ export async function secretsRotate(
     await secretsSet(spec, previousName, held[provided]!, deps, source);
   let current = held[provided]!;
   if (event !== "finish") {
-    current = mintValue(row.mint);
+    current = mintValue();
     sharedMasker.add([current]);
     await secretsSet(spec, provided, current, deps, source);
   }
@@ -296,14 +296,9 @@ async function readStoredValues(
 }
 
 /**
- * A fresh value of the kind a row mints: `hex32`, 32 random bytes as hex; `ed25519`, a private key as
- * a PKCS#8 PEM (the gateway's identity among its peers: its public half is what they pin). Never logged.
+ * A fresh value of the kind a row mints: 32 random bytes as hex. Never logged.
  */
-function mintValue(kind: "hex32" | "ed25519"): string {
-  if (kind === "hex32") return randomBytes(32).toString("hex");
-  const { privateKey } = generateKeyPairSync("ed25519");
-  return privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-}
+const mintValue = (): string => randomBytes(32).toString("hex");
 
 /**
  * Mint every gateway secret the engine generates (the broker key) that the
@@ -322,10 +317,6 @@ export async function mintMissingGatewaySecrets(
   const minted: string[] = [];
   for (const row of gatewayRefEntriesFor(block)) {
     if (!row.mint || (opts.only && !opts.only.includes(row.env))) continue;
-    // Every node of a cluster signs as one gateway with ONE key: a node that minted its own would be
-    // a second identity the peers never pinned. The shared value is stored on each host, not minted.
-    if (row.env === "GATEWAY_IDENTITY_KEY" && block.cluster !== undefined)
-      continue;
     const v = gatewayFieldValue(block, row.field!);
     if (typeof v !== "string") continue;
     const name = secretName(v);

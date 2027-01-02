@@ -20,9 +20,9 @@ interface Props {
 }
 
 export function FirstRun({ className, beside }: Props) {
-  const { sidebar: sb, agentsHere, setCreating } = useChat();
-  const agent = agentsHere && sb.myAgents.length ? sb.myAgents[0] : null;
-  const noAgent = !beside && agentsHere && !agent;
+  const { sidebar: sb, setCreating } = useChat();
+  const agent = sb.myAgents[0] ?? null;
+  const noAgent = !beside && !agent;
   const link = setupUrl();
   return (
     <StatePanel

@@ -1,4 +1,3 @@
-import * as yaml from "yaml";
 import { sha256 } from "../shared/values.ts";
 import type { ResolvedManifest } from "../schema/resolved.ts";
 import type { PodEgressPaths } from "./layout.ts";
@@ -64,7 +63,9 @@ export const EGRESS_IMAGE =
   "ironsh/iron-proxy:0.52.0@sha256:004fdc067dc4cc47cebfc0dab3c63ab9a5e21a3230c965e69775a565df99efc6";
 
 /** Where the proxy finds its files (iron-proxy's documented layout). */
-export const EGRESS_CONFIG_MOUNT = "/etc/iron-proxy/proxy.yaml";
+/** A folder, so that the file `net` renames into place is the one the proxy reads at its next reload. */
+export const EGRESS_CONFIG_DIR_MOUNT = "/etc/iron-proxy/config";
+export const EGRESS_CONFIG_MOUNT = `${EGRESS_CONFIG_DIR_MOUNT}/proxy.yaml`;
 export const EGRESS_CA_CERT_MOUNT = "/etc/iron-proxy/ca.crt";
 export const EGRESS_CA_KEY_MOUNT = "/etc/iron-proxy/ca.key";
 export const EGRESS_SECRETS_MOUNT = "/etc/iron-proxy/secrets";
@@ -306,12 +307,14 @@ export function podEgressConnect(
 
 /**
  * `_egress/connect.json`, what `factory-pod-connections` reads: the servers
- * and the file each one's value goes to. No value in it.
+ * and the file each one's value goes to, and whether a person may allow one
+ * more address (`gateway.peopleMayAllow`). No value in it.
  */
 export function renderConnectMap(
   servers: readonly EgressConnectServer[],
+  addresses: boolean,
 ): string {
-  return `${JSON.stringify({ servers: servers.map(({ name, bearer }) => ({ name, bearer })) }, null, 2)}\n`;
+  return `${JSON.stringify({ servers: servers.map(({ name, bearer }) => ({ name, bearer })), addresses }, null, 2)}\n`;
 }
 
 export interface EgressPlan {
@@ -606,7 +609,8 @@ export function renderProxyConfig(plan: EgressPlan): string {
     },
     log: { level: "info" },
   };
-  return yaml.stringify(doc, { lineWidth: 0 });
+  // JSON is YAML: `net` adds the addresses a person allowed with jq (images/bin/factory-pod-connections).
+  return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
 /**

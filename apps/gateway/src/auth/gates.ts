@@ -5,7 +5,6 @@
 import { isObject, messageOf } from "@clankerlabs/common/core/values";
 import type { Env } from "../shared/env.ts";
 import { guestBoardsOf } from "../board/guests.ts";
-import { peersAdmit } from "../peers/membership.ts";
 import { at, type JsonObject, readJson, string } from "../shared/json.ts";
 import { AGENT_LABEL_RE, LOGIN_RE } from "../shared/names.ts";
 import { repoAccess } from "./access.ts";
@@ -152,7 +151,7 @@ async function admitMember(
 
 /**
  * Who a GitHub token is and whether they may sign in: a member (every gate says yes), a guest (every gate is asked, one
- * DEFINITELY says no, and a setting or a peer's team gives the login at least one board), or an AuthError. A person the
+ * DEFINITELY says no, and a setting gives the login at least one board), or an AuthError. A person the
  * gates admit is never a guest, and a gate that could not be asked never makes one.
  */
 export async function admit(
@@ -164,12 +163,7 @@ export async function admit(
     return await admitMember(env, github, token);
   } catch (e) {
     if (!(e instanceof AuthError) || e.because !== "refused" || !e.who) throw e;
-    // A peer is asked now and the answer kept nowhere: this can run inside the Auth object, which cannot call itself. The
-    // first request of the token asks again and keeps it.
-    if (
-      guestBoardsOf(env, e.who.login).length ||
-      (await peersAdmit(env, e.who.login))
-    )
+    if (guestBoardsOf(env, e.who.login).length)
       return { who: e.who, guest: true, detail: null };
     throw e;
   }

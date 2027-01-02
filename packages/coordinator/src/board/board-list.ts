@@ -1,5 +1,4 @@
-// `hq board list`: the boards of one gateway, of every gateway this machine is signed in to, or of a gateway and its
-// peers. One line of JSON for each board.
+// `hq board list`: the boards of one gateway, or of every gateway this machine is signed in to. One line of JSON for each board.
 import {
   ask,
   printJson,
@@ -13,16 +12,6 @@ import { sameServer } from "../client/gateways.ts";
 type Board = Record<string, unknown>;
 interface Boards {
   boards: Board[];
-}
-/** What a gateway heard of one of its peers. */
-interface Peer {
-  peer: string;
-  status: string;
-  boards?: Board[];
-  /** How old its last answer is, in seconds. */
-  age_s?: number;
-  reason?: string;
-  detail?: string;
 }
 
 export async function listBoards(
@@ -67,48 +56,4 @@ export async function listAllGateways(
     }
   }
   return exitCode;
-}
-
-/**
- * `board list --gateway`: the boards of this gateway and, through it, of the peers it talks to: `{gateway, name,
- * newest, mentions, asks}`, a board of a peer that did not answer just now carrying `stale: true` and `age_s`. A peer
- * that cannot be read is said on stderr with its reason and is NOT a failure: the list is the answer, and the exit
- * code is 1 only when this gateway itself cannot be read.
- */
-export async function listWithPeers(
-  gateway: Access,
-  terminal: Terminal,
-): Promise<number> {
-  const { stderr } = terminal;
-  let id: string;
-  let boards: Board[];
-  let peers: Peer[];
-  try {
-    ({ id = "" } = await ask<{ id?: string }>(
-      gateway,
-      "GET",
-      "/auth/gateways",
-    ));
-    ({ boards } = await ask<Boards>(gateway, "GET", "/auth/summary"));
-    ({ peers = [] } = await ask<{ peers?: Peer[] }>(
-      gateway,
-      "GET",
-      "/auth/summary/peers",
-    ));
-  } catch (e) {
-    stderr.write(`error: ${unreadable(gateway.url, e)}\n`);
-    return 1;
-  }
-  for (const b of boards) printJson(terminal, { gateway: id, ...b });
-  for (const p of peers) {
-    const isStale = p.status === "stale";
-    const age = isStale ? { stale: true, age_s: p.age_s } : {};
-    for (const b of p.boards ?? [])
-      printJson(terminal, { gateway: p.peer, ...b, ...age });
-    if (p.status === "ok") continue;
-    stderr.write(
-      `hq: ${p.peer}: ${isStale ? "not answering" : p.status}: ${p.reason ?? ""}${p.detail ? ` (${p.detail})` : ""}${isStale ? `, last answer ${p.age_s} s ago` : ""}\n`,
-    );
-  }
-  return 0;
 }

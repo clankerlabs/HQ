@@ -464,14 +464,6 @@ describe("examples/teams", () => {
         }
         // every organisation, repository owner and team is one of the placeholders
         const OWNERS = new Set(["acme", "beta", "acme-labs"]);
-        const orgsOf = (text: string): string[] => {
-          const found: string[] = [];
-          for (const m of text.matchAll(
-            /\b([a-z][a-z0-9-]*)\/[a-z][a-z0-9-]*/g,
-          ))
-            found.push(m[1]!);
-          return found;
-        };
         for (const f of fleets) {
           const parsed = parseFleetText(fs.readFileSync(f, "utf8"), f).fleet!;
           for (const r of parsed.repos)
@@ -484,15 +476,11 @@ describe("examples/teams", () => {
             yaml.parse(fs.readFileSync(f, "utf8")) as {
               gateway?: {
                 githubOrg?: string | string[];
-                boardTeams?: Record<string, string | string[]>;
               };
             }
           ).gateway;
           for (const o of [g?.githubOrg ?? []].flat())
             assert.equal(OWNERS.has(o), true);
-          for (const teams of Object.values(g?.boardTeams ?? {}))
-            for (const o of orgsOf([teams].flat().join(" ")))
-              assert.equal(OWNERS.has(o), true);
         }
       });
     });

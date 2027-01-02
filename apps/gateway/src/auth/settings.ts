@@ -1,13 +1,6 @@
 // The sign-in settings, read from the Worker's bindings.
 import type { Settings } from "../shared/env.ts";
-import {
-  type BoardTeam,
-  gateMode,
-  gateOrgs,
-  gateProblem,
-  gateRepos,
-  parseBoardTeams,
-} from "../shared/gate.ts";
+import { gateMode, gateOrgs, gateProblem, gateRepos } from "../shared/gate.ts";
 
 export interface GithubSettings {
   readonly mode: "github" | "open";
@@ -21,7 +14,6 @@ export interface GithubSettings {
   readonly api: string;
   readonly url: string;
   readonly orgs: readonly string[];
-  readonly boardTeams: ReadonlyMap<string, readonly BoardTeam[]>;
   readonly users: readonly string[];
   readonly ttlDays: number;
 }
@@ -55,8 +47,6 @@ export function githubSettings(env: Settings): GithubSettings {
     url: (env.GATEWAY_GITHUB_URL || "https://github.com").replace(/\/+$/, ""),
     // The organisations that admit a person: a member of any one signs in.
     orgs: gateOrgs(env.GATEWAY_GITHUB_ORG),
-    // board name -> the teams whose members may use it.
-    boardTeams: parseBoardTeams(env.GATEWAY_BOARD_TEAMS).boards,
     users: (env.GATEWAY_GITHUB_USERS ?? "")
       .split(",")
       .map((s) => s.trim().toLowerCase())

@@ -5,7 +5,7 @@ import type { Grant, Principal } from "../src/api/answers.ts";
 import {
   type AccessApi,
   channelRule,
-  closeBatch,
+  keepBatch,
   covers,
   createAccess,
   isLogin,
@@ -13,6 +13,7 @@ import {
   patternOf,
   peopleOf,
   userPrincipal,
+  writable,
 } from "../src/chat/access.ts";
 
 const user = (userId: string): Principal => ({
@@ -59,16 +60,15 @@ test("a pattern reaches its channel and what is under it, `*` reaches all, a bar
 
 test("a channel the grants do not single out is open: the board default is the only rule", () => {
   const r = channelRule(BOARD, "team");
-  assert.equal(r.open, true);
-  assert.equal(r.private, false);
+  assert.equal(r.use, "open");
   assert.equal(r.pattern, null);
   assert.deepEqual(r.members, []);
-  assert.equal(channelRule(SECRET, "team").private, false);
+  assert.equal(channelRule(SECRET, "team").use, "open");
 });
 
 test("a channel with a lock and some people is private, and says who and through which grant", () => {
   const r = channelRule(SECRET, "secret");
-  assert.equal(r.private, true);
+  assert.equal(r.use, "private");
   assert.equal(r.own, true);
   assert.equal(r.pattern, "secret/");
   assert.deepEqual(r.locks, ["g6"]);
@@ -83,24 +83,23 @@ test("a channel with a lock and some people is private, and says who and through
   );
   // a channel under it is covered by the same grants, but they are the parent's
   const sub = channelRule(SECRET, "secret/plans");
-  assert.equal(sub.private, true);
+  assert.equal(sub.use, "private");
   assert.equal(sub.own, false);
 });
 
-test("the most specific pattern wins, and an open grant at it makes the channel open again", () => {
+test("the most specific pattern wins, and an open grant at it makes the channel readable again", () => {
   const grants: Grant[] = [
     ...SECRET,
     {
       id: "g9",
       principals: [{ kind: "all-users" }],
-      can: { "secret/public/": ["read"] },
+      can: { "secret/public/": ["read", "post"] },
     },
   ];
   const sub = channelRule(grants, "secret/public");
   assert.equal(sub.pattern, "secret/public/");
-  assert.equal(sub.open, true);
-  assert.equal(sub.private, false);
-  assert.equal(channelRule(grants, "secret/other").private, true);
+  assert.equal(sub.use, "open");
+  assert.equal(channelRule(grants, "secret/other").use, "private");
 });
 
 test("people are listed once, with every grant they come through", () => {
@@ -132,7 +131,7 @@ test("names are checked before anything is sent: logins, with or without the @, 
 });
 
 test("closing is one batch with the maker first; a person added gets read, post, react and label", () => {
-  assert.deepEqual(closeBatch("ops/deploys", "Ada"), [
+  assert.deepEqual(keepBatch("ops/deploys", "Ada", "private"), [
     {
       principals: [{ kind: "user", userId: "ada" }],
       can: { "ops/deploys/": "all" },
@@ -184,7 +183,7 @@ test("a manager sees the rule and the people; someone who may not manage sees ne
     "secret",
   );
   assert.equal(view.manage, true);
-  assert.equal(view.rule?.private, true);
+  assert.equal(view.rule?.use, "private");
   assert.deepEqual(
     view.people.map((p) => p.login),
     ["ada", "bob", "cy", "di"],
@@ -219,11 +218,11 @@ test("a person who manages this channel but not the board gets the controls and 
 test("closing, adding and refusing a bad name", async () => {
   const api = fakeApi();
   const access = createAccess({ api, board: "team", me: "ada" });
-  await access.close("secret");
+  await access.keep("secret", "private", null);
   assert.deepEqual(api.calls.at(-1), [
     "createGrants",
     "team",
-    closeBatch("secret", "ada"),
+    keepBatch("secret", "ada", "private"),
   ]);
   await access.add("secret", "@Bob");
   assert.deepEqual(api.calls.at(-1), [
@@ -282,7 +281,67 @@ test("a refusal from the board is thrown on, for the screen to word", async () =
     });
   };
   await assert.rejects(
-    createAccess({ api, board: "team", me: "ada" }).close("secret"),
+    createAccess({ api, board: "team", me: "ada" }).keep(
+      "secret",
+      "private",
+      null,
+    ),
     (e) => hasCode(e, "grant_lockout"),
   );
+});
+
+test("a read-only channel: everyone reads, the people with a grant to write are listed, and it switches in place", async () => {
+  const grants: Grant[] = [
+    { id: "g1", principals: [user("ada")], can: { "news/": "all" } },
+    {
+      id: "g2",
+      principals: [{ kind: "everyone" }],
+      can: { "news/": ["read", "react"] },
+    },
+    { id: "g3", principals: [user("bob")], can: { "news/": ["read"] } },
+  ];
+  const rule = channelRule(grants, "news");
+  assert.equal(rule.use, "read_only");
+  assert.deepEqual(rule.locks, ["g2"]);
+  assert.deepEqual(
+    peopleOf(rule, "ada").map((p) => p.login),
+    ["ada"],
+    "bob only reads, like everyone",
+  );
+  const calls: unknown[] = [];
+  const api = {
+    grants: async () => ({ grants }),
+    createGrants: async (...a: unknown[]) => calls.push(["create", ...a]),
+    updateGrant: async (...a: unknown[]) => calls.push(["update", ...a]),
+    removeGrant: async (...a: unknown[]) => calls.push(["remove", ...a]),
+  };
+  const access = createAccess({
+    api: api as unknown as Parameters<typeof createAccess>[0]["api"],
+    board: "team",
+    me: "ada",
+  });
+  await access.keep("news", "private", rule);
+  await access.keep("plain", "read_only", channelRule([], "plain"));
+  await access.open(rule);
+  assert.deepEqual(calls, [
+    ["update", "team", "g2", { can: { "news/": [] } }],
+    ["create", "team", keepBatch("plain", "ada", "read_only")],
+    ["remove", "team", "g2"],
+    ["remove", "team", "g1"],
+    ["remove", "team", "g3"],
+  ]);
+});
+
+test("where I may write: the most specific pattern decides, and nothing said yet holds nothing back", () => {
+  const can = {
+    "*": ["read", "post"],
+    "news/": ["read", "react"],
+    "news/team/": "all" as const,
+  };
+  assert.equal(writable(can, "general"), true);
+  assert.equal(writable(can, "news"), false);
+  assert.equal(writable(can, "news/old"), false);
+  assert.equal(writable(can, "news/team"), true);
+  assert.equal(writable({}, "general"), false);
+  assert.equal(writable(null, "news"), true);
 });

@@ -10,12 +10,10 @@
 //   * what a guest's token may reach: a DECLARED decision for every route group (`GUEST_ROUTES`). A path no
 //     entry declares is refused, so a route added later is out of a guest's reach until someone decides.
 //
-// A guest's token is marked as one when it is minted (src/auth/tokens.ts), and `authenticate` asks `guestAccessFor`
+// A guest's token is marked as one when it is minted (src/auth/tokens.ts), and `authenticate` asks `guestAccess`
 // for every request that carries it, so every route that identifies its caller is closed to a guest by
 // default; the front gate (src/board/guest-gate.ts) answers the same way for the routes that do not.
-import type { Env, Settings } from "../shared/env.ts";
-import { peerSettings } from "../peers/config.ts";
-import { peerBoards } from "../peers/membership.ts";
+import type { Settings } from "../shared/env.ts";
 import { BOARD_NAME_PATTERN, parseBoardGuests } from "../shared/gate.ts";
 import { canonicalPath } from "../shared/http.ts";
 
@@ -47,10 +45,9 @@ function guestMap(env: Settings): ReadonlyMap<string, readonly string[]> {
   return parsed.boards;
 }
 
-/** Does this gateway name any guest: logins by name, or the teams of a peer? */
+/** Does this gateway name any guest? */
 export const guestsConfigured = (env: Settings): boolean =>
-  [...guestMap(env).values()].some((logins) => logins.length > 0) ||
-  peerSettings(env).boards.size > 0;
+  [...guestMap(env).values()].some((logins) => logins.length > 0);
 
 /** The boards this login is a guest of: lower-case names, in the order the setting gives them. */
 export function guestBoardsOf(env: Settings, login: string): string[] {
@@ -99,26 +96,17 @@ export const GUEST_ROUTES: readonly GuestRoute[] = [
         ].includes(p)) ||
       (m === "GET" && ["/auth/config", "/auth/callback/github"].includes(p)),
   },
-  // A peer's own routes and the gateway's public name: a guest's token is a stranger at the first (a peer shows its own
-  // scheme there) and the second reads no token.
+  // Another HQ's own routes: the key of a shared channel is no person's token, so a guest's is a stranger's there.
   {
-    group: "peer-public",
+    group: "shared-channels",
     decision: "public",
-    match: (m, p) =>
-      p === "/.well-known/hq-gateway.json" && (m === "GET" || m === "HEAD"),
-  },
-  {
-    group: "peers",
-    decision: "refused",
-    match: (_m, p) => p === "/peers" || p.startsWith("/peers/"),
+    match: (_m, p) =>
+      p === "/share" || p === "/shares/v1" || p.startsWith("/shares/v1/"),
   },
   {
     group: "directory",
     decision: "refused",
-    match: (_m, p) =>
-      p === "/auth/gateways" ||
-      p === "/auth/summary" ||
-      p.startsWith("/auth/summary/"),
+    match: (_m, p) => p === "/auth/teams",
   },
   {
     group: "self-service",
@@ -275,14 +263,8 @@ export function guestDecision(method: string, pathname: string): GuestDecision {
   };
 }
 
-/** The peer whose team gives a person a board, and the most they may do there. */
-export interface PeerVia {
-  readonly peer: string;
-  readonly team: string;
-  readonly can: string;
-}
 export type GuestAccess =
-  | { readonly ok: true; readonly via?: PeerVia }
+  | { readonly ok: true }
   | { readonly ok: false; readonly code: string; readonly detail: string };
 
 const outOfScope = (what: string): GuestAccess => ({
@@ -294,7 +276,7 @@ const whatOf = (decision: GuestDecision): string =>
   decision.board === null ? "this route" : `the board ${decision.board}`;
 
 /**
- * May a guest's token do this, by the setting alone? A refusal is `guest_removed` when the
+ * May a guest's token do this? A refusal is `guest_removed` when the
  * login is named for no board any more, `guest_scope` for a route (or a board) a guest does not reach.
  * The detail names no login and no board but the one asked for: a guest learns nothing of the list.
  */
@@ -319,52 +301,4 @@ export function guestAccess(
   )
     return { ok: true };
   return outOfScope(whatOf(decision));
-}
-
-/**
- * `guestAccess` with the peers' word added, for a request that can wait for it: the same answer, plus `via` when the
- * board is one the login reaches only because a peer's team gives it (then the person is that peer's person on the
- * board, `gateway:peer:<peer>:<login>`, under the entry's ceiling) and never when the setting names the login itself.
- */
-export async function guestAccessFor(
-  env: Env,
-  login: string,
-  method: string,
-  pathname: string,
-): Promise<GuestAccess> {
-  const own = guestAccess(env, login, method, pathname);
-  if (own.ok) return own;
-  if (!peerSettings(env).boards.size) return own;
-  const decision = guestDecision(method, pathname);
-  // Only a board route can be a peer's: the person's own sign-out and the rest are decided as for any guest.
-  const [given] =
-    decision.board === null ? [] : await peerBoards(env, login, decision.board);
-  if (given)
-    return {
-      ok: true,
-      via: { peer: given.peer, team: given.team, can: given.can },
-    };
-  // Not this board: is the person a guest of any board at all (then it is out of their reach), or of none (removed)?
-  if (
-    !guestBoardsOf(env, login).length &&
-    !(await peerBoards(env, login)).length
-  )
-    return own;
-  return decision.decision === "self" ||
-    (decision.decision === "board" && decision.board === null)
-    ? { ok: true }
-    : outOfScope(whatOf(decision));
-}
-
-/** The boards of a guest, by name: the ones the setting names and the ones a peer's team gives. */
-export async function guestBoardNames(
-  env: Env,
-  login: string,
-): Promise<string[]> {
-  const given = peerSettings(env).boards.size
-    ? await peerBoards(env, login)
-    : [];
-  return [
-    ...new Set([...guestBoardsOf(env, login), ...given.map((g) => g.board)]),
-  ];
 }

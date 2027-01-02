@@ -10,11 +10,9 @@ joins that board.
 
 - **One gateway for two organisations.** `gateway.githubOrg: [acme, acme-labs]`: a person who is an active member
   of either may sign in.
-- **A board for each team.** `gateway.boardTeams` ties `platform` and `product` to teams of `acme` and `ops` to a team
-  of `acme-labs`. Only the members of a board's team use it: its address, the workspace of the same name, its
-  hooks and the person's agents.
-- **One board two teams share.** `shared` names a list of teams, `[acme/platform, acme-labs/ops]`: a member of
-  either uses it.
+- **A space for each team.** Whoever makes a space in the app picks one of their GitHub teams, of either organisation. Only
+  the people of that team use it: its address, the workspace of the same name, its hooks and the person's agents.
+- **One space both organisations share.** `shared` is made for everyone, so anyone the gateway admits uses it.
 - **One guest from outside.** `gateway.boardGuests` names `guest-ada` for the board `shared` and nothing else. A guest signs in with GitHub like anyone
   else and reaches that board only: no pod, no workspace, no hook, no other board. A request outside the board is refused
   with `guest_scope`.
@@ -55,12 +53,11 @@ guest, take the login out of `boardGuests` and run `hq host converge`: the guest
 
 ## The keys that matter
 
-| Key                   | What it does here                                                                                                                                                                                   |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gateway.githubOrg`   | A list of organisations. It is a sign-in gate; the push access to a fleet repository always applies as well.                                                                                        |
-| `gateway.boardTeams`  | Board name to `org/team-slug`, or to a list for a board two teams share. A team says who reaches the board, not what they do there: that is the board's own grants. A team does not sign anyone in. |
-| `gateway.boardGuests` | Board name to a login or a list of logins. Only the person who sets up the gateway writes it; nobody on a board can add a guest.                                                                    |
-| `pods`                | `max`, `memoryOvercommit` and `minFreeGib` keep the host from taking more pods than it can run.                                                                                                     |
+| Key                   | What it does here                                                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `gateway.githubOrg`   | A list of organisations. It is a sign-in gate; the push access to a fleet repository always applies as well.                     |
+| `gateway.boardGuests` | Board name to a login or a list of logins. Only the person who sets up the gateway writes it; nobody on a board can add a guest. |
+| `pods`                | `max`, `memoryOvercommit` and `minFreeGib` keep the host from taking more pods than it can run.                                  |
 
 ## Good to know
 

@@ -42,7 +42,7 @@ const SHA_API = "b2".repeat(20);
 /** A dev-container file that resolves for the acme host (users list: no org PAT needed). */
 function devcontainer(name: string, port: number): string {
   return JSON.stringify({
-    image: "ghcr.io/clankerlabs/factory-base:5",
+    image: "ghcr.io/clankerlabs/factory-base:6",
     workspaceFolder: `/home/developer/${name}`,
     forwardPorts: [port],
     portsAttributes: { [String(port)]: { label: "web" } },
@@ -988,13 +988,13 @@ describe("fleet sync on a POD fleet: the pod is the unit", () => {
     // net and every member are probed against the image the pull left.
     assert.ok(
       script.includes(
-        `image_moved 'dev-alice-net-1' 'ghcr.io/clankerlabs/factory-base:5@${SIGNED_DIGEST}' && stale_add 'net' image`,
+        `image_moved 'dev-alice-net-1' 'ghcr.io/clankerlabs/factory-base:6@${SIGNED_DIGEST}' && stale_add 'net' image`,
       ),
       script,
     );
     assert.ok(
       script.includes(
-        `image_moved 'dev-alice-web-1' 'ghcr.io/clankerlabs/factory-base:5@${SIGNED_DIGEST}' && stale_add 'web' image`,
+        `image_moved 'dev-alice-web-1' 'ghcr.io/clankerlabs/factory-base:6@${SIGNED_DIGEST}' && stale_add 'web' image`,
       ),
       script,
     );

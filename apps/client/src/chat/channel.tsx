@@ -13,10 +13,12 @@ import { ArrowLeft, ExternalLink, Settings, WifiOff } from "lucide-react";
 
 import { Button } from "@clankerlabs/common/ui";
 import { cn } from "@clankerlabs/common/ui";
+import { writable } from "@/chat/access.ts";
 import * as store from "@/chat/chat-store.ts";
 import { rows } from "@/chat/chat-view.ts";
 import { threadDraft } from "@/chat/ask.ts";
-import { CHAT, HOME, SHARING } from "@/copy/index.ts";
+import { CHAT, HOME, SHARED, SHARING, TEAM } from "@/copy/index.ts";
+import { TEAM_NOTES } from "@/team/team.ts";
 import { boardPath, type BoardPathOptions } from "@/team/workspace.ts";
 import { titleOfThread } from "@/home/recent.ts";
 import { reviewPath } from "@/review/review.ts";
@@ -57,6 +59,18 @@ function Back({ onBack, testID }: { onBack: () => void; testID: string }) {
   );
 }
 
+/** Where the message box would be, in a channel I only read. */
+function OnlySome() {
+  return (
+    <p
+      className="border-t border-border px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-sm text-muted-foreground"
+      data-testid="only-some"
+    >
+      {SHARING.onlySome}
+    </p>
+  );
+}
+
 /** Said over what is open while nothing new can arrive. */
 function Offline() {
   const { live, side } = useChat();
@@ -90,6 +104,11 @@ function Header({
   const { navigate } = useApp();
   const agent = store.channelAgent(channel);
   const status = agent ? store.agentState(state, agent) : null;
+  const from = store.remoteOf(state);
+  const partner = store.sharedWith(state, channel)?.partner;
+  const outside = from
+    ? SHARED.from(from.hq)
+    : partner && SHARED.header(partner);
   return (
     <header className={HEADER} data-testid="channel-header">
       {onBack ? <Back onBack={onBack} testID="channel-back" /> : null}
@@ -105,9 +124,17 @@ function Header({
             {AGENT_STATUS[status] || status}
           </span>
         ) : null}
+        {outside ? (
+          <span
+            className="shrink-0 text-xs font-normal text-primary"
+            data-testid="channel-outside"
+          >
+            {outside}
+          </span>
+        ) : null}
       </h1>
-      {/* Who can read a channel, and the apps that post in it: an agent's own channel has neither. */}
-      {!agent ? (
+      {/* Who can read a channel, and the apps that post in it: an agent's own channel has neither, and another company's is set there. */}
+      {!agent && !from ? (
         <Button
           variant="ghost"
           size="icon"
@@ -211,7 +238,7 @@ function NewConversation({
 // it is read, and its root is what the conversation is called by.
 function Conversation({ channel, id }: { channel: string; id: string }) {
   const narrow = useNarrow();
-  const { state, me, actions, board, agentsHere } = useChat();
+  const { state, me, actions, board } = useChat();
   const { navigate } = useApp();
   const { ask, available } = useAsk();
   const read = useRead(actions ? () => actions.openThread(id) : null, [
@@ -289,7 +316,7 @@ function Conversation({ channel, id }: { channel: string; id: string }) {
           {title}
         </h1>
         {/* A teammate's agent answers only them: what I want to know of it, I ask mine, which reads the same thread. */}
-        {mine || !agentsHere || !available ? null : (
+        {mine || !available ? null : (
           <Button
             variant="outline"
             size="sm"
@@ -375,18 +402,22 @@ function Conversation({ channel, id }: { channel: string; id: string }) {
           <ReviewCards reviews={reviews} channel={channel} root={root} />
         </div>
       </Timeline>
-      <Composer
-        channel={channel}
-        re={root}
-        tag={tag}
-        placeholder={
-          agent && !mine
-            ? CHAT.writeTo(store.ownerOf(agent))
-            : CHAT.replyPlaceholder
-        }
-        testID="thread-composer"
-        autoFocus={!narrow}
-      />
+      {agent || writable(state.me?.can ?? null, channel) ? (
+        <Composer
+          channel={channel}
+          re={root}
+          tag={tag}
+          placeholder={
+            agent && !mine
+              ? CHAT.writeTo(store.ownerOf(agent))
+              : CHAT.replyPlaceholder
+          }
+          testID="thread-composer"
+          autoFocus={!narrow}
+        />
+      ) : (
+        <OnlySome />
+      )}
     </div>
   );
 }
@@ -400,7 +431,7 @@ export function Channel({
 }) {
   const narrow = useNarrow();
   const { navigate } = useApp();
-  const { state, me, board, actions, feed, agentsHere } = useChat();
+  const { state, me, board, actions, feed } = useChat();
   const list = state.lists[channel];
   const read = useRead(
     actions && board ? () => actions.openChannel(channel) : null,
@@ -498,7 +529,7 @@ export function Channel({
   const mineAgent =
     agent &&
     store.ownerOf(agent).toLowerCase() === String(me || "").toLowerCase();
-  if (agent && mineAgent && agentsHere)
+  if (agent && mineAgent)
     return (
       <NewConversation
         channel={channel}
@@ -509,6 +540,7 @@ export function Channel({
   const threads = store.threadsOf(state, channel);
   const pending = store.pendingIn(state, channel, null);
   const empty = !threads.length && !pending.length;
+  const notes = channel === TEAM_NOTES && !store.remoteOf(state);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Header
@@ -532,11 +564,13 @@ export function Channel({
                     store.nameOf(state, agent),
                     store.ownerOf(agent),
                   )
-                : CHAT.emptyChannel(title)}
+                : notes
+                  ? TEAM.notesStart
+                  : CHAT.emptyChannel(title)}
             </p>
             {empty && !agent ? (
               <p className="max-w-sm text-xs text-muted-foreground">
-                {CHAT.emptyHint}
+                {notes ? TEAM.notesHint : CHAT.emptyHint}
               </p>
             ) : null}
           </div>
@@ -559,7 +593,9 @@ export function Channel({
           ))}
         </div>
       </Timeline>
-      {agent ? null : (
+      {agent ? null : !writable(state.me?.can ?? null, channel) ? (
+        <OnlySome />
+      ) : (
         <Composer
           channel={channel}
           placeholder={CHAT.composer(title)}

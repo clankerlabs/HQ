@@ -2,7 +2,14 @@
 // key that makes trying again safe.
 import type { BoardCall } from "../client/client.ts";
 import { messageOf, statusOf } from "../client/errors.ts";
-import type { BoardMessage, Labels, Thread, Threads } from "../client/wire.ts";
+import type { OutgoingFile } from "./answer-files.ts";
+import type {
+  Attachment,
+  BoardMessage,
+  Labels,
+  Thread,
+  Threads,
+} from "../client/wire.ts";
 
 /** A write a run depends on (its start, its end, a question) is tried this many times. */
 export const WRITE_TRIES = 3;
@@ -13,6 +20,8 @@ export interface NewMessage {
   labels?: Labels;
   /** Its idempotency key: the board answers a retry with the message that landed. */
   id: string;
+  /** The ids of the files it carries. */
+  attachments?: string[];
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -34,13 +43,23 @@ export class BoardPosts {
   me = "";
   readonly call: BoardCall;
   readonly retryMs: number;
+  private readonly send: (file: OutgoingFile) => Promise<Attachment>;
   private readonly log: (line: string) => void;
 
   constructor(
     call: BoardCall,
-    { retryMs, log }: { retryMs: number; log: (line: string) => void },
+    {
+      send,
+      retryMs,
+      log,
+    }: {
+      send: (file: OutgoingFile) => Promise<Attachment>;
+      retryMs: number;
+      log: (line: string) => void;
+    },
   ) {
     this.call = call;
+    this.send = send;
     this.retryMs = retryMs;
     this.log = log;
   }
@@ -79,6 +98,11 @@ export class BoardPosts {
       this.call<{ message: BoardMessage }>("POST", "/messages", body),
     );
     return message.id;
+  }
+
+  /** A file, for a message to carry. -> its id */
+  async upload(file: OutgoingFile): Promise<string> {
+    return (await this.tried(() => this.send(file))).id;
   }
 
   label(id: string, set: Labels): Promise<unknown> {

@@ -123,7 +123,7 @@ test("2026-07-28: no handshake, server/discover says what is served, and both er
     assert.equal(r.protocolVersion, undefined, "nothing is agreed");
     // The same tools as with a handshake, with caching hints, and a call that works.
     const listed = (await c.request("tools/list", {})).result;
-    assert.equal(listed.tools.length, 21);
+    assert.equal(listed.tools.length, 22);
     assert.deepEqual(
       [listed.resultType, listed.ttlMs, listed.cacheScope],
       ["complete", 3_600_000, "public"],
@@ -232,7 +232,7 @@ test("2026-07-28: what Claude Code really sends (test/fixtures/mcp-clients/claud
     assert.equal(listed.id, 0);
     assert.equal(spec.check("ListToolsResult", listed.result), null);
     assert.equal(listed.result.resultType, "complete");
-    assert.equal(listed.result.tools.length, 21);
+    assert.equal(listed.result.tools.length, 22);
   } finally {
     assert.equal(await c.close(), 0);
   }
@@ -273,7 +273,7 @@ test("2026-07-28: subscriptions/listen is acknowledged with nothing honoured, st
     what: "the cancellation",
   });
   // Other requests are answered while both are open, and neither stream writes anything.
-  assert.equal((await c.request("tools/list", {})).result.tools.length, 21);
+  assert.equal((await c.request("tools/list", {})).result.tools.length, 22);
   await sleep(200);
   assert.equal(c.lines.length, 3, "two acknowledgements and the list");
   assert.equal(await c.close(), 0);
@@ -304,6 +304,7 @@ test("tools/list: the board's tools first, then reviews, then the pod's workspac
       "board_channels",
       "board_read",
       "board_thread",
+      "board_search",
       "board_post",
       "board_reply",
       "board_tasks",
@@ -351,6 +352,7 @@ test("tools/list: the board's tools first, then reviews, then the pod's workspac
       "board_channels",
       "board_read",
       "board_thread",
+      "board_search",
       "board_tasks",
       "status",
       "peers",
@@ -380,6 +382,7 @@ test("tools/list: the board's tools first, then reviews, then the pod's workspac
       .map((t: { name: unknown }) => t.name),
     [
       "board_read",
+      "board_search",
       "board_post",
       "board_reply",
       "board_task_create",
@@ -425,7 +428,7 @@ test("protocol errors: parse, invalid request, unknown method, unknown tool; not
   assert.deepEqual((await alice.request("ping")).result, {});
   assert.equal(
     (await alice.request("tools/list", null)).result.tools.length,
-    21,
+    22,
   );
   for (const [method, params] of [
     ["tools/call", null],
@@ -983,7 +986,7 @@ test("signed out or unreachable: the server still starts, and each tool call say
     assert.equal((await frank.init()).result.protocolVersion, LATEST);
     assert.equal(
       (await frank.request("tools/list", {})).result.tools.length,
-      21,
+      22,
     );
     // Until the client has the answer, a call would share that question instead of asking again.
     await waitFor(
@@ -1061,7 +1064,7 @@ test("marked an agent's tool (GATEWAY_ROLE=agent, as the pod's wrapper does): th
     assert.equal((await hugo.init()).result.serverInfo.name, "gateway");
     assert.equal(
       (await hugo.request("tools/list", {})).result.tools.length,
-      21,
+      22,
     );
     const refused = await hugo.call("status");
     assert.equal(refused.isError, true);

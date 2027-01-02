@@ -60,19 +60,15 @@ export interface Answer {
   readonly detail: string | null;
 }
 
-/** One row of one of the three tables. */
+/** One row of one of the two tables. */
 interface Subject {
-  readonly table: "people" | "team_access" | "peer_access";
+  readonly table: "people" | "team_access";
   readonly key: Readonly<Record<string, string | number>>;
 }
 
 const team = (login: string, name: string): Subject => ({
   table: "team_access",
   key: { login, team: name },
-});
-const peerTeam = (peer: string, name: string, login: string): Subject => ({
-  table: "peer_access",
-  key: { peer, team: name, login },
 });
 
 export class PeopleStore extends Store {
@@ -118,29 +114,6 @@ export class PeopleStore extends Store {
 
   recordTeam(login: string, name: string, finding: Finding): Recorded {
     return this.#record(team(login, name), finding);
-  }
-
-  /** The last answer of a peer about a person and one of its teams, or null before the first. */
-  peerAnswer(peer: string, name: string, login: string): AnswerRow | null {
-    return this.#read(peerTeam(peer, name, login));
-  }
-
-  firstPeerAnswer(
-    peer: string,
-    name: string,
-    login: string,
-    answer: Answer,
-  ): void {
-    this.#first(peerTeam(peer, name, login), answer);
-  }
-
-  recordPeer(
-    peer: string,
-    name: string,
-    login: string,
-    finding: Finding,
-  ): Recorded {
-    return this.#record(peerTeam(peer, name, login), finding);
   }
 
   /** The person wrote to one of their own agents on a board, now. */

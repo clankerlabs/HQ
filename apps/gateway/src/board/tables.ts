@@ -107,9 +107,12 @@ function clauses(filter: MessageFilter, values: Values): string[] {
     out.push(`coalesce(m.from_key, 'board') = ${values.add(filter.from)}`);
   // `instr`, not `like`: the text stored is lower-cased, `%` and `_` are plain characters in it, and a store
   // caps a LIKE pattern (a Durable Object's at 50 bytes) where a search text may be 200 characters.
-  if (filter.text !== undefined)
+  for (const text of [
+    ...(filter.text === undefined ? [] : [filter.text]),
+    ...(filter.words ?? []),
+  ])
     out.push(
-      `instr(m.text_lower, ${values.add(clean(filter.text.toLowerCase()))}) > 0`,
+      `instr(m.text_lower, ${values.add(clean(text.toLowerCase()))}) > 0`,
     );
   for (const label of filter.labels ?? []) {
     const term = values.add(label.key);

@@ -598,7 +598,6 @@ tailscale set --ssh=false 2>/dev/null || true
               spec.gateway.cluster
                 ? (spec.gateway.cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT)
                 : undefined,
-              spec.gateway.identity !== undefined,
               input.machine?.model,
               spec.gateway.tools !== undefined,
             ),
@@ -610,7 +609,6 @@ tailscale set --ssh=false 2>/dev/null || true
           ...gatewaySecretFiles(
             input.gatewayEnv,
             spec.gateway.cluster !== undefined,
-            spec.gateway.identity !== undefined,
             spec.gateway.tools !== undefined,
           ),
           ...checkCacheSecretFiles(spec, input.checkCacheToken),

@@ -54,15 +54,11 @@ pods:
 
 gateway:
   host: one-machine-gateway.tail0000.ts.net
-  imageTag: "v5.3.1"
+  imageTag: "v6.0.2"
   app:
     serve: host
   # A person of `acme` may sign in.
   githubOrg: acme
-  # The board of the team, and one the team shares with a guest.
-  boardTeams:
-    team: acme/engineering
-    shared: acme/engineering
   # One person from outside `acme` (a login of another organisation), on the
   # board `shared` and nothing else.
   boardGuests:

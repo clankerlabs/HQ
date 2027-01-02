@@ -10,8 +10,8 @@
 //   GET  /broker/asked   how long ago the person last wrote to one of their own agents: {ago_s}, null for never. A host asks
 //        it for a pod that sleeps, and wakes the pod
 //   GET  /broker/connections[?since=<version>&wait=<seconds>]
-//        {version, connections: [{name, value}]}: what the person connected from the app, for their own pod alone. `version`
-//        moves on every change. With `since` equal to the current version and `wait` > 0 (at most 25) the answer is held
+//        {version, connections: [{name, value}], addresses: [{host, until}]}: what the person connected from the app, and the
+//        addresses they let their agents reach until then (ms), for their own pod alone. `version` moves on every change. With `since` equal to the current version and `wait` > 0 (at most 25) the answer is held
 //        until the version moves or `wait` runs out; the pod's `net` container polls this to pick a connection up as it runs
 //
 // Headers: `authorization: Bearer <capability>` (or Basic with it as the password, for git), `x-factory-subject`,
@@ -34,6 +34,7 @@ import {
 import type { PersonRow } from "../auth/people.ts";
 import { githubSettings } from "../auth/settings.ts";
 import { GUEST_SCOPE } from "../board/guests.ts";
+import { addressesFor } from "../connect/addresses.ts";
 import { connectionsFor, waitForConnections } from "../connect/records.ts";
 import type { Env, Settings } from "../shared/env.ts";
 import { gateMode, gateRepos, isRepo } from "../shared/gate.ts";
@@ -244,9 +245,17 @@ async function connections({
       count: connections.length,
     }),
   );
-  return json({ version, connections }, 200, {
-    [STAGE_HEADER]: configured ? "granted" : "connect-off",
-  });
+  return json(
+    {
+      version,
+      connections,
+      addresses: await addressesFor(env, person.login),
+    },
+    200,
+    {
+      [STAGE_HEADER]: configured ? "granted" : "connect-off",
+    },
+  );
 }
 
 async function agentToken({

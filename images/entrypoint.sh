@@ -2986,8 +2986,9 @@ write_factory_start_status() {
 # long-polls the developer's connections through the pod's broker and
 # rewrites the egress proxy's value files, then reloads the proxy -- no
 # member restarts. Started only when the engine wrote a map with at least
-# one server AND gave net the broker capability (net.env); supervised (a
-# crashed loop restarts after 5s). Never fatal.
+# one server, or one that lets a person allow addresses, AND gave net the
+# broker capability (net.env); supervised (a crashed loop restarts after 5s).
+# Never fatal.
 FACTORY_CONNECT_MAP="${FACTORY_CONNECT_MAP:-${FACTORY_POD_HOST_DIR:-/opt/factory/pod/host}/_egress/connect.json}"
 supervise_connections() {
   local rc
@@ -3004,12 +3005,12 @@ start_connections_watch() {
     return 0
   fi
   map="$(cat "$FACTORY_CONNECT_MAP" 2>/dev/null || true)"
-  if ! jq -e '(.servers // []) | length > 0' <<<"$map" >/dev/null 2>&1; then
+  if ! jq -e '(.servers // [] | length > 0) or .addresses == true' <<<"$map" >/dev/null 2>&1; then
     return 0
   fi
   supervise_connections &
   CONNECTIONS_PID=$!
-  log "connections: keeping $(jq -r '[.servers[].bearer] | join(", ")' <<<"$map" 2>/dev/null || true) live in the egress proxy"
+  log "connections: keeping $(jq -r '[(.servers[]?.bearer), (select(.addresses == true) | "the allowed addresses")] | join(", ")' <<<"$map" 2>/dev/null || true) live in the egress proxy"
 }
 
 # main_net -- the pod's pause container. Order matters and is golden-pinned:

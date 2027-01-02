@@ -44,8 +44,8 @@ interface GatewaysValue {
   gateways: Gateway[];
   snapshot: Snapshot | null;
   apiFor: (id: string) => Api;
-  /** The open team says it has more than one board: what waits on the others is read too. */
-  setManyBoards: (many: boolean) => void;
+  /** The open team says which board is open when it has more than one: what waits on the others is read too. */
+  setOpenOf: (board: string | null) => void;
 }
 
 const POLL_MS = 60000;
@@ -60,7 +60,7 @@ const Ctx = createContext<GatewaysValue>({
   gateways: ALONE,
   snapshot: null,
   apiFor: apiOf,
-  setManyBoards: () => {},
+  setOpenOf: () => {},
 });
 
 const labelled = (list: Gateway[]): Gateway[] =>
@@ -78,7 +78,7 @@ export function GatewaysProvider({
 }) {
   const [gateways, setGateways] = useState<Gateway[]>(ALONE);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [manyBoards, setManyBoards] = useState(false);
+  const [openOf, setOpenOf] = useState<string | null>(null);
   const [raw] = useState(() => platform.install());
   const apis = useRef(new Map<string, Api>());
   const apiFor = useCallback((id: string): Api => {
@@ -116,7 +116,7 @@ export function GatewaysProvider({
     () => gateways.filter((g) => g.home || g.signedIn),
     [gateways],
   );
-  const many = signed.length > 1 || manyBoards;
+  const many = signed.length > 1 || openOf !== null;
   useEffect(() => {
     if (!enabled || !many) {
       setSnapshot(null);
@@ -149,10 +149,11 @@ export function GatewaysProvider({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", back);
     };
-  }, [enabled, many, signed, apiFor, raw]);
+    // Leaving a board reads again, so what was read there no longer waits.
+  }, [enabled, many, signed, apiFor, raw, openOf]);
 
   const value = useMemo(
-    () => ({ gateways, snapshot, apiFor, setManyBoards }),
+    () => ({ gateways, snapshot, apiFor, setOpenOf }),
     [gateways, snapshot, apiFor],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -160,10 +161,10 @@ export function GatewaysProvider({
 
 const useGateways = () => useContext(Ctx);
 
-/** Called by the open team's shell, which knows its boards. */
-export function useManyBoards(many: boolean): void {
-  const { setManyBoards } = useGateways();
-  useEffect(() => setManyBoards(many), [many, setManyBoards]);
+/** Called by the open team's shell, which knows its boards: the one open of several, or null when there is one. */
+export function useOpenOf(board: string | null): void {
+  const { setOpenOf } = useGateways();
+  useEffect(() => setOpenOf(board), [board, setOpenOf]);
 }
 
 /**

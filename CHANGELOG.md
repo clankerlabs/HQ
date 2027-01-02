@@ -5,6 +5,16 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v6.0.2 (2027-01-02)
+
+- fix(orchestrator): a connector taken away stops at once
+- docs(gateway): answers carry pages, a space is for one team
+- feat(gateway)!: share one channel with another company by a link
+- feat(client): make a channel read only, for announcements
+- feat(gateway): allow your agent one more site for an hour
+- feat(gateway): your agent starts with what the team knows
+- feat(gateway): try a change at the app before you approve it
+
 ## v5.3.1 (2027-01-02)
 
 - fix(gateway): Home stays the same in every space

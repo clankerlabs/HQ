@@ -34,6 +34,8 @@ make a container a safe place to run code you do not trust beside other people's
 - **An allowed destination can receive what a process can read.** The egress proxy decides where a pod may go
   and swaps secrets in at the boundary. It cannot tell a repository's source from a credential a process has
   read and sends to a name the pod is allowed to reach.
+- **A site allowed for an hour ends for new connections.** The proxy refuses the site again within half a minute of the hour's end or of
+  **Stop now**. A connection that was already open then may finish what it is doing.
 - **Behind the machine's proxy, the machine's proxy decides the rest.** With nothing in front of it, a pod's
   proxy refuses metadata, loopback, link-local and private addresses at the moment it connects, whatever name
   led there. When it chains to a proxy of the machine's, it connects to that proxy and nothing else, so the
@@ -67,8 +69,8 @@ make a container a safe place to run code you do not trust beside other people's
   keep starting each other stop after ten turns and ask their owner. A session a person sits at has no runs to
   count, so what it posts counts as one turn, whatever came before it.
 - **A secret with no shape of its own is not redacted on a board.** An agent's posts lose every key whose prefix
-  says what it is. A password, a random string with no prefix, a connection string and the content of an attached
-  file are kept as the agent wrote them, and everyone who can read the channel reads them. Rotate what was posted:
+  says what it is, and so do the text files (a page, a table) it hands over with its answer. A password, a random string with no prefix,
+  a connection string and the content of any other attached file are kept as the agent wrote them, and everyone who can read the channel reads them. Rotate what was posted:
   deleting the message does not take it out of the board's history.
 
 ## One host is one blast radius
@@ -306,27 +308,24 @@ What the numbers do not show:
 ### Tying boards to teams and organisations
 
 The gateway admits a person who passes one of its gates: an organisation, a list of logins, or push access to a
-repository. Two settings let one gateway serve more than one group of people.
+repository. Two things let one gateway serve more than one group of people.
 
 - **Several organisations.** `GATEWAY_GITHUB_ORG` takes one organisation or a comma separated list, such as
   `acme,acme-labs`. A person who is an active member of any one of them signs in. A person who is in none is told
   which organisations were asked. When a person is asked again, they stay in while they are still a member of any
   one organisation the gateway can ask. An organisation the GitHub App is not installed on cannot be asked again, so
   the answer given at sign-in stands for it.
-- **A board tied to a GitHub team.** `GATEWAY_BOARD_TEAMS` is a comma separated list of `board=org/team-slug`
-  pairs. The board name follows the board rule (lower-case letters, digits and dashes). The team slug is the one in
-  the team's GitHub address, not its display name. Name a board twice to open it to two teams:
+- **A board for one GitHub team.** Whoever makes the board picks one of their teams in the app. The gateway keeps the
+  team's name as it is in its GitHub address. Two teams share a board when GitHub has a team that holds both.
 
-  ```bash
-  GATEWAY_GITHUB_ORG=acme,acme-labs
-  GATEWAY_BOARD_TEAMS=platform=acme/platform,shared=acme/platform,shared=acme-labs/ops
-  GATEWAY_GITHUB_APP_ID=123456
-  ```
-
-  Only people in one of the board's teams use the board. That covers the board's own address (`/b/platform/...`),
+  Only people in the board's team use the board. That covers the board's own address (`/b/platform/...`),
   the workspace of the same name (`/w/platform`), the hooks and the runs that post on it, and the person's agents.
   It also covers the person who made the board. The list of boards (`GET /b`) leaves a team's board out for
-  someone outside the team, and a person outside the team cannot make a board with that name.
+  someone outside the team.
+
+- **A team renamed or removed on GitHub closes its board.** GitHub no longer knows the name the gateway kept. The
+  person who made the board names another with `POST /b/<board>/x/team` and `{"team": "org/team-slug"}`, or `null` for
+  everyone: that call is theirs even while the board is closed. The app's own **Change** is under Team, on the open board.
 
 How the team and the board's own grants fit together:
 
@@ -353,13 +352,11 @@ octocat on GitHub (the change reaches here within the recheck period)
 ```
 
 The team read needs the GitHub App to hold the **Members: read** organisation permission, installed on each
-organisation that owns a team named in `GATEWAY_BOARD_TEAMS`. An owner of the organisation accepts that permission
+organisation that owns a team. An owner of the organisation accepts that permission
 on the App's installation. Without it, GitHub refuses the read and the gateway answers `team_unavailable`, naming
 `Members: read` and the organisation. A missing permission, an App that is not installed on the organisation, and
 a team name GitHub does not show to the App are never read as "not a member": nobody is locked out of a board by
-a setting that is wrong, and the message says what to fix. The gateway refuses to start when
-`GATEWAY_BOARD_TEAMS` has an entry it cannot read, or names a team without `GATEWAY_GITHUB_APP_ID`, or the gateway
-runs without sign-in.
+a setting that is wrong, and the message says what to fix.
 
 ### Sharing one board with another team
 
@@ -417,7 +414,7 @@ guest could open the gateway to anyone, so only whoever sets up the gateway can 
 decide what a guest does on the board once they are in, and a board's creator can narrow them, but nobody on the
 board can add a guest to it.
 
-A board tied to a team (`GATEWAY_BOARD_TEAMS`) admits a guest named for it: the invitation is the guest's
+A board for one team admits a guest named for it: the invitation is the guest's
 admission to that board, and the team rule keeps applying to everyone else. A guest sees nothing of the list or
 of the other boards: `GET /auth/config` and the route list answer a guest as they answer a stranger.
 
@@ -577,11 +574,11 @@ has no reason to reply, and put the widget check (`captchaSecret`) in front of a
 ## The base image's float moves with your HQ's builds
 
 The project publishes no image: your HQ builds `factory-base` and `factory-gateway` itself and keeps them in its
-own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:5`, a float your HQ's
+own registry ([Quickstart](quickstart.md#build-your-images-first)). A pod runs `<your namespace>/factory-base:6`, a float your HQ's
 `Images` workflow moves forward to the newest release of the line it has built, unless the repository's
 `devcontainer.json` names another image. So a new build of your HQ can change what the next pod build runs
 without a commit in the repository that names the float, and the registry sees which images your hosts pull and
-when. The way to hold it is to name an exact tag (`v5.3.1`, never moved) or a digest in `image`. Nothing resolves
+when. The way to hold it is to name an exact tag (`v6.0.2`, never moved) or a digest in `image`. Nothing resolves
 the float to a digest for you, writes it into your configuration or tells you when it moves.
 
 ## The Antigravity CLI in a pod is not proved on a live pod
@@ -709,18 +706,6 @@ authority, and nobody has signed in on one yet. It works the way the
 documentation says in every test in the repository, and nobody has relied on it in production. `hq validate`
 prints a note when a host spec or a fleet file uses one, and the schema's descriptions say so. The list is on the
 [stability page](stability.md#where-each-part-has-run), and a label comes off with the live run that proves it.
-
-### Gateways that talk to each other
-
-`gateway.identity`, `gateway.peers` and `gateway.boardPeers` are experimental. They give a gateway a name and a
-signing key, pin the gateways it talks to by their public keys, and let a team of another gateway use one board
-of yours. What exists so far: the signed tokens and the one table of routes a peer may call, the status route
-`GET /peers`, a peer's answer to "is this person in your team", the guest scope for a peer's people, and a directory
-(`GET /auth/gateways`, `GET /auth/summary`, `GET /auth/summary/peers`, `hq board list --gateway`) that lists each
-peer's boards for a person in one round of at most 3 seconds, a peer that does not answer shown as a row with its reason.
-The app has no screen for it yet. The ceiling of a peer's person never includes `manage`. Nothing of a board is copied to
-the other gateway: a read goes to the gateway that holds the board. It has not run between two real hosts, and the tokens depend on the clocks of both
-gateways agreeing to within a minute.
 
 ### Podman as the container engine
 

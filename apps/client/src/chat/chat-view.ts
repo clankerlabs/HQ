@@ -7,7 +7,7 @@
 // when its scheme is http, https or mailto.
 
 import type { Labels, Reactions } from "../api/answers.ts";
-import { handleOfActor } from "./chat-store.ts";
+import { guestOf, handleOfActor } from "./chat-store.ts";
 import { ms } from "../team/workspace.ts";
 
 /** A time as the board gives it (an ISO string) or milliseconds. */
@@ -189,7 +189,9 @@ function inline(text: string): Span[] {
     else if (m[3]) {
       const actor = t.slice(2, -1);
       const handle = handleOfActor(actor);
-      push({ type: "mention", text: `@${handle}`, id: handle, actor });
+      const guest = guestOf(handle);
+      const text = guest ? `@${guest.login} (${guest.peer})` : `@${handle}`;
+      push({ type: "mention", text, id: handle, actor });
     } else if (m[4]) {
       const mm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t);
       const href = mm ? safeHref(mm[2]) : null;

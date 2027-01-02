@@ -2,10 +2,16 @@
 // longer than a message holds. Only what changed is written, and a part is posted by an idempotent key, so a write
 // whose answer was lost is not written twice.
 import { redactCredentials, settledText } from "../board/diff-safety.ts";
+import {
+  namedFiles,
+  outgoingFiles,
+  type OutgoingFile,
+} from "./answer-files.ts";
 import { WRITE_TRIES, sleep, type BoardPosts } from "./board-posts.ts";
 import { WORKING, splitParts } from "./text.ts";
 
 const TRUNCATED = "the answer is cut short: its last part could not be posted";
+const FILES_LOST = "the files of the answer could not be posted";
 
 export class Answer {
   /** What the agent has said so far. */
@@ -42,26 +48,60 @@ export class Answer {
   flush(): Promise<boolean> {
     return this.write(() => {
       // A credential that is still being written waits until it is whole: the board keeps every edit.
-      const said = redactCredentials(settledText(this.text)) || WORKING;
+      const { said: words } = namedFiles(settledText(this.text));
+      const said = redactCredentials(words) || WORKING;
       return `${said}${this.doing ? `\n\n_${this.doing}…_` : ""}`;
     });
   }
 
-  /** Writes it out a final time, with what went wrong under it. -> why it is not whole on the board, or null */
-  async finish(problem: string | undefined): Promise<string | null> {
+  /**
+   * Writes it out a final time, with what went wrong under it, and the files it names in `folder`.
+   * -> why it is not whole on the board, or null
+   */
+  async finish(
+    problem: string | undefined,
+    folder: string,
+  ): Promise<string | null> {
     clearInterval(this.timer);
     this.doing = "";
-    const note = problem ? `${this.text ? "\n\n" : ""}_${problem}_` : "";
-    const body = `${redactCredentials(this.text)}${note}` || "_(no answer)_";
+    const { said, paths } = namedFiles(this.text);
+    const { files, refused } = outgoingFiles(paths, folder);
+    const notes = [...refused, ...(problem ? [problem] : [])];
+    const body =
+      [redactCredentials(said), ...notes.map((note) => `_${note}_`)]
+        .filter(Boolean)
+        .join("\n\n") || (files.length ? "" : "_(no answer)_");
     for (let i = 0; i < WRITE_TRIES; i++) {
       if (i) await sleep(this.posts.retryMs * i);
-      if (await this.write(() => body)) return null;
+      if (await this.write(() => body))
+        return files.length ? this.postFiles(files) : null;
     }
     const last = this.parts.at(-1)!;
     await this.posts
       .edit(last.id, `${last.sent}\n\n_${TRUNCATED}_`)
       .catch(() => {});
     return TRUNCATED;
+  }
+
+  /** The files, as one more part of the answer. -> why they are not on the board, or null */
+  private async postFiles(
+    files: readonly OutgoingFile[],
+  ): Promise<string | null> {
+    const part = this.parts.length + 1;
+    try {
+      const attachments: string[] = [];
+      for (const file of files) attachments.push(await this.posts.upload(file));
+      await this.posts.post({
+        re: this.runId,
+        text: "",
+        labels: { "run.part": String(part) },
+        id: this.posts.key("part", this.runId, part),
+        attachments,
+      });
+      return null;
+    } catch {
+      return FILES_LOST;
+    }
   }
 
   /** One write at a time. -> every part is on the board as it should be */

@@ -4,7 +4,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { tempDir } from "@clankerlabs/common/testing";
 import { HostSpecSchema, type HostSpec } from "../src/schema/host.ts";
-import { gatewayRefEntriesFor } from "../src/schema/gateway-config.ts";
 import { appCallbackUrl } from "../src/setup/github-app.ts";
 import { exampleHostSpec } from "./helpers/specs.ts";
 import type { GatewayInventory } from "../src/host/gateway-data.ts";
@@ -376,37 +375,6 @@ describe("hq host move: what is carried and what a person does after", () => {
       secretsToCarry(from, { ...to, gateway: undefined }, []),
       [],
     );
-  });
-
-  it("never carries the gateway's identity key: each gateway signs with its own", () => {
-    const withIdentity = (id: string): HostSpec =>
-      HostSpecSchema.parse({
-        ...structuredClone(from),
-        id: `h-${id}`,
-        namePrefix: `h-${id}`,
-        gateway: { ...from.gateway, identity: { id } },
-      });
-    const source = withIdentity("alpha");
-    // The row exists on the source: without this the test would pass for the wrong reason.
-    const rows = gatewayRefEntriesFor(source.gateway!).map((r) => r.env);
-    assert.ok(rows.includes("GATEWAY_IDENTITY_KEY"));
-    for (const target of [
-      withIdentity("beta"),
-      withIdentity("alpha"),
-      moved({ zone: "next.example", gateway: "api.next.example" }),
-    ]) {
-      const names = secretsToCarry(source, target, []).flatMap((c) => [
-        c.source,
-        c.target,
-      ]);
-      assert.ok(!names.includes("gatewayIdentityKey"));
-      assert.equal(
-        names.some((n) => /identity/i.test(n)),
-        false,
-      );
-      // What the target does read still moves.
-      assert.ok(names.includes("gatewayConnectKey"));
-    }
   });
 
   it("prints the DNS records, the App's callback and the new --server, with the exact values", () => {

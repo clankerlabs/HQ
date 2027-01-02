@@ -14,6 +14,7 @@ import { Label } from "@clankerlabs/common/ui";
 import { Segmented } from "@clankerlabs/common/ui";
 import { Textarea } from "@clankerlabs/common/ui";
 import { ResponsiveSheet, SheetSubmit } from "@/app/responsive-sheet.tsx";
+import { writable } from "@/chat/access.ts";
 import * as store from "@/chat/chat-store.ts";
 import { CHAT, TASKS } from "@/copy/index.ts";
 import { ChannelSelect } from "@/team/channel-select.tsx";
@@ -26,6 +27,7 @@ import { useApp } from "../app/app-context.tsx";
 import { boardAt, useNow } from "../app/hooks.ts";
 import { Group, Stale, Unread } from "../app/screen.tsx";
 import { MyAgentPick } from "@/composer/agent-pick.tsx";
+import { ticketDraft } from "@/chat/ask.ts";
 import { useAsk, useMyAgent } from "../chat/use-ask.ts";
 import { useRead } from "../app/use-read.ts";
 import { useSubmit } from "../app/use-submit.ts";
@@ -107,9 +109,11 @@ function FinishForm({ row, onDone }: { row: TaskRow; onDone: () => void }) {
 }
 
 function NewTaskForm({ onDone }: { onDone: () => void }) {
-  const { actions, agentsHere, sidebar: sb } = useChat();
+  const { state, actions, sidebar: sb } = useChat();
   const { tell, available } = useAsk();
-  const channels = sb.channels.map((c) => c.path);
+  const channels = sb.channels
+    .map((c) => c.path)
+    .filter((c) => writable(state.me?.can ?? null, c));
   const [channel, setChannel] = useState(channels[0] || "");
   const [text, setText] = useState("");
   const ready = !!channel && !!text.trim();
@@ -155,7 +159,7 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
           {error}
         </p>
       ) : null}
-      {agentsHere && available ? (
+      {available ? (
         <div className="flex flex-wrap items-center gap-1">
           <Button
             variant="outline"
@@ -192,7 +196,8 @@ interface RowProps {
 function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
   const { state, actions } = useChat();
   const agent = useMyAgent().agent?.id;
-  const { modelLabels } = useAsk();
+  const { modelLabels, tell } = useAsk();
+  const shared = store.sharedWith(state, row.channel);
   const { busy, error: problem, run } = useSubmit();
   const call = async (what: (a: ChatActions) => Promise<unknown>) => {
     if (!(await run(() => what(opened(actions))))) onRefused();
@@ -263,6 +268,11 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
               size="sm"
               disabled={busy}
               onClick={() => {
+                // No agent writes where another company reads: mine is told in its own channel, and I answer them.
+                if (shared) {
+                  tell(ticketDraft(row.id, row.title, shared.partner), agent);
+                  return;
+                }
                 // Asked in the task's own thread, where the agent then answers.
                 opened(actions).send({
                   channel: row.channel,

@@ -1,13 +1,13 @@
 // src/team/board-menu.tsx -- the board's name, a line of You, which always
-// opens a menu: the boards (a tick on the one you are in), New board, and one
-// line that says what a board is. With one board it still opens, so a person who
+// opens a menu: the boards (a tick on the one you are in), New board, a channel of another company by
+// its link, and one line that says what a board is. With one board it still opens, so a person who
 // wonders what a board is, or wants another, finds it where Slack has it.
 //
 // A drawer from the bottom on a phone (a list of actions, no field: the form
 // that follows is create.tsx), a dropdown beside a pointer.
 
 import { useState } from "react";
-import { Check, ChevronDown, Plus } from "lucide-react";
+import { Check, ChevronDown, Link, Plus } from "lucide-react";
 
 import {
   Drawer,
@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@clankerlabs/common/ui";
 import { boardPath } from "@/team/workspace.ts";
-import { CHAT } from "@/copy/index.ts";
+import { CHAT, SHARED } from "@/copy/index.ts";
 import { useApp } from "@/app/app-context.tsx";
 import { rowPath, useMerged } from "@/team/gateways.tsx";
 import { useNarrow } from "@/app/hooks.ts";
@@ -78,10 +78,10 @@ export function BoardMenu() {
     setOpen(false);
     goTo(rowPath(r.gateway, boardPath(r.name, { page: "team" })));
   };
-  const make = () => {
+  const make = (what: "board" | "shared") => {
     setOpen(false);
-    if (narrow) setTimeout(() => setCreating("board"), AFTER_SHEET_MS);
-    else setCreating("board");
+    if (narrow) setTimeout(() => setCreating(what), AFTER_SHEET_MS);
+    else setCreating(what);
   };
   const trigger =
     "flex min-h-11 min-w-11 items-center gap-1 hover:text-foreground";
@@ -144,11 +144,20 @@ export function BoardMenu() {
               <button
                 type="button"
                 data-testid="menu-new-board"
-                onClick={make}
+                onClick={() => make("board")}
                 className="flex min-h-12 items-center gap-3 border-t border-border px-4 text-left text-[15px] text-primary active:bg-accent"
               >
                 <Plus className="size-4" />
                 {CHAT.newBoard}
+              </button>
+              <button
+                type="button"
+                data-testid="menu-add-shared"
+                onClick={() => make("shared")}
+                className="flex min-h-12 items-center gap-3 px-4 text-left text-[15px] text-primary active:bg-accent"
+              >
+                <Link className="size-4" />
+                {SHARED.add}
               </button>
             </div>
           </DrawerContent>
@@ -191,9 +200,19 @@ export function BoardMenu() {
             <Team label={r.gatewayLabel} />
           </DropdownMenuItem>
         ))}
-        <DropdownMenuItem data-testid="menu-new-board" onSelect={make}>
+        <DropdownMenuItem
+          data-testid="menu-new-board"
+          onSelect={() => make("board")}
+        >
           <Plus />
           {CHAT.newBoard}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          data-testid="menu-add-shared"
+          onSelect={() => make("shared")}
+        >
+          <Link />
+          {SHARED.add}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel

@@ -107,7 +107,7 @@ export function memberFile(
         ...orchestrator,
         // Each member's image is one its own repository builds on the engine's.
         image: {
-          base: "ghcr.io/clankerlabs/factory-base:5",
+          base: "ghcr.io/clankerlabs/factory-base:6",
           ...(orchestrator.image as Record<string, unknown> | undefined),
         },
       },

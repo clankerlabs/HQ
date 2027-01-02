@@ -19,6 +19,7 @@ import {
   reviewPath,
 } from "@/review/review.ts";
 import { boardPath, plural } from "@/team/workspace.ts";
+import { TryIt } from "./trial-view.tsx";
 import type { ReviewSummary } from "./review-shape.ts";
 
 const NONE: ReviewSummary[] = [];
@@ -29,16 +30,18 @@ export function useReviewsHere(
   root: string,
 ): ReviewSummary[] {
   const { api, workspace } = useApp();
-  const { reviewTick, agentsHere } = useChat();
+  const { reviewTick, board, defaultBoard } = useChat();
+  // A review names a conversation of the workspace's own board.
+  const here = board === defaultBoard;
   const read = useRead(
-    agent && agentsHere
+    agent && here
       ? async () =>
           (
             (await api.reviews(workspace, { asked_in: root, limit: 20 }))
               .reviews ?? []
           ).sort((a, b) => b.created_at - a.created_at)
       : null,
-    [api, workspace, agent, agentsHere, root],
+    [api, workspace, agent, here, root],
     [reviewTick],
   );
   return read.data ?? NONE;
@@ -110,6 +113,11 @@ function Card({
             .map((p) => `${p.login} ${REVIEWS.says[p.decision ?? "waiting"]}`)
             .join(" · ")}
         </p>
+      ) : null}
+      {person ? (
+        <div className="border-t border-border p-3 empty:hidden">
+          <TryIt review={r} />
+        </div>
       ) : null}
       {person ? (
         <div className="flex flex-col gap-3 border-t border-border p-3">

@@ -46,9 +46,9 @@ procfile_command() {
   return 1
 }
 
-# window_command NAME -- the full `cd … && env … && CMD` a window is sent.
-window_command() {
-  window_run_line "$1"
+# window_command NAME CMD -- the full `cd … && env … && CMD` a window is sent.
+window_command() { # NAME CMD
+  window_run_line "$1" "$2"
 }
 
 # process_exited TARGET -- the window's foreground process is gone: its pane is
@@ -85,7 +85,7 @@ window_restart() {
       [ "$i" -ne $((max / 2)) ] || tmux send-keys -t "$SESSION:$1" C-c ""
       sleep 0.2
     done
-    tmux send-keys -t "$SESSION:$1" "$(window_command "$2")" Enter || exit 4
+    tmux send-keys -t "$SESSION:$1" "$(window_command "$1" "$2")" Enter || exit 4
   ) 9>>"$(window_lock_file "$1")"
 }
 

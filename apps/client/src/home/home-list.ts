@@ -20,7 +20,11 @@ const WORKING = new Set<Recent["standing"]>([
 
 /** The conversation a thing is about: two things of one conversation are one line. */
 const threadOf = (i: InboxItem): string =>
-  i.kind === "review" ? (i.conversation?.root ?? i.id) : i.root;
+  i.kind === "review"
+    ? (i.conversation?.root ?? i.id)
+    : i.kind === "news"
+      ? i.id
+      : i.root;
 
 /** An agent that waits for an answer goes no further: that is said before anything else of its conversation. */
 const waits = (i: InboxItem): boolean => i.kind === "ask" || i.kind === "login";

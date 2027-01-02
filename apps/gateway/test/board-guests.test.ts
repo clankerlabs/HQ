@@ -22,7 +22,7 @@ import {
 } from "../src/board/guests.ts";
 import { mintPodCookie } from "../src/auth/pod-gate.ts";
 import { appKeys } from "./kit.ts";
-import { call, signIn } from "./peers-kit.ts";
+import { call, signIn } from "./two-hqs-kit.ts";
 
 const BROKER = "a-broker-secret-of-at-least-32-characters!";
 
@@ -150,10 +150,11 @@ async function makeBoards(
   url: string,
   member: string,
   names = ["shared", "lounge", "other"],
+  team?: string,
 ) {
   for (const name of names)
     assert.equal(
-      (await call(url, member, "POST", "/b", { name })).status,
+      (await call(url, member, "POST", "/b", { name, team })).status,
       201,
       name,
     );
@@ -867,14 +868,11 @@ describe("a guest", () => {
     const teams = { "acme/platform": ["octo"] };
     const g = await gateway({
       teams,
-      github: {
-        GATEWAY_BOARD_TEAMS: "shared=acme/platform,platform=acme/platform",
-      },
     });
     try {
       const { url } = g;
       const octo = await tokenOf(url, "octo");
-      await makeBoards(url, octo, ["shared", "platform"]);
+      await makeBoards(url, octo, ["shared", "platform"], "acme/platform");
       const ghost = await tokenOf(url, "ghost");
       const mona = await tokenOf(url, "mona");
       assert.equal(

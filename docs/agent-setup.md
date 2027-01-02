@@ -305,7 +305,7 @@ curl -fsS https://hqrepo.com/release.json
 ```
 
 The clone is the newest release tag of the public repository, never a moving `main`. The `grep` keeps only
-tags shaped `vX.Y.Z`: a float tag such as `v5` is not a release. Compare the commit the clone printed with the
+tags shaped `vX.Y.Z`: a float tag such as `v6` is not a release. Compare the commit the clone printed with the
 `commit` field of `release.json` (and `TAG` with its `tag` field). It lists the commit of the public copy at
 that tag and the SHA-256 of this page and of the two sealing pages. If the file is missing, or the commit
 differs, stop and tell the user: do not install or run anything from that clone. Do not fall back to `main`.
@@ -491,7 +491,7 @@ its dev-container file, and the repository must be public. Write the file with t
 (step 9 builds it):
 
 ```sh
-pnpm hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ --image localhost/hq/factory-base:5
+pnpm hq init devcontainer --dir ../<repo name> --name <repo name> --port web=<port>:public:/ --image localhost/hq/factory-base:6
 ```
 
 Then add to it, under `customizations.orchestrator.repo`, the repository's `url` (its `https` address on GitHub) and

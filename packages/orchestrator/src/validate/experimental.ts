@@ -40,10 +40,6 @@ export function experimentalHostNotes(host: HostSpec, where = ""): string[] {
     );
   if (host.gateway?.remote === true)
     out.push(`\`gateway.remote\`${at} ${SAYS}`);
-  if (host.gateway?.identity !== undefined)
-    out.push(
-      `\`gateway.identity\`, \`gateway.peers\` and \`gateway.boardPeers\` (gateways talking to each other)${at} ${SAYS}`,
-    );
   return out;
 }
 

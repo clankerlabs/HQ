@@ -11,7 +11,7 @@
     "ref": "./hosts/dev-host.yml"
   },
   "image": {
-    "base": "ghcr.io/clankerlabs/factory-base:5",
+    "base": "ghcr.io/clankerlabs/factory-base:6",
     "ref": "ghcr.io/acme/hello:factory"
   },
   "access": {

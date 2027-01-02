@@ -260,11 +260,6 @@
       },
       {
         "rule": "public-email",
-        "value": "p@beta.example.dev",
-        "reason": "A made-up peer address in a gateway test; no person."
-      },
-      {
-        "rule": "public-email",
         "value": "pw@ep-1.neon.tech",
         "reason": "A made-up user at a made-up database endpoint, in a connection-string test; no person."
       },

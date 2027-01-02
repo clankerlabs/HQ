@@ -235,18 +235,19 @@ function main(): void {
 
   fs.mkdirSync(path.join(out, "_egress", "secrets"), { recursive: true });
   fs.mkdirSync(path.join(out, "_egress", "fallback"), { recursive: true });
+  fs.mkdirSync(path.join(out, "_egress", "config"), { recursive: true });
   fs.writeFileSync(path.join(out, "echo.py"), ECHO_PY);
   fs.writeFileSync(path.join(out, "broker.py"), BROKER_PY);
   fs.writeFileSync(
     path.join(out, "_egress", "connect.json"),
-    renderConnectMap(connect),
+    renderConnectMap(connect, false),
   );
   fs.writeFileSync(
     path.join(out, "compose.json"),
     reroot(`${JSON.stringify(smoke, null, 2)}\n`),
   );
   fs.writeFileSync(
-    path.join(out, "_egress", "proxy.yaml"),
+    path.join(out, "_egress", "config", "proxy.yaml"),
     renderProxyConfig(live),
   );
   fs.writeFileSync(

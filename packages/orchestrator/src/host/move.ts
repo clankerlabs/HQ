@@ -535,8 +535,7 @@ function gatewayName(
  * The credentials the target reads that the source's store may hold: the gateway's (the same broker
  * key and connect key, so the data's connected services and the hook URLs stay valid; the App's id,
  * key and client), and each person's own `NAME__LOGIN`. Source name to target name; never the cluster
- * and identity rows (a row with a `when` of `clustered` or `identified`): they belong to one gateway's
- * place among others, so a second gateway signs with its own key and its peers pin that one.
+ * rows (a row with a `when` of `clustered`): they belong to one gateway's place among its nodes.
  */
 export function secretsToCarry(
   from: HostSpec,
@@ -547,7 +546,7 @@ export function secretsToCarry(
   const add = (source: string, target = source) => out.set(target, source);
   if (from.gateway && !from.gateway.remote && to.gateway && !to.gateway.remote)
     for (const row of gatewayRefEntriesFor(from.gateway)) {
-      if (row.when === "clustered" || row.when === "identified") continue;
+      if (row.when === "clustered") continue;
       const s = gatewayName(from, row);
       const t = gatewayName(to, row);
       if (s && t) add(s, t);

@@ -105,6 +105,9 @@ export interface PodEgressPaths {
   dir: string;
   /** iron-proxy's config — no secret in it (every secret is a `file` source). */
   config: string;
+  /** `config` as the proxy reads it: with the addresses a person allows for an hour (`net`'s `factory-pod-connections`). Mounted as a directory. */
+  liveDir: string;
+  live: string;
   /** The CA certificate: mounted `:ro` into every member's trust store. */
   caCert: string;
   /** The CA key: mounted into the proxy alone, 0400. */
@@ -115,7 +118,7 @@ export interface PodEgressPaths {
   secret(name: string): string;
   /** `IRON_MANAGEMENT_API_KEY=<per-pod key>`, 0600 — the proxy's `env_file`, minted once. */
   managementEnv: string;
-  /** `{"servers":[{"name","bearer"}]}` — what `net`'s `factory-pod-connections` keeps live. */
+  /** `{"servers":[{"name","bearer"}],"addresses":true}` — what `net`'s `factory-pod-connections` keeps live. */
   connectMap: string;
   /** The host store's `NAME__<LOGIN>` per connect-capable bearer, 0400 — used while nothing is connected. */
   fallbackDir: string;
@@ -182,6 +185,8 @@ export function podPaths(spec: HostSpec, project: string): PodPaths {
     egress: {
       dir: `${dir}/_egress`,
       config: `${dir}/_egress/proxy.yaml`,
+      liveDir: `${dir}/_egress/config`,
+      live: `${dir}/_egress/config/proxy.yaml`,
       caCert: `${dir}/_egress/ca.crt`,
       caKey: `${dir}/_egress/ca.key`,
       secretsDir: `${dir}/_egress/secrets`,

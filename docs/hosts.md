@@ -757,7 +757,7 @@ gateway, and the `image.base` of every pod member and single container that runs
 repo names its own `image.ref` runs its repo's own build, which your image pipeline does not sign, so that
 image is not checked). An image with no signature, or with one from another repository's, workflow's or
 branch's pipeline, is refused: the pod is not provisioned and the gateway keeps the release it runs. A pod's
-compose names each checked image by its digest (`ghcr.io/acme/factory-base:5@sha256:…`), so a tag moved later
+compose names each checked image by its digest (`ghcr.io/acme/factory-base:6@sha256:…`), so a tag moved later
 changes nothing until the next check.
 The check reads Sigstore's trust root from `tuf-repo-cdn.sigstore.dev` (it is in `hq egress hosts`).
 A host that cannot pull the cosign image refuses the same way, and says that the checker could not be
@@ -804,7 +804,6 @@ not answer.
 | `imageTag`                 | tag                                   | —                                                 | **Required.** The exact tag your HQ built and pushed. Rollback = converge with the previous tag                                                                                                                                                                                                                                                                                                                                                        |
 | `app.serve`                | `host` or `external`                  | `external`                                        | Who serves the web app people sign in to. `external`: it is published somewhere else. `host`: this host serves it itself, from the server image, at `app.<zone>` (see "The web app on the host" below)                                                                                                                                                                                                                                                 |
 | `githubOrg`                | login or list of logins               | —                                                 | An extra gate: only active members of this organisation, or of any one of the organisations listed, may sign in. The repository gate always applies. One login is written as it always was; a list is `[acme, acme-labs]`                                                                                                                                                                                                                              |
-| `boardTeams`               | map of board to `org/team` or a list  | —                                                 | Boards tied to GitHub teams, `platform: acme/platform` (see "Team boards" below). A board named with a list is open to the members of each team listed                                                                                                                                                                                                                                                                                                 |
 | `boardGuests`              | map of board to a login or a list     | —                                                 | People of another team who use one board of yours and nothing else of the gateway (see "Guests on one board" below)                                                                                                                                                                                                                                                                                                                                    |
 | `tools.host`               | hostname                              | —                                                 | Runs a tools server beside the gateway at this name, with HQ as its sign-in: connected accounts, tools and workflows for your team ([Integrations](integrations.md#run-one-on-your-host)). About 1 GB of memory. Needs a public name and `runtime: compose`                                                                                                                                                                                            |
 | `tools.label`              | text                                  | `Connectors`                                      | What the web app calls it                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -812,6 +811,7 @@ not answer.
 | `tools.secretFrom`         | `secret:NAME`                         | `secret:gatewayToolsSecret`                       | The one secret the two share. `hq host up` makes it when the host has none. Rotating it later makes the accounts connected there unreadable                                                                                                                                                                                                                                                                                                            |
 | `defaultManagers`          | list of logins                        | —                                                 | The logins who manage the gateway: they set up the team's connectors (`tools`, which needs one named) and hold its default board. A default board made from now on lets every signed-in person read, post, react and label, and only these logins change its grants (see "The default board" in `docs/board.md`). With none, nobody manages it                                                                                                         |
 | `narrowDefaultBoard`       | boolean                               | `false`                                           | Narrow a default board that already exists, once: if its starting grant was never edited, everyone keeps read, post, react and label and `defaultManagers` get manage. Turn it off after the first start                                                                                                                                                                                                                                               |
+| `peopleMayAllow`           | boolean                               | `false`                                           | Whether a person may let their own agents reach one more site for an hour, with a tap in the app when an agent asks ([Allow a site](app.md#allow-a-site)). What an agent can read it can send to a site it reaches. Off: only whoever keeps this file adds one, under [`egress.allow`](#egress-optional). `hq init host` writes `true`                                                                                                                 |
 | `cluster`                  | object                                | —                                                 | Makes this host one node of a gateway cluster: several hosts that serve one gateway (see "`gateway.cluster`: more than one gateway node" below)                                                                                                                                                                                                                                                                                                        |
 | `admit`                    | `any`, `all` or `{ entries, owners }` | `any`                                             | Who may sign in. `any`: push access to one repository of the fleet file. `all`: push access to **every** enabled repository. An object narrows the repositories that gate sign-in to the `entries` it names (`owner/name`) and to every entry whose `owner` is one of `owners`; access to any one of those admits. Naming no enabled repository is refused                                                                                             |
 | `tokenTtlDays`             | int (1-365)                           | `30`                                              | Lifetime of a person's token                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -903,33 +903,22 @@ again: nobody can sign in while it points nowhere.
 
 #### Team boards
 
-A board can belong to a GitHub team: only the people in that team use it. `gateway.boardTeams` says which team
-each board belongs to:
+A board can be for one GitHub team: only the people in that team use it. Nothing about it is in the host spec. Whoever makes
+a space in the app is asked who is in it, everyone or one of their own teams, and may change it later under Team
+([A space for one team](app.md#a-space-for-one-team)).
 
-```yaml
-gateway:
-  host: api.acme.example
-  imageTag: "<a release>"
-  githubOrg: [acme, acme-labs]
-  boardTeams:
-    platform: acme/platform # the board "platform" is for the team platform of the organisation acme
-    shared: [acme/platform, acme-labs/ops] # two teams share this board
-```
-
-- A board name is lower-case letters, digits and dashes, at most 63. A team is `org/slug`, where the slug is the one
-  in the team's GitHub address, not its display name. A name that does not fit is refused when the spec is read, and
-  the message names the field.
+- The teams to choose from are the person's own, in the organisations named in `gateway.githubOrg`. A gateway with no
+  `githubOrg` has none to offer.
 - The team says who may reach the board. What a person may do there is still what the board's grants say. A team
-  does not sign anyone in: a person has to pass a sign-in gate as well, usually the organisation that owns the team.
+  does not sign anyone in.
 - The gateway asks GitHub through the GitHub App, which needs the organisation permission **Members: read**, and
   the App must be installed on each organisation you name. `hq setup github-app` asks for it whenever the
-  host sets `githubOrg` or `boardTeams`; an App made earlier needs the permission added on its settings page, and
+  host sets `githubOrg`; an App made earlier needs the permission added on its settings page, and
   the organisation owner accepts it.
 - A person who leaves the team keeps the board until the next recheck, `accessRecheckSeconds` (600 by default),
   and then the board is closed to them: it is left out of the list of boards and its address refuses them. The rest
   of the gateway stays theirs. A person who joins the team gets the board at the next recheck, without signing in
   again. When GitHub cannot be asked, the last answer stands for a day and then the board is closed.
-- `gateway.remote` hosts run no gateway, so `boardTeams` goes on the host that runs it.
 
 [Known limits](known-limits.md#tying-boards-to-teams-and-organisations) says how the team and the board's grants fit
 together.
@@ -1244,7 +1233,8 @@ egress:
   by its path; it never reads, logs or stores its content.
 - `allow`: domains every pod's proxy on this host lets through, beside what its members allow. A name
   instead of a domain stands for a service's own list: `github`, `npm`, `pypi` or `docker`. A repository's
-  `egress.proxy.allow` takes the same names.
+  `egress.proxy.allow` takes the same names. A person can add one site for an hour where
+  [`gateway.peopleMayAllow`](#gateway) says so.
 
 Without the block, a host whose engine runs on it (`transport.provider: local`, the `docker` profile)
 takes the standard variables the engine runs with: `HTTPS_PROXY` (or `https_proxy`), `NO_PROXY` (or

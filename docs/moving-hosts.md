@@ -33,9 +33,7 @@ and one set of container names, so `host move` refuses that pair before it reads
 2. **Target up.** The stored values the second host needs are copied from the first host's store to the second's, by
    the engine, without printing one: the gateway's broker secret, its connect key, its tools secret and the GitHub App's values, so the
    services people connected and the incoming hooks keep working; each person's own `NAME__LOGIN` values and the pods'
-   secrets. A value the second host already holds is left as it is. The gateway's **identity key**
-   (`gateway.identity`) is never copied: the second host signs with its own, and its peers pin its public key. Then
-   the second host is brought up (`host up`), with its gateway running and empty. Last, before anything is stopped,
+   secrets. A value the second host already holds is left as it is. Then the second host is brought up (`host up`), with its gateway running and empty. Last, before anything is stopped,
    the image that reads and writes each pod's volumes (the pod's own image, as the first host runs it) is put on the
    second host: pulled after the same registry login the provision uses, and checked for the tools the copy runs.
    One it cannot get (a private image without a pull token, a `localhost/` image the host does not have) refuses
@@ -123,8 +121,8 @@ copy them:
   again ([Which secrets a host needs](hosts.md#which-secrets-a-host-needs)).
 - **The names.** A host on this machine answers under `localhost`; a server answers under your zone. Links and
   bookmarks to the old names stop working.
-- **The gateway's identity among other gateways** (`gateway.identity`), when it has peers: the second host signs
-  with its own key, so each peer pins the second host's public key in its `gateway.peers`.
+- **Channels shared with another HQ**, when the gateway's address changes: the other HQ holds the old address,
+  so stop each share and send a new link.
 
 ## Pod checkpoints
 

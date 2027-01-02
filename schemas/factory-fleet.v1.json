@@ -1106,31 +1106,6 @@
                     }
                   ]
                 },
-                "boardTeams": {
-                  "description": "Boards tied to GitHub teams: `board-name: org/team-slug`, or a list of teams for a board that two teams share. Only the members of a board's team use that board (its address, the workspace of the same name, its hooks and the person's agents). It is read from GitHub with the GitHub App, which needs the organisation permission \"Members: read\" on each organisation named. A person still has to pass a sign-in gate.",
-                  "type": "object",
-                  "propertyNames": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                  },
-                  "additionalProperties": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
-                      },
-                      {
-                        "minItems": 1,
-                        "maxItems": 20,
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
-                        }
-                      }
-                    ]
-                  }
-                },
                 "boardGuests": {
                   "description": "People of another team who use one board of yours: `board-name: login`, or a list of logins. A guest uses that board and nothing else of the gateway (no pods, no workspace, no tokens for other boards), and loses access at the next converge after the entry is removed. Turns GitHub sign-in on, so an admission gate must be set.",
                   "type": "object",
@@ -1170,125 +1145,9 @@
                   "description": "Narrow a default board that already exists, once (default false). If its starting grant was never edited it becomes the member set (read, post, react, label) and `defaultManagers` get manage; if anyone edited it, nothing changes and the gateway logs why. Turn it off again after the gateway has started once.",
                   "type": "boolean"
                 },
-                "identity": {
-                  "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
-                      "description": "The name this gateway signs its peer tokens with and the peers pin: the `iss` of every token it sends. Lower-case letters, digits and dashes."
-                    },
-                    "keyFrom": {
-                      "default": "secret:gatewayIdentityKey",
-                      "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
-                      "type": "string",
-                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
-                    }
-                  },
-                  "required": [
-                    "id"
-                  ],
-                  "additionalProperties": false
-                },
-                "peers": {
-                  "description": "The other gateways this one talks to, each pinned by its public key. A gateway that lists no peer answers no peer; a request signed by a gateway that is not listed here is refused. Needs `identity`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                  "minItems": 1,
-                  "maxItems": 50,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
-                        "description": "The name the peer signs with (its `gateway.identity.id`). Tokens that name another gateway are refused."
-                      },
-                      "origin": {
-                        "type": "string",
-                        "pattern": "^https:\\/\\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\\d{1,5})?$",
-                        "description": "Where the peer's gateway answers (`https://<its gateway.host>`): an https origin, no path."
-                      },
-                      "key": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
-                          },
-                          {
-                            "minItems": 1,
-                            "maxItems": 2,
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
-                            }
-                          }
-                        ],
-                        "description": "The peer's public key (`ed25519:<base64url>`), or a list of two while the peer rotates its key: both are accepted, and the `kid` in a token picks."
-                      },
-                      "vouch": {
-                        "description": "The teams (`org/team-slug`) of YOUR organisations this gateway answers membership questions about, for this peer. Default none: the peer learns of no team of yours.",
-                        "maxItems": 50,
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
-                        }
-                      },
-                      "link": {
-                        "description": "`false`: no board is read through this peer by default (its people use a board of yours by signing in to it directly, so the content never passes through the peer's gateway). A `boardPeers` entry may say otherwise. Default true.",
-                        "type": "boolean"
-                      }
-                    },
-                    "required": [
-                      "id",
-                      "origin",
-                      "key"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "boardPeers": {
-                  "description": "The teams of a peer that may use one board of this gateway: `board-name: [{ peer, team, can?, link? }]`. The peer's people are not members of this gateway: on the board they are `gateway:peer:<peer>:<login>`, under the ceiling `can` (default `*=read,post,react,label`, never `manage`). A person of the peer's team signs in to this gateway as a guest of that board, or reads it through a link from the peer's gateway. Needs `peers`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                  "type": "object",
-                  "propertyNames": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                  },
-                  "additionalProperties": {
-                    "minItems": 1,
-                    "maxItems": 50,
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "peer": {
-                          "type": "string",
-                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
-                          "description": "The `id` of a peer declared in `gateway.peers`."
-                        },
-                        "team": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
-                          "description": "The team of the PEER's organisation (`org/team-slug`) whose members may use the board. The peer answers whether a person is in it; this gateway's own GitHub App need not be installed there."
-                        },
-                        "can": {
-                          "description": "The most the peer's people may do on the board, in the board's own form (`*=read,post,react,label`, the default). It is a ceiling over the board's own grants and never includes `manage`.",
-                          "type": "string"
-                        },
-                        "link": {
-                          "description": "`false`: this team uses the board by signing in to this gateway directly, and not through a link from the peer's gateway. Default: the peer's `link`, else true.",
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "peer",
-                        "team"
-                      ],
-                      "additionalProperties": false
-                    }
-                  }
+                "peopleMayAllow": {
+                  "description": "Whether a person may let their own agents reach one more address, for an hour, with a tap in the app when an agent asks (default false). The pod's proxy refuses every address that is not on its list; what an agent can read, it can send to an address it reaches. Off: only the people who keep this file add one, under `egress.allow`.",
+                  "type": "boolean"
                 },
                 "tools": {
                   "description": "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",
@@ -2842,31 +2701,6 @@
                       }
                     ]
                   },
-                  "boardTeams": {
-                    "description": "Boards tied to GitHub teams: `board-name: org/team-slug`, or a list of teams for a board that two teams share. Only the members of a board's team use that board (its address, the workspace of the same name, its hooks and the person's agents). It is read from GitHub with the GitHub App, which needs the organisation permission \"Members: read\" on each organisation named. A person still has to pass a sign-in gate.",
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                    },
-                    "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
-                        },
-                        {
-                          "minItems": 1,
-                          "maxItems": 20,
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
-                          }
-                        }
-                      ]
-                    }
-                  },
                   "boardGuests": {
                     "description": "People of another team who use one board of yours: `board-name: login`, or a list of logins. A guest uses that board and nothing else of the gateway (no pods, no workspace, no tokens for other boards), and loses access at the next converge after the entry is removed. Turns GitHub sign-in on, so an admission gate must be set.",
                     "type": "object",
@@ -2906,125 +2740,9 @@
                     "description": "Narrow a default board that already exists, once (default false). If its starting grant was never edited it becomes the member set (read, post, react, label) and `defaultManagers` get manage; if anyone edited it, nothing changes and the gateway logs why. Turn it off again after the gateway has started once.",
                     "type": "boolean"
                   },
-                  "identity": {
-                    "description": "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
-                        "description": "The name this gateway signs its peer tokens with and the peers pin: the `iss` of every token it sends. Lower-case letters, digits and dashes."
-                      },
-                      "keyFrom": {
-                        "default": "secret:gatewayIdentityKey",
-                        "description": "The gateway's identity key among other gateways: an Ed25519 private key (PKCS#8 PEM). Minted by `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`; its public half is what the peers pin in their `gateway.peers`. The same value on every host of a cluster, stored in each host's own store. Experimental.",
-                        "type": "string",
-                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
-                      }
-                    },
-                    "required": [
-                      "id"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "peers": {
-                    "description": "The other gateways this one talks to, each pinned by its public key. A gateway that lists no peer answers no peer; a request signed by a gateway that is not listed here is refused. Needs `identity`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                    "minItems": 1,
-                    "maxItems": 50,
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
-                          "description": "The name the peer signs with (its `gateway.identity.id`). Tokens that name another gateway are refused."
-                        },
-                        "origin": {
-                          "type": "string",
-                          "pattern": "^https:\\/\\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\\d{1,5})?$",
-                          "description": "Where the peer's gateway answers (`https://<its gateway.host>`): an https origin, no path."
-                        },
-                        "key": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
-                            },
-                            {
-                              "minItems": 1,
-                              "maxItems": 2,
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
-                              }
-                            }
-                          ],
-                          "description": "The peer's public key (`ed25519:<base64url>`), or a list of two while the peer rotates its key: both are accepted, and the `kid` in a token picks."
-                        },
-                        "vouch": {
-                          "description": "The teams (`org/team-slug`) of YOUR organisations this gateway answers membership questions about, for this peer. Default none: the peer learns of no team of yours.",
-                          "maxItems": 50,
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"
-                          }
-                        },
-                        "link": {
-                          "description": "`false`: no board is read through this peer by default (its people use a board of yours by signing in to it directly, so the content never passes through the peer's gateway). A `boardPeers` entry may say otherwise. Default true.",
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "origin",
-                        "key"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "boardPeers": {
-                    "description": "The teams of a peer that may use one board of this gateway: `board-name: [{ peer, team, can?, link? }]`. The peer's people are not members of this gateway: on the board they are `gateway:peer:<peer>:<login>`, under the ceiling `can` (default `*=read,post,react,label`, never `manage`). A person of the peer's team signs in to this gateway as a guest of that board, or reads it through a link from the peer's gateway. Needs `peers`. Experimental: built and tested under mocks only, not yet run on real infrastructure.",
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string",
-                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-                    },
-                    "additionalProperties": {
-                      "minItems": 1,
-                      "maxItems": 50,
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "peer": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
-                            "description": "The `id` of a peer declared in `gateway.peers`."
-                          },
-                          "team": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$",
-                            "description": "The team of the PEER's organisation (`org/team-slug`) whose members may use the board. The peer answers whether a person is in it; this gateway's own GitHub App need not be installed there."
-                          },
-                          "can": {
-                            "description": "The most the peer's people may do on the board, in the board's own form (`*=read,post,react,label`, the default). It is a ceiling over the board's own grants and never includes `manage`.",
-                            "type": "string"
-                          },
-                          "link": {
-                            "description": "`false`: this team uses the board by signing in to this gateway directly, and not through a link from the peer's gateway. Default: the peer's `link`, else true.",
-                            "type": "boolean"
-                          }
-                        },
-                        "required": [
-                          "peer",
-                          "team"
-                        ],
-                        "additionalProperties": false
-                      }
-                    }
+                  "peopleMayAllow": {
+                    "description": "Whether a person may let their own agents reach one more address, for an hour, with a tap in the app when an agent asks (default false). The pod's proxy refuses every address that is not on its list; what an agent can read, it can send to an address it reaches. Off: only the people who keep this file add one, under `egress.allow`.",
+                    "type": "boolean"
                   },
                   "tools": {
                     "description": "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",

@@ -37,9 +37,17 @@ export function handleOf(id: Id): string {
 export const sameHandle = (a: Id, b: Id): boolean =>
   handleOf(a).toLowerCase() === handleOf(b).toLowerCase();
 
-/** `gateway:user:ada+pod` -> `ada/pod`: an actor's id as the handle it is mentioned by. */
+/** `alice--beta`, a person of another company's HQ as the board calls them; null for anyone else. */
+export function guestOf(id: Id): { login: string; peer: string } | null {
+  const m = /^(.+)--([a-z0-9-]+)$/.exec(String(id || ""));
+  return m ? { login: m[1] ?? "", peer: m[2] ?? "" } : null;
+}
+
+/** An actor's id as the handle it is mentioned by: `gateway:user:ada+pod` -> `ada/pod`, `gateway:peer:beta:alice` -> `alice--beta`. */
 export function handleOfActor(actor: Id): string {
   const s = String(actor || "");
+  const guest = /^gateway:peer:([^:]+):(.+)$/.exec(s);
+  if (guest) return `${guest[2]}--${guest[1]}`;
   return s.startsWith(PRINCIPAL)
     ? s.slice(PRINCIPAL.length).replace("+", "/")
     : s;
@@ -79,5 +87,6 @@ export function meOf(login: Id, who: Partial<Me> | null = null): Me | null {
     principal,
     actor: (who && who.actor) || principal,
     handle: (who && who.handle) || String(login).toLowerCase(),
+    can: who?.can ?? null,
   };
 }

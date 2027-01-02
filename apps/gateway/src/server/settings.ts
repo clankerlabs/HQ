@@ -1,9 +1,7 @@
 // The settings of the server, read from an environment, and why a set of them may not start. Each list names what
 // `gateway-server serve` passes on to the Worker, and how: as text in the rendered config, or as a secret.
-import { createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { parsePeerSettings } from "../peers/config.ts";
 import { gateProblem } from "../shared/gate.ts";
 import { at, list, parseJson } from "../shared/json.ts";
 
@@ -34,13 +32,13 @@ export const GITHUB_SETTINGS = [
   "GATEWAY_DEVICE_FLOW",
   // One organisation or a comma separated list: a member of any one signs in (src/auth).
   "GATEWAY_GITHUB_ORG",
-  // `board=org/team-slug,...`: a board used only by the members of a GitHub team (src/board/teams.ts).
-  "GATEWAY_BOARD_TEAMS",
   // `board=login,login;board=login`: logins no gate admits that may use ONE board each (src/board/guests.ts).
   "GATEWAY_BOARD_GUESTS",
   // The logins who manage the default board, and whether an existing one is narrowed once (src/board/object.ts).
   "GATEWAY_DEFAULT_MANAGERS",
   "GATEWAY_NARROW_DEFAULT_BOARD",
+  // Whether a person may let their own agents reach one more address for an hour (src/connect/addresses.ts).
+  "GATEWAY_PEOPLE_MAY_ALLOW",
   "GATEWAY_GITHUB_USERS",
   "GATEWAY_GITHUB_REPOS",
   "GATEWAY_ADMIT",
@@ -67,11 +65,6 @@ export const GITHUB_SETTINGS = [
   // -- the endpoints are discovered from `url` and the client id is a URL of
   // this server's own, so no secret and no registration is in it.
   "GATEWAY_CONNECT_SERVERS",
-  // Peers (src/peers/config.ts): this gateway's name, the gateways it pins by their public keys, and the
-  // boards a peer's team may use. Experimental; JSON, and no secret is in any of them.
-  "GATEWAY_IDENTITY_ID",
-  "GATEWAY_PEERS",
-  "GATEWAY_BOARD_PEERS",
   // The tools server this host runs (src/tools): its public address, and where it answers this process on the
   // containers' own network (`host:port`, the `TOOLS` binding).
   "GATEWAY_TOOLS_ORIGIN",
@@ -88,8 +81,6 @@ export const SECRET_SETTINGS = [
   "GATEWAY_CONNECT_KEY",
   // The secret the app's worker signs the visitor's address under on web sign-in (src/auth): optional.
   "GATEWAY_EDGE_SECRET",
-  // This gateway's identity: the PKCS#8 private key its peers pin the public half of (src/peers/token.ts).
-  "GATEWAY_IDENTITY_KEY",
   // What this gateway and the tools server share: its client secret for the sign-in (src/tools).
   "GATEWAY_TOOLS_SECRET",
 ];
@@ -148,9 +139,7 @@ const TURNS_SIGN_IN_ON = [
   "GATEWAY_GITHUB_ORG",
   "GATEWAY_GITHUB_USERS",
   "GATEWAY_GITHUB_REPOS",
-  "GATEWAY_BOARD_TEAMS",
   "GATEWAY_BOARD_GUESTS",
-  "GATEWAY_BOARD_PEERS",
 ];
 
 /** Sign-in is on when any GitHub setting is given, or when asked for. */
@@ -179,45 +168,12 @@ export function admissionProblem({
   readonly github?: Settings;
 }): string | null {
   if (authMode({ auth, github }) !== "github") {
-    // A board tied to a team in a server nobody signs in to would be open to everyone: not dropped quietly.
-    if (github.GATEWAY_BOARD_TEAMS)
-      return "GATEWAY_BOARD_TEAMS ties boards to GitHub teams and needs GitHub sign-in, but this server runs without it";
-    // The people of a peer's team reach a board as guests or through a link: both are a sign-in this server runs without.
-    if (github.GATEWAY_BOARD_PEERS || github.GATEWAY_PEERS)
-      return "GATEWAY_PEERS and GATEWAY_BOARD_PEERS name other gateways and need GitHub sign-in, but this server runs without it";
     // Guests of a board are people a gate did not admit: without sign-in there is no gate and nobody to be a guest of anything.
     return github.GATEWAY_BOARD_GUESTS
       ? "GATEWAY_BOARD_GUESTS names guests of boards and needs GitHub sign-in, but this server runs without it"
       : null;
   }
   return gateProblem(github);
-}
-
-/**
- * Why this gateway cannot be a peer, or null. Peers need a name and a key it signs with: an Ed25519 private key in PKCS#8 form
- * (GATEWAY_IDENTITY_KEY, or its _FILE). The key is only checked here, never printed or put in the config file.
- */
-export function identityProblem({
-  github = {},
-  secrets = {},
-}: {
-  readonly github?: Settings;
-  readonly secrets?: Settings;
-}): string | null {
-  const peers = parsePeerSettings(github);
-  if (!peers.peers.size) return null;
-  if (!peers.id)
-    return "GATEWAY_PEERS needs GATEWAY_IDENTITY_ID, this gateway's own name for its peers";
-  const key = secrets.GATEWAY_IDENTITY_KEY;
-  if (!key)
-    return "GATEWAY_PEERS needs GATEWAY_IDENTITY_KEY (or GATEWAY_IDENTITY_KEY_FILE): this gateway's Ed25519 private key, the same on every node of a cluster";
-  try {
-    return createPrivateKey(key).asymmetricKeyType === "ed25519"
-      ? null
-      : "GATEWAY_IDENTITY_KEY is not an Ed25519 private key";
-  } catch {
-    return "GATEWAY_IDENTITY_KEY is not a private key in PEM form (PKCS#8)";
-  }
 }
 
 // ---- the local network -----------------------------------------------------------
@@ -256,7 +212,6 @@ export const allowsLocalNetwork = (github: Settings): boolean =>
       "revokeUrl",
       "api",
     ]),
-    ...configuredUrls(github.GATEWAY_PEERS, ["origin"]),
   ].some(isLoopback);
 
 // ---- clusters ------------------------------------------------------------------

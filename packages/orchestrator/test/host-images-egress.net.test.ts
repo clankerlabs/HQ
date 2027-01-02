@@ -75,7 +75,7 @@ function egressPrologue(): string {
 describe("`hq host images` behind the machine's proxy (Docker, the engine's environment)", () => {
   const engineRoot = tempDir("hq-images-net-");
   after(() => {
-    docker(["image", "rm", "-f", `${NAMESPACE}/factory-base:5`]);
+    docker(["image", "rm", "-f", `${NAMESPACE}/factory-base:6`]);
     fs.rmSync(engineRoot, { recursive: true, force: true });
   });
 
@@ -127,7 +127,7 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
       );
       assert.deepEqual(
         images.map((i) => i.ref),
-        [`${NAMESPACE}/factory-base:5`],
+        [`${NAMESPACE}/factory-base:6`],
       );
       const log = lines.join("\n");
       assert.ok(log.includes("the build trusts the machine's CA"), log);
@@ -137,7 +137,7 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         ),
         log,
       );
-      assert.ok(log.includes(`built ${NAMESPACE}/factory-base:5`), log);
+      assert.ok(log.includes(`built ${NAMESPACE}/factory-base:6`), log);
       // The request went through the proxy (its CONNECT answered 200) and TLS held with the
       // store the CA joined (curl printed a status, so it did not fail the check).
       assert.match(log, /egress-proof connect=200 status=[1-5]\d\d/);
@@ -147,7 +147,7 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         "image",
         "history",
         "--no-trunc",
-        `${NAMESPACE}/factory-base:5`,
+        `${NAMESPACE}/factory-base:6`,
       ]);
       assert.equal(history.status, 0);
       assert.ok(!history.stdout.includes(egress.proxy!.url), history.stdout);
@@ -156,7 +156,7 @@ describe("`hq host images` behind the machine's proxy (Docker, the engine's envi
         "inspect",
         "--format",
         "{{json .Config.Env}}",
-        `${NAMESPACE}/factory-base:5`,
+        `${NAMESPACE}/factory-base:6`,
       ]);
       assert.doesNotMatch(config.stdout, /PROXY/i);
     },

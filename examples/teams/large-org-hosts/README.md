@@ -13,7 +13,7 @@ over several modest hosts by GitHub team, keep one sign-in and one set of boards
   person wins. There is no default rule, so a person in none of the teams is refused a pod, and the message says which rule is missing.
 - **One gateway, as a cluster of the hosts that run it.** `acme-eu-1` and `acme-eu-2` carry the same `gateway` block with
   `gateway.cluster`; the two `us` hosts say `gateway.remote: true` and ask that gateway over its public name. People sign in once.
-- **A board for each team** (`gateway.boardTeams`): ten boards, each tied to a team, and one more, `incidents`, that two teams share.
+- **A space for each team.** The teams make them in the app and pick their GitHub team; nothing about them is in these files.
 
 | File                      | What it is                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------ |
@@ -91,4 +91,4 @@ two of them run have not run together on real servers. Bring it up on throwaway 
   run, and their pod stays where it is, reported as `misplaced`, until you move it.
 - The gateway name is the same on the four hosts. The `us` hosts ask it over its public name, so keep the GitHub App and broker
   secret the same on all four.
-- `boardTeams` and `boardGuests` go on the hosts that run the gateway, never on a `remote` host (the spec refuses it).
+- `boardGuests` goes on the hosts that run the gateway, never on a `remote` host (the spec refuses it).

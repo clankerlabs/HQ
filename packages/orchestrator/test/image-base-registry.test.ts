@@ -286,12 +286,12 @@ describe("image.signedBy", () => {
     );
     // A net image or a gateway image from a registry names its signer too: the replica's is never assumed.
     assert.match(
-      issues({ netImage: "registry.example/acme/factory-base:5" }).join("\n"),
-      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:5\)/m,
+      issues({ netImage: "registry.example/acme/factory-base:6" }).join("\n"),
+      /^image\.signedBy: `image\.netImage` names a registry image \(registry\.example\/acme\/factory-base:6\)/m,
     );
     assert.deepEqual(
       issues({
-        netImage: "registry.example/acme/factory-base:5",
+        netImage: "registry.example/acme/factory-base:6",
         signedBy: "acme/hq@main",
       }),
       [],

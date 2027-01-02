@@ -24,7 +24,7 @@ const PROJECTS: Record<string, string> = {
 
 export default orchestrator.app({
   name: "acme-app",
-  engine: ">=5.3.0 <6.0.0",
+  engine: ">=6.0.0 <7.0.0",
   state: { accountId: ACCOUNT_ID },
   stages: { staging: {}, production: {} },
   // The stored values this file reads: required ones are checked before anything is planned.

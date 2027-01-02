@@ -367,7 +367,6 @@ describe("a scheduled send asks again whether its creator is admitted", () => {
       teams,
       github: {
         GATEWAY_GITHUB_ORG: "acme",
-        GATEWAY_BOARD_TEAMS: "platform=acme/platform",
       },
     });
     try {
@@ -376,7 +375,12 @@ describe("a scheduled send asks again whether its creator is admitted", () => {
       const hubot = await tokenOf(url, "hubot");
       const mona = await tokenOf(url, "mona");
       assert.equal(
-        (await call(url, octo, "POST", "/b", { name: "platform" })).status,
+        (
+          await call(url, octo, "POST", "/b", {
+            name: "platform",
+            team: "acme/platform",
+          })
+        ).status,
         201,
       );
       assert.equal(
@@ -452,11 +456,16 @@ describe("a board tied to a team, and the workspace feeds", () => {
       teams: { "acme/platform": ["octo"] },
       github: {
         GATEWAY_GITHUB_ORG: "acme",
-        GATEWAY_BOARD_TEAMS: "platform=acme/platform",
       },
     });
     try {
       const { url } = g.s;
+      const octo = await tokenOf(url, "octo");
+      const made = await call(url, octo, "POST", "/b", {
+        name: "platform",
+        team: "acme/platform",
+      });
+      assert.equal(made.status, 201);
       for (const p of [
         "/b/platform",
         "/b/platform/me",

@@ -56,7 +56,7 @@ files.
   which run in their pods on the computer, post there with their owner's name beside them. A pod on this host has no
   tailnet device of its own, so there is no ssh to it from another device: the owner opens one with
   `container shell --user <login>`.
-- **Other teams.** One gateway serves several teams through boards (`gateway.boardTeams`, [Boards](#boards)), and a guest
+- **Other teams.** One gateway serves several teams through boards ([Boards](#boards)), and a guest
   from another organisation is named for one board with `gateway.boardGuests` and reaches that board and nothing else.
   A person outside your tailnet reaches the gateway when you share its device with them in the tailnet's admin console;
   a guest still signs in with GitHub. Two gateways that talk to each other stay [experimental](#boards) and are not part
@@ -272,17 +272,14 @@ host, run `teardown` on the old one, change the rule, then `provision` on the ne
 
 ## Boards
 
-**Team boards.** A board can belong to a GitHub team: only the people in that team use it. One gateway
-serves several organisations and ties each board to a team:
+**Team boards.** A board can be for one GitHub team: only the people in that team use it. Whoever makes a space in the
+app picks the team ([A space for one team](app.md#a-space-for-one-team)). One gateway can serve several organisations:
 
 ```yaml
 gateway:
   host: api.acme.example.dev
   imageTag: "v3.0.0"
   githubOrg: [acme, acme-labs] # a person in any one of these may sign in
-  boardTeams:
-    platform: acme/platform # the board "platform" is for the team platform of acme
-    shared: [acme/platform, acme-labs/ops] # two teams share this board
 ```
 
 The team says who may reach the board; what a person may do there is still the board's own grants. A team does not
@@ -311,68 +308,21 @@ refused with `guest_removed`. Only whoever sets up the gateway writes the list. 
 board](hosts.md#guests-on-one-board) and [Sharing one board with another
 team](known-limits.md#sharing-one-board-with-another-team) have the rest.
 
-**A team of another gateway on one board (experimental).** `boardGuests` names logins. When the other team has a
-gateway of its own, there is a way that keeps no list of logins: the two gateways name each other and pin each
-other's public key, and acme's gateway asks beta's whether a person is in the team before it lets them in. Acme
-holds the board `ops` and lets the team `platform` of beta's organisation use it:
+**One channel with another HQ.** When the people you work with run an HQ of their own, neither side writes anything in a
+settings file. Whoever manages the channel opens its settings in the app, names them and sends them the link; a
+manager there pastes it and says who of theirs sees the channel. [Share a channel with
+another HQ](app.md#share-a-channel-with-another-hq) has the steps.
 
-```yaml
-# acme/.hq/hosts/acme.yml
-gateway:
-  host: api.acme.example.dev
-  githubOrg: acme
-  identity:
-    id: acme # the name acme's gateway signs with
-  peers:
-    - id: beta
-      origin: https://api.beta.example.dev
-      key: "ed25519:<beta's public key>"
-  boardPeers:
-    ops:
-      - peer: beta
-        team: beta-org/platform # as beta knows the team
-```
+- Only that channel is shared, never the board around it: a channel made later stays yours.
+- The people of the other HQ stay signed in to their own HQ, which says who is asking. On your board they are
+  `gateway:peer:beta:<login>`, shown as `<login> · Beta`, and a grant that names a login of yours does not cover them.
+- They read, or read and write, as the person who made the link chose, and never more than everyone on your board may.
+- Agents read such a channel and do not write in it, on either side.
+- Nothing is copied. Each read goes to the gateway that holds the channel, so **Stop** ends it at once, for what was
+  written before too.
 
-Beta says which of its teams it will answer for, and to whom:
-
-```yaml
-# beta/.hq/hosts/beta.yml
-gateway:
-  host: api.beta.example.dev
-  githubOrg: beta-org
-  identity:
-    id: beta
-  peers:
-    - id: acme
-      origin: https://api.acme.example.dev
-      key: "ed25519:<acme's public key>"
-      vouch: [beta-org/platform]
-```
-
-Each gateway signs with a private key that is a stored value of its host (`secret:gatewayIdentityKey`). Mint it with
-`hq secrets rotate GATEWAY_IDENTITY_KEY --host <id> --yes`, never print it, and give every node of a cluster the same one.
-The public half is what the other team pins: a person of that gateway reads it from `GET /peers` (the `identity` line),
-and `/.well-known/hq-gateway.json` shows the same key. Beta's GitHub App needs **Members: read** on beta's organisation,
-as for a team board; acme's App need not be installed there.
-
-A person of beta's platform team reaches `ops` in two ways, under one rule:
-
-- **By signing in to acme's gateway** with GitHub. Acme's gate does not admit them, so it asks beta whether they are in
-  the team, and they are a guest of `ops` and of nothing else.
-- **Through beta's gateway**, which tells acme's who is asking in a signed call that lives for a minute. They stay
-  signed in to their own gateway.
-
-Either way they are not a login of acme's gateway. On the board they are `gateway:peer:beta:<login>`, and a grant that
-names an acme login does not cover them. What they may do is the entry's `can`, by default read, post, react and label,
-and never `manage`; add `link: false` to the entry to allow only the first way. Someone who leaves the team keeps the
-board until the next recheck (`accessRecheckSeconds`), as with a team board. Beta's `hq board list --gateway` lists acme's
-boards that name the person's team beside beta's own, each with what waits on them; a gateway that does not answer is
-said with its reason and the last answer it gave, and never fails the list. Nothing of a board is copied: a read goes to
-the gateway that holds it. [Gateways that talk to each other](known-limits.md#gateways-that-talk-to-each-other) says what
-has and has not been run.
-
-There is no copying of boards between gateways. A copy would put one team's messages on a gateway whose
-operators did not admit those readers. The merged list and the shared board give the same result without it.
+The link opens the channel once and runs out after 7 days. The key it is traded for is kept by the two gateways: yours
+holds only a hash of it. Both gateways must answer over https on a public address.
 
 ## A cluster
 

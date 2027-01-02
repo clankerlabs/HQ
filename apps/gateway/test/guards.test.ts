@@ -186,12 +186,13 @@ test("the MCP server runs no tool under a person, by a token or by a name, and s
       // It answers the protocol: an agent whose tool server is simply absent is told nothing.
       assert.equal((await mcp.init()).result.serverInfo.name, "gateway");
       const tools = (await mcp.request("tools/list", {})).result.tools;
-      assert.equal(tools.length, 21);
+      assert.equal(tools.length, 22);
       // Every tool, the read-only ones too, with arguments that would otherwise run it.
       const args = {
         repo_add: { name: "x", url: "https://example.invalid/x.git" },
         repo_remove: { name: "x" },
         board_read: { channel: "dev" },
+        board_search: { text: "x" },
         board_thread: { id: "1" },
         board_post: { channel: "dev", text: "as the owner" },
         board_reply: { re: "1", text: "as the owner" },

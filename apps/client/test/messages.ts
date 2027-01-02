@@ -32,3 +32,18 @@ export function message(
     over,
   );
 }
+
+const T0 = Date.parse("2027-01-02T10:00:00.000Z");
+/** When message `n` of an agent's channel was written. */
+export const momentOf = (n: number): number => T0 + n * 1000;
+/** Message `n` of ada's agent's channel, an empty one but for what `over` says. */
+export const posted = (
+  n: number,
+  by: string,
+  over: Partial<Message>,
+): Message =>
+  message(new Date(momentOf(n)).toISOString(), n, by, {
+    channel: "agents/ada/pod",
+    text: "",
+    ...over,
+  });

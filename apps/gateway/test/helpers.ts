@@ -701,6 +701,33 @@ export async function fakeGithub({
             ? send(200, { state: "active", role: "member" })
             : send(404, { message: "Not Found" });
         }
+        // The teams of an organisation a login is in (src/auth/github-app.ts `teamsOf`), and a team's people.
+        if (req.method === "POST" && url === "/graphql") {
+          const { org, login } = JSON.parse(raw).variables;
+          const nodes = Object.entries(app.teams ?? {})
+            .filter(
+              ([key, people]) =>
+                key.startsWith(`${org}/`) && people.includes(login),
+            )
+            .map(([key]) => ({
+              slug: key.split("/")[1],
+              name: key.split("/")[1],
+            }));
+          return send(200, { data: { organization: { teams: { nodes } } } });
+        }
+        const teamPeople = url.match(
+          /^\/orgs\/([^/]+)\/teams\/([^/]+)\/members\?per_page=(\d+)&page=(\d+)$/,
+        );
+        if (req.method === "GET" && teamPeople) {
+          const [, org, slug, size, page] = teamPeople;
+          const from = (Number(page) - 1) * Number(size);
+          return send(
+            200,
+            (app.teams?.[`${org}/${slug}`] ?? [])
+              .slice(from, from + Number(size))
+              .map((login) => ({ login })),
+          );
+        }
         // A team of an organisation, and a login's membership of it, asked with an installation token.
         const teamAsk = url.match(
           /^\/orgs\/([^/]+)\/teams\/([^/]+)(\/memberships\/([^/]+))?$/,

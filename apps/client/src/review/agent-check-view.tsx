@@ -24,10 +24,10 @@ export function useAgentCheck(review: ReviewSummary | null): {
   check: Check | null;
   agent: string | null;
 } {
-  const { state, actions, agentsHere } = useChat();
+  const { state, actions } = useChat();
   const { available } = useAsk();
   const { agent: first, all } = useMyAgent();
-  const mine = agentsHere && available ? all : [];
+  const mine = available ? all : [];
   // The agent I last chose is asked first.
   const agent = checkerOf(
     [...mine]

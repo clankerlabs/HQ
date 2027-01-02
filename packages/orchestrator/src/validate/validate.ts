@@ -63,10 +63,7 @@ import {
   type HostRequirements,
 } from "../schema/host-requirements.ts";
 import { gatewayFleetWarnings } from "../host/gateway.ts";
-import {
-  clusterFleetProblems,
-  gatewayIdentityFleetProblems,
-} from "../schema/gateway-config.ts";
+import { clusterFleetProblems } from "../schema/gateway-config.ts";
 import { gatewayTunnelProblems } from "../host/gateway-tunnel.ts";
 import {
   experimentalFleetNotes,
@@ -497,7 +494,6 @@ export async function validateFleetText(
     const shared = [
       ...sharedWildcardZones(hosts),
       ...clusterFleetProblems(hosts),
-      ...gatewayIdentityFleetProblems(hosts),
       ...gatewayTunnelProblems(hosts),
     ];
     return {

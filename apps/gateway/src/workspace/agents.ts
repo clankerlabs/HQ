@@ -98,6 +98,30 @@ function podOf(value: unknown): JsonObject | null {
   };
 }
 
+/** What an agent's pod can try of the reviews, and what it is trying: who may open the dev address reads it on the review. */
+function trialOf(value: unknown): JsonObject | null {
+  if (!isObject(value)) return null;
+  const text = (v: unknown): string =>
+    typeof v === "string" && POD_TEXT_RE.test(v) ? v : "";
+  const now = value.now;
+  return {
+    repos: list(value.repos)
+      .slice(0, MAX_POD_MEMBERS)
+      .map(text)
+      .filter(Boolean),
+    hostname: text(value.hostname),
+    now: isObject(now)
+      ? {
+          review: text(now.review),
+          repo: text(now.repo),
+          head: text(now.head),
+          state: text(now.state),
+          step: text(now.step),
+        }
+      : null,
+  };
+}
+
 export class Agents {
   readonly #host: WorkspaceHost;
   readonly #login: AgentLogin;
@@ -212,6 +236,7 @@ export class Agents {
     const now = Date.now();
     const info: JsonObject = isObject(body.info) ? { ...body.info } : {};
     if ("pod" in info) info.pod = podOf(info.pod);
+    if ("trial" in info) info.trial = trialOf(info.trial);
     const [existing] = rows<AgentRow>(
       sql,
       "SELECT * FROM agents WHERE id = ?",
@@ -250,6 +275,11 @@ export class Agents {
           (at(before.pod, "selected") ?? null)
       )
         log.emit("agent.updated", { agent: id, pod: info.pod });
+      if (
+        info.trial !== undefined &&
+        JSON.stringify(info.trial) !== JSON.stringify(before.trial ?? null)
+      )
+        log.emit("agent.updated", { agent: id, trial: true });
     } else {
       rows(
         sql,

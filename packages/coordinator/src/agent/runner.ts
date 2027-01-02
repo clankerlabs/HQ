@@ -30,6 +30,11 @@
 // message not yet handled (agent/feed.ts); every post it makes for a message has a key made of that message's id, so
 // reading one again answers it once.
 //
+// SEVERAL SPACES: this process has one runner for each board its owner may use (agent/spaces.ts). The first follows the
+// workspace's own board and is the one the gateway hears from; the others share its places, its sign-in and its
+// workspace, and have a feed, saved sessions and questions of their own. What is said in a space stays in it: the
+// workspace is told that the agent works, never on what.
+//
 // SIGNING IN: a harness that is not signed in refuses with ACP's authRequired. The turn then runs the harness's own
 // login CLI and posts its URL for the owner (agent/sign-in.ts). Signed in, the turn runs again, once.
 import type { Client } from "../client/client.ts";
@@ -78,6 +83,7 @@ import {
   type Selected,
 } from "./pod.ts";
 import {
+  chatFolder,
   contextText,
   filesOf,
   messagesBefore,
@@ -86,16 +92,24 @@ import {
 } from "./prompt.ts";
 import { Questions } from "./questions.ts";
 import type { Run, Stopping } from "./run.ts";
-import type { Heads, RunActivity, RunWhere } from "./run-report.ts";
+import {
+  inSpace,
+  type Heads,
+  type RunActivity,
+  type RunWhere,
+} from "./run-report.ts";
 import { SavedState } from "./saved-state.ts";
+import { readTeam } from "./team.ts";
 import {
   AgentSession,
   type AgentProgram,
   type PromptBlock,
 } from "./session.ts";
 import { SignIn } from "./sign-in.ts";
+import { showReview } from "../board/review.ts";
 import { clip } from "./text.ts";
 import { Thread } from "./thread.ts";
+import { readTrials, tryChange, type Tried, type Trials } from "./trial.ts";
 import { Turn } from "./turn.ts";
 import { COPY, Workspace, type Place as WorkPlace } from "./workspace.ts";
 
@@ -117,6 +131,8 @@ const LAST_WORDS_MS = 8000;
 const AUTH_TRIES = 5;
 /** How long an agent has to say which models it offers. */
 const MODELS_MS = 60_000;
+/** The place in a board's feed before its first event. */
+const FIRST_CURSOR = "0";
 const CLOSED_ASK =
   "That question is closed: it was answered, or the agent restarted. Ask again to start over.";
 const CLOSED_RUN =
@@ -143,6 +159,10 @@ export interface RunnerOptions {
   /** The pod's record, instead of the one it finds; null: none. */
   podFile?: string | null;
   selectCommand?: string;
+  /** Where the pod's containers say which changes can be tried, and what is being tried (FACTORY_TRY_DIR). */
+  tryDir?: string;
+  /** The dev address, without a pod's record. */
+  hostname?: string;
   version?: string;
   /** The terminal that is told where each thread stands (src/agent/status-osc.ts), or null when this process has none. */
   status?: (who: {
@@ -157,6 +177,10 @@ export interface RunnerOptions {
   retryMs?: number;
   writeRetryMs?: number;
   authTries?: number;
+  /** The agent's first runner, when this one follows another space (agent/spaces.ts). */
+  lead?: AgentRunner;
+  /** A first start reads the board from its beginning, not from now. */
+  fromStart?: boolean;
 }
 
 export class AgentRunner {
@@ -173,6 +197,10 @@ export class AgentRunner {
   private readonly listen: Listen;
   private readonly pod: string;
   private readonly options: RunnerOptions;
+  /** The runner the gateway hears from: this one, or the one of the workspace's own board. */
+  private readonly lead: AgentRunner;
+  /** The runners of the other spaces, by board. */
+  readonly others = new Map<string, AgentRunner>();
 
   // ---- who it is, known once it has started ----
   /** `<login>.<label>` */
@@ -216,10 +244,11 @@ export class AgentRunner {
       maxThreads = 2,
     } = options;
     this.options = options;
+    this.lead = options.lead ?? this;
     this.client = client;
     this.harness = harness;
     const { name, command, args, mode, env = {} } = HARNESSES[harness];
-    this.harnessEnv = env;
+    this.harnessEnv = options.lead?.harnessEnv ?? env;
     this.program = {
       name,
       command: options.command ?? command,
@@ -229,34 +258,40 @@ export class AgentRunner {
     this.version = options.version ?? "0.0.0";
     this.flushMs = flushMs;
     this.retryMs = retryMs;
-    this.workspace = new Workspace(
-      options.cwd ?? process.cwd(),
-      options.hq ?? "",
-    );
+    this.workspace =
+      options.lead?.workspace ??
+      new Workspace(options.cwd ?? process.cwd(), options.hq ?? "");
     this.listen = options.listen ?? "owner";
     this.pod = options.pod ?? "";
     this.posts = new BoardPosts((...call) => client.board(...call), {
+      send: (file) => client.uploadFile(file),
       retryMs: writeRetryMs,
       log: this.log,
     });
     this.owed = new OwedLabels(this.posts, this.log);
     this.questions = new Questions(this.posts, this.owed, this.log);
-    this.signIn = new SignIn(
-      options.login ?? loginSpec(harness, this.program),
-      this,
-      () => {
-        void this.heartbeat();
-        // Signed in, it offers what its owner's plan has.
-        if (this.signIn.state === "ok") void this.learnModels();
-      },
-    );
+    this.signIn =
+      options.lead?.signIn ??
+      new SignIn(
+        options.login ?? loginSpec(harness, this.program),
+        this,
+        () => {
+          void this.heartbeat();
+          // Signed in, it offers what its owner's plan has.
+          if (this.signIn.state === "ok") void this.learnModels();
+        },
+      );
     this.feed = new Feed((event) => this.handle(event), this);
     this.beats = new Heartbeat(
       (body) => this.agentCall("POST", "/heartbeat", body),
       this.lines,
       this.log,
     );
-    this.places = new Places(maxThreads, () => this.startTurns());
+    this.places =
+      options.lead?.places ??
+      new Places(maxThreads, () => {
+        for (const runner of this.all) runner.startTurns();
+      });
   }
 
   /** Every line goes to its owner's log, redacted. */
@@ -264,6 +299,14 @@ export class AgentRunner {
     this.lines.add(line);
     this.options.log?.(line);
   };
+
+  /** Every runner of this agent: the lead's own, and one for each other space. */
+  private get all(): AgentRunner[] {
+    return [this, ...this.others.values()];
+  }
+  private get isLead(): boolean {
+    return this.lead === this;
+  }
 
   get owner(): string {
     return this.me.split(".")[0]!;
@@ -296,23 +339,35 @@ export class AgentRunner {
         `${me} is a person, not an agent: run this with an agent's token (<login>.<label>)`,
       );
     this.me = this.posts.me = me;
-    // What an earlier process of this agent told the terminal is not true any more.
-    this.status =
-      (await this.options.status?.({
-        label: this.label,
-        app: APPS[this.harness],
-      })) ?? null;
-    this.status?.clear();
+    if (this.isLead) {
+      // What an earlier process of this agent told the terminal is not true any more.
+      this.status =
+        (await this.options.status?.({
+          label: this.label,
+          app: APPS[this.harness],
+        })) ?? null;
+      this.status?.clear();
+    }
     this.self = await boardSelf(this.client).catch((e) => {
       throw new Error(`${me}: ${messageOf(e)}`);
     });
-    this.saved = new SavedState(me, this.options.stateDir);
+    this.saved = new SavedState(
+      this.isLead ? me : `${me}~${this.client.boardName()}`,
+      this.options.stateDir,
+    );
     // A first start answers what comes next, not the board's history.
     this.feed.cursor =
       this.saved.cursor ??
-      (await this.client.board<BoardEvents>("GET", "/events?last=1")).cursor ??
+      (this.options.fromStart
+        ? FIRST_CURSOR
+        : (await this.client.board<BoardEvents>("GET", "/events?last=1"))
+            .cursor) ??
       null;
     await closeLeftovers(this);
+    if (!this.isLead) {
+      this.log(`answering in the space ${this.client.boardName()} too`);
+      return;
+    }
     await this.signIn.check();
     await this.refreshRepos();
     await this.heartbeat();
@@ -346,6 +401,13 @@ export class AgentRunner {
         const status = statusOf(e);
         refusals = status === 401 || status === 403 ? refusals + 1 : 0;
         this.log(`events: ${messageOf(e)}; retrying`);
+        if (refusals >= authTries && !this.isLead) {
+          this.log(
+            `the space ${this.client.boardName()} is closed to this agent`,
+          );
+          await this.stop();
+          break;
+        }
         if (refusals >= authTries)
           await this.giveUp(
             `the board refuses this agent's token (${status}) ${refusals} times in a row`,
@@ -362,7 +424,7 @@ export class AgentRunner {
       if (Date.now() - beatAt > beatMs) {
         beatAt = Date.now();
         void this.owed.settle();
-        void this.refreshRepos().then(() => this.heartbeat());
+        if (this.isLead) void this.refreshRepos().then(() => this.heartbeat());
       }
     }
   }
@@ -384,6 +446,7 @@ export class AgentRunner {
     this.questions.stop();
     await Promise.all([
       this.asking?.close(),
+      ...[...this.others.values()].map((runner) => runner.stop()),
       ...[...this.threads.values()].map((t) => t.close()),
     ]);
     // The turns that ended with their agents write their last words before this returns, and a label the board refused
@@ -395,7 +458,7 @@ export class AgentRunner {
     ]);
     clearTimeout(timer);
     // Nothing of this agent is at work any more: its records leave the terminal with it.
-    this.status?.clear();
+    if (this.isLead) this.status?.clear();
   }
 
   saveState(): void {
@@ -426,7 +489,8 @@ export class AgentRunner {
   };
 
   heartbeat(): Promise<void> {
-    const working = this.turns.size > 0;
+    if (!this.isLead) return this.lead.heartbeat();
+    const working = this.all.some((runner) => runner.turns.size > 0);
     const step = [...this.doing.values()].at(-1);
     return this.beats.beat({
       info: {
@@ -435,6 +499,7 @@ export class AgentRunner {
         task: working ? (step ?? "answering on the board") : "",
         auth: this.signIn.state,
         pod: this.podInfo,
+        trial: this.trials(),
         copies: this.workspace.copiesOf(this.label),
         models: this.models,
       },
@@ -487,7 +552,11 @@ export class AgentRunner {
 
   /** A run started or finished, for the workspace's feed. */
   async activity(a: RunActivity): Promise<void> {
-    const { ok, status } = await this.agentCall("POST", "/activity", a);
+    const { ok, status } = await this.agentCall(
+      "POST",
+      "/activity",
+      this.isLead ? a : inSpace(a, this.client.boardName()),
+    );
     if (!ok) this.log(`could not post activity (${status || "offline"})`);
   }
 
@@ -497,6 +566,11 @@ export class AgentRunner {
 
   /** Reads where each repository stands, and the pod's record. */
   async refreshRepos(): Promise<void> {
+    if (!this.isLead) {
+      await this.lead.refreshRepos();
+      this.repos = this.lead.repos;
+      return;
+    }
     try {
       const { cwd, branch } = this.ownPlace;
       this.repos = await this.client.repoStatus(cwd, { ownBranch: branch });
@@ -529,7 +603,11 @@ export class AgentRunner {
   }
 
   showStatus(thread: string, entry: StatusEntry | null | undefined): void {
-    this.status?.set(thread, entry ?? null);
+    // A thread's id is its board's.
+    this.lead.status?.set(
+      this.isLead ? thread : `${this.client.boardName()}-${thread}`,
+      entry ?? null,
+    );
   }
 
   // ---- what the board says ----
@@ -722,7 +800,10 @@ export class AgentRunner {
     const root = m.re ? (await this.posts.thread(m.re)).message : m;
     if (root?.labels?.[COPY.label] !== COPY.own) return this.ownPlace;
     onMake();
-    return this.workspace.copyFor(this.label, root.id);
+    return this.workspace.copyFor(
+      this.label,
+      this.isLead ? root.id : `${this.client.boardName()}/${root.id}`,
+    );
   }
 
   /** What the coding agent is sent for a message. */
@@ -750,6 +831,14 @@ export class AgentRunner {
     });
     const thread =
       isFresh && m.re ? await this.posts.thread(m.re).catch(() => null) : null;
+    if (isFresh) chatFolder(workPlace.workDir);
+    // A conversation goes on without it when it cannot be read.
+    const team = isFresh
+      ? await readTeam(this.posts.call).catch((e) => {
+          this.log(`could not read what the team does: ${messageOf(e)}`);
+          return null;
+        })
+      : null;
     const text = promptText({
       asker,
       where:
@@ -761,6 +850,7 @@ export class AgentRunner {
       context: isFresh
         ? contextText(this.identity, this.workspace, workPlace)
         : null,
+      team,
       earlier: messagesBefore(thread, m.id),
     });
     return [{ type: "text", text }, ...images];
@@ -769,7 +859,7 @@ export class AgentRunner {
   /** `/select [name]`: switches, or says, what the pod's public name shows. */
   async select(byOwner: boolean, name: string | undefined): Promise<Selected> {
     await this.refreshRepos();
-    const selected = await selectMember(this.podInfo, {
+    const selected = await selectMember(this.lead.podInfo, {
       name,
       byOwner,
       owner: this.owner,
@@ -781,6 +871,27 @@ export class AgentRunner {
       await this.heartbeat();
     }
     return selected;
+  }
+
+  private get devHost(): string {
+    return this.podInfo?.hostname || this.options.hostname || "";
+  }
+  private trials(): Trials | null {
+    const { tryDir } = this.options;
+    return tryDir ? readTrials(tryDir, this.devHost) : null;
+  }
+
+  /** `/try <review>` and `/try stop`: runs a change at the dev address, on a copy of the data. */
+  tryChange(byOwner: boolean, what: string | undefined): Promise<Tried> {
+    return tryChange({
+      dir: this.options.tryDir ?? "",
+      hostname: this.devHost,
+      what,
+      byOwner,
+      owner: this.owner,
+      readReview: (id) => showReview({ client: this.client, id }),
+      onMove: () => void this.heartbeat(),
+    });
   }
 
   /** A kind of session update this runner does not know is said once. */
@@ -807,6 +918,7 @@ export class AgentRunner {
     return agentEnv(process.env, {
       ...this.harnessEnv,
       ...(this.label ? { FACTORY_GATEWAY_LABEL: this.label } : {}),
+      GATEWAY_BOARD: this.client.boardName(),
       ...(isApart ? { GATEWAY_ROOT: place.cwd } : {}),
     });
   }
@@ -819,10 +931,13 @@ export class AgentRunner {
       gatewayServer({
         label: this.label,
         workspace,
+        board: this.client.boardName(),
         server,
-        thread: threadKey.startsWith(`${home}:`)
-          ? threadKey.slice(home.length + 1)
-          : "",
+        // A review is the workspace's, and the thread it names is one of the workspace's own board.
+        thread:
+          this.isLead && threadKey.startsWith(`${home}:`)
+            ? threadKey.slice(home.length + 1)
+            : "",
       }),
     ];
   }

@@ -44,6 +44,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserType } from "playwright";
 import { tempDir } from "@clankerlabs/common/testing";
+import worker from "../pages/_worker.ts";
 
 // What the harness reaches in the neighbouring programs through a path computed at run time (so
 // the compiler cannot follow it): only the members it uses, at the shape it uses them.
@@ -61,10 +62,13 @@ interface GatewayServe {
 interface GatewayHelpers {
   fakeGithub(options: {
     users: Record<string, GatewayUser>;
+    orgs: Record<string, string[]>;
     app?: {
       id: number;
       publicKey: string;
       installations: Record<string, number>;
+      orgInstallations: Record<string, number>;
+      teams: Record<string, string[]>;
       permissions: Record<string, Record<string, string>>;
     };
   }): Promise<{ url: string; close(): Promise<void> }>;
@@ -79,22 +83,31 @@ interface CoordinatorRunner {
   loop(): Promise<void>;
   stop(): Promise<void>;
 }
+interface CoordinatorSpaces {
+  Spaces: new (
+    lead: CoordinatorRunner,
+    options: CoordinatorRunnerOptions,
+  ) => { start(): Promise<void> };
+}
 interface CoordinatorAgent {
-  AgentRunner: new (options: {
-    client: CoordinatorClient;
-    harness: string;
-    command: string;
-    args: string[];
-    cwd: string;
-    stateDir: string;
-    pollWaitMs: number;
-    flushMs: number;
-    listen: AgentListen;
-    login: object | undefined;
-    podFile: string | null;
-    selectCommand: string | undefined;
-    log: (message: string) => void;
-  }) => CoordinatorRunner;
+  AgentRunner: new (options: CoordinatorRunnerOptions) => CoordinatorRunner;
+}
+interface CoordinatorRunnerOptions {
+  client: CoordinatorClient;
+  harness: string;
+  command: string;
+  args: string[];
+  cwd: string;
+  stateDir: string;
+  pollWaitMs: number;
+  flushMs: number;
+  listen: AgentListen;
+  login: object | undefined;
+  podFile: string | null;
+  selectCommand: string | undefined;
+  tryDir: string | undefined;
+  hostname: string | undefined;
+  log: (message: string) => void;
 }
 interface CoordinatorLogin {
   loginSpec(harness: string): object;
@@ -122,6 +135,8 @@ export interface GatewayOptions {
   users?: Record<string, GatewayUser>;
   /** The team's repositories (`owner/name`), which every one of `users` may write to. */
   repos?: readonly string[];
+  /** GitHub teams of the organisation `acme`, which every one of `users` is in: slug -> logins. Needs `repos`. */
+  teams?: Record<string, string[]>;
   tunables?: Record<string, string>;
 }
 
@@ -140,6 +155,9 @@ export interface AgentOptions {
   code?: string;
   repo?: string | null;
   pod?: boolean;
+  /** The folder where changes are tried (images/bin/factory-try), and the dev address. */
+  tryDir?: string;
+  hostname?: string;
   write?: { file: string; text: string } | null;
   listen?: AgentListen;
   /** Which coding agent it is: claude (default), codex or antigravity. */
@@ -326,10 +344,15 @@ function freePort(): Promise<number> {
   });
 }
 
+/** The session the real worker is given for an attached page; it comes back to this server as a bearer. */
+const PAGE_SESSION = "cbt_page-view-for-";
+
 const userOf = (req: http.IncomingMessage): string | null => {
-  const m = /(?:^|;\s*)e2e_user=([A-Za-z0-9_-]+)/.exec(
-    req.headers.cookie || "",
-  );
+  const m =
+    /(?:^|;\s*)e2e_user=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || "") ??
+    new RegExp(`^Bearer ${PAGE_SESSION}([A-Za-z0-9_-]+)$`).exec(
+      req.headers.authorization || "",
+    );
   return m?.[1] ?? null;
 };
 
@@ -340,6 +363,12 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown) {
   });
   res.end(JSON.stringify(body));
 }
+
+/** The policy the app is served with (pages/_headers), so a test meets what a person's browser does. */
+const APP_POLICY =
+  /^ {2}Content-Security-Policy: (.*)$/m.exec(
+    readFileSync(new URL("../pages/_headers", import.meta.url), "utf8"),
+  )?.[1] ?? "";
 
 function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
   const url = new URL(req.url ?? "", "http://x");
@@ -357,6 +386,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
     file = path.join(DIST, "index.html");
   res.writeHead(200, {
     "content-type": TYPES[path.extname(file)] || "application/octet-stream",
+    "content-security-policy": APP_POLICY,
   });
   createReadStream(file).pipe(res);
 }
@@ -410,14 +440,20 @@ export async function startHarness({
     const writers = Object.fromEntries(
       Object.values(users).map((u) => [u.login, "write"]),
     );
+    const teams = gateway.teams ?? {};
     gh = await fakeGithub({
       users,
+      orgs: { acme: Object.values(users).map((u) => u.login) },
       ...(repos.length
         ? {
             app: {
               id: 77,
               publicKey: keys.publicKey,
               installations: Object.fromEntries(repos.map((r) => [r, 1])),
+              orgInstallations: { acme: 1 },
+              teams: Object.fromEntries(
+                Object.entries(teams).map(([slug, t]) => [`acme/${slug}`, t]),
+              ),
               permissions: Object.fromEntries(repos.map((r) => [r, writers])),
             },
           }
@@ -430,6 +466,7 @@ export async function startHarness({
       });
       Object.assign(secrets, { GATEWAY_GITHUB_APP_KEY: keys.privateKey });
     }
+    if (gateway.teams) Object.assign(settings, { GATEWAY_GITHUB_ORG: "acme" });
     Object.assign(settings, {
       GATEWAY_GITHUB_API: gh.url,
       GATEWAY_GITHUB_URL: gh.url,
@@ -652,6 +689,24 @@ export async function startHarness({
       up.end(JSON.stringify(body));
       return undefined;
     }
+    // An attached page in the app's frame: the real worker answers it, so its own headers are what is tested.
+    if (
+      user &&
+      !req.headers.authorization &&
+      url.searchParams.get("view") === "page"
+    ) {
+      const page = await worker.fetch(
+        new Request(`${appUrl}${req.url}`, {
+          headers: {
+            cookie: `__Host-cn_session=${PAGE_SESSION}${user}`,
+            "sec-fetch-dest": String(req.headers["sec-fetch-dest"]),
+          },
+        }),
+        { API_ORIGIN: appUrl, ASSETS: { fetch: () => new Response() } },
+      );
+      res.writeHead(page.status, Object.fromEntries(page.headers));
+      return res.end(Buffer.from(await page.arrayBuffer()));
+    }
     // The boards, as the Pages worker forwards them: the session's bearer, the
     // few headers the protocol needs, the answer relayed as it arrives.
     if (url.pathname === "/b" || url.pathname.startsWith("/b/")) {
@@ -761,6 +816,7 @@ export async function startHarness({
       return undefined;
     }
     if (
+      url.pathname === "/auth/teams" ||
       url.pathname.startsWith("/w/") ||
       url.pathname === "/connect" ||
       url.pathname.startsWith("/connect/") ||
@@ -925,6 +981,8 @@ export async function startHarness({
       code = "good#code",
       repo = null,
       pod = false,
+      tryDir,
+      hostname,
       write = null,
       listen = "owner",
       harness = "claude",
@@ -933,6 +991,9 @@ export async function startHarness({
     const { AgentRunner } = (await import(
       path.join(COORDINATOR, "src", "agent", "runner.ts")
     )) as CoordinatorAgent;
+    const { Spaces } = (await import(
+      path.join(COORDINATOR, "src", "agent", "spaces.ts")
+    )) as CoordinatorSpaces;
     const { loginSpec } = (await import(
       path.join(COORDINATOR, "src", "agent", "login.ts")
     )) as CoordinatorLogin;
@@ -1036,7 +1097,7 @@ export async function startHarness({
       root: dir,
       token: minted?.token ?? "",
     });
-    const runner = new AgentRunner({
+    const options: CoordinatorRunnerOptions = {
       client,
       harness,
       command: process.execPath,
@@ -1049,9 +1110,12 @@ export async function startHarness({
       login,
       podFile,
       selectCommand,
+      tryDir,
+      hostname,
       log: (m: string) =>
         process.env.E2E_VERBOSE && console.error(`[${id}]`, m),
-    });
+    };
+    const runner = new AgentRunner(options);
     // The fake agent answers as the adapter of its harness does, and writes what it was asked in its own log.
     runner.harnessEnv = {
       ...runner.harnessEnv,
@@ -1059,6 +1123,7 @@ export async function startHarness({
       FAKE_ACP_LOG: log,
     };
     await runner.start();
+    void new Spaces(runner, options).start();
     const loop = runner.loop();
     const handle: AgentHandle = {
       id,

@@ -1,4 +1,4 @@
-// What a runner keeps across restarts, in one file for each identity: where the board's feed was read to, and the
+// What a runner keeps across restarts, in one file for each identity (and space): where the board's feed was read to, and the
 // coding agent's session of each thread.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -43,7 +43,7 @@ export class SavedState {
       );
     this.file = path.join(
       folder,
-      `${me.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+      `${me.replace(/[^A-Za-z0-9._~-]/g, "_")}.json`,
     );
     const { cursor, sessions, sessionsAt } = readState(this.file);
     this.cursor = cursor;

@@ -1,6 +1,7 @@
 // `hq agent run|secret|clear` and `hq mcp`: what a pod starts for its coding agents, and their owner for them.
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import type { RunnerOptions } from "../agent/runner.ts";
 import type { Listen } from "../agent/addressing.ts";
 import { HARNESSES, type HarnessName } from "../agent/harnesses.ts";
 import {
@@ -33,7 +34,8 @@ export const runAgent: Handler = async (command) => {
   const hq = textOption(flags, "hq");
   // Loaded here: every other verb starts without the runner.
   const { AgentRunner } = await import("../agent/runner.ts");
-  const runner = new AgentRunner({
+  const { Spaces } = await import("../agent/spaces.ts");
+  const options: RunnerOptions = {
     client,
     harness: harnessOf(command),
     command: textOption(flags, "command"),
@@ -42,10 +44,13 @@ export const runAgent: Handler = async (command) => {
     listen: listen(),
     maxThreads: Number(process.env.GATEWAY_AGENT_THREADS) || undefined,
     pod: textOption(flags, "pod"),
+    tryDir: process.env.FACTORY_TRY_DIR,
+    hostname: process.env.FACTORY_HOSTNAME,
     version,
     status: terminalEmitter,
     log,
-  });
+  };
+  const runner = new AgentRunner(options);
   // SIGUSR2 writes the status records again (a reader that attached after they were written). It is taken before
   // anything else starts: its default action ends the process.
   process.on("SIGUSR2", () => runner.status?.resend());
@@ -54,6 +59,7 @@ export const runAgent: Handler = async (command) => {
   // Whatever way the process ends, its records leave the terminal with it (a second clear is not written).
   process.on("exit", () => runner.status?.clear());
   await runner.start();
+  void new Spaces(runner, options).start();
   await runner.loop();
 };
 

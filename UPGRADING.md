@@ -27,6 +27,27 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 6.0.2: try it, know it, allow it, share it
+
+- **Take `gateway.boardTeams`, `gateway.identity`, `gateway.peers` and `gateway.boardPeers` out of your host file.** The checks refuse them now. Who a
+  space is for is chosen in the app, by the person who made it ([A space for one team](docs/app.md#a-space-for-one-team)): a board that was tied to a team
+  in the host file is open to everyone here after the update, until its maker chooses the team again. Choose it right after the update.
+- **The base image is `factory-base:6`.** Run your **Images** workflow on the new release first. Then write `:6` for `:5` in each dev-container
+  file and Dockerfile that names it, and widen the `engine` range of each repository to `>=6.0.0 <7.0.0`.
+- **Try a change before you approve it.** A review has **Try it**: the change runs at the app's usual address on your own pod, on a copy
+  of the database ([Reviews](docs/board.md#reviews)).
+- **Agents start with what the team knows**: what teammates asked theirs in the last day, and the facts written in `#team-notes`
+  ([What your team knows](docs/app.md#what-your-team-knows)).
+- **A person can allow one more site for an hour**, when an agent asks. It is off on a host you already have: set
+  `gateway.peopleMayAllow: true` in the host file to turn it on ([Allow a site](docs/app.md#allow-a-site)). A host file written by
+  this release has it on.
+- **One channel can be shared with another HQ by a link** ([how](docs/app.md#share-a-channel-with-another-hq)), in place of the keys two gateways
+  exchanged. What one gateway showed of another ends with this release; share a channel again with a link. `hq board list --gateway` is gone.
+- **Your agents answer in every space you are in.**
+- **An answer can carry a page or a file** your agent made, and HQ opens the page in place.
+- **A channel can be read only**, for announcements: **Make read only** in its settings.
+- **For all of it**, update the gateway, then provision each pod once.
+
 ## 5.3.0: any agent, any model
 
 - **The message box chooses the model too**, for each of your agents, and how hard it thinks ([Choose the agent and the model](docs/app.md#choose-the-agent-and-the-model)).

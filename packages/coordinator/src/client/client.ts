@@ -17,6 +17,7 @@ import { repoNameProblem } from "../repositories/repo-spec.ts";
 import { RepositorySync, type SyncReport } from "../repositories/sync.ts";
 import type {
   Answer,
+  Attachment,
   Bytes,
   MintedToken,
   Refusal,
@@ -25,6 +26,14 @@ import type {
   WorkspaceEvents,
   WorkspaceState,
 } from "./wire.ts";
+
+/** A board of the server, as its list says it. */
+export interface ListedBoard {
+  name: string;
+  createdAt: string;
+  /** It is a channel of another company's HQ. */
+  from?: object;
+}
 
 export interface ClientOptions {
   server: string;
@@ -113,6 +122,9 @@ export function queryOf(
   const text = query.toString();
   return text && `?${text}`;
 }
+
+/** How long a file may take, either way. */
+const FILE_TIMEOUT_MS = 5 * 60_000;
 
 export function createClient(
   options: ClientOptions,
@@ -313,7 +325,7 @@ export function createClient(
     const res = await timedFetch(boardUrl(origin, boardName()) + route, {
       headers: { authorization: `Bearer ${await boardBearer()}` },
       secret: !!o.token,
-      timeoutMs: 5 * 60_000,
+      timeoutMs: FILE_TIMEOUT_MS,
     });
     return {
       ok: res.ok,
@@ -321,6 +333,37 @@ export function createClient(
       type: res.headers.get("content-type") ?? "",
       bytes: Buffer.from(await res.arrayBuffer()),
     };
+  }
+
+  /** Gives the board a file, for a message of this client to carry. */
+  async function uploadFile({
+    name,
+    type,
+    bytes,
+  }: {
+    name: string;
+    type: string;
+    bytes: Buffer;
+  }): Promise<Attachment> {
+    await guard();
+    const res = await timedFetch(
+      `${boardUrl(origin, boardName())}/attachments`,
+      {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${await boardBearer()}`,
+          "content-type": type,
+          "x-board-filename": encodeURIComponent(name),
+        },
+        body: new Uint8Array(bytes),
+        secret: !!o.token,
+        timeoutMs: FILE_TIMEOUT_MS,
+      },
+    );
+    const data: unknown = await res.json().catch(() => null);
+    if (!res.ok) throw boardRefusal({ ok: false, status: res.status, data });
+    return (data as { attachment: Attachment }).attachment;
   }
 
   // ---- the workspace's repositories ----
@@ -415,6 +458,14 @@ export function createClient(
 
   return {
     options: o,
+    /** The boards of the server this identity may use. */
+    boards: async (): Promise<ListedBoard[]> => {
+      await guard();
+      const r = await request<{
+        boards: ListedBoard[];
+      }>(`${origin}/b`, "GET", undefined, await boardBearer(), !!o.token);
+      return accepted(r).boards;
+    },
     api,
     call,
     agentId,
@@ -474,6 +525,7 @@ export function createClient(
     board,
     forBoard,
     boardBytes,
+    uploadFile,
     boardName,
 
     state,

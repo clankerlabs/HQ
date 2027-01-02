@@ -343,7 +343,7 @@ for (const revision of PROTOCOL_VERSIONS) {
       await opening(other);
 
       const tools = (await ask(mcp, "tools/list", {})).result.tools;
-      assert.equal(tools.length, 21);
+      assert.equal(tools.length, 22);
       const inputOf = new Map();
       const outputOf = new Map();
       for (const t of tools) {
@@ -489,6 +489,11 @@ for (const revision of PROTOCOL_VERSIONS) {
         0,
       );
       await call(mcp, "board_thread", { id: posted.id });
+      assert.equal(
+        (await call(mcp, "board_search", { text: "nobody wrote this" }))
+          .structuredContent.messages.length,
+        0,
+      );
       const task = (
         await call(mcp, "board_task_create", {
           channel: "work",
@@ -560,6 +565,7 @@ for (const revision of PROTOCOL_VERSIONS) {
         "board_channels",
         "board_read",
         "board_thread",
+        "board_search",
         "board_tasks",
         "status",
         "peers",
@@ -590,6 +596,7 @@ for (const revision of PROTOCOL_VERSIONS) {
         events: { since: 0 },
         board_read: { channel: "dev" },
         board_thread: { id: posted.id },
+        board_search: { text: "build" },
         board_tasks: {},
       };
       for (const name of readOnly) await call(mcp, name, readArgs[name] ?? {});

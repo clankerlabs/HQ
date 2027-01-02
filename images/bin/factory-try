@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# factory-try watch -- runs a review's change before it is approved, on a copy of the data.
+#
+# The app asks (`/try <review>` to the person's own agent), the agent's runner
+# writes a request, and this window, in the container of the change's
+# repository, does it: the commit in a worktree of its own, every local
+# database copied while the app goes on using it, the repository's own setup
+# commands, and then the Procfile's processes run from that copy INSTEAD of
+# the checkout. So the change answers at the dev address, on the ports and the
+# names its app already knows, and the checkout and its data are not touched.
+# Stopping it puts the processes back and deletes both copies.
+#
+# One change at a time in a pod. All of it is below <worktrees>/.try, which
+# every container of the pod sees:
+#
+#   <repo>.ready     this window is up: changes of <repo> can be tried
+#   <repo>.request   {action: start|stop, review, head}, taken by a rename
+#   state            one word, moved by state.sh; absent: nothing is tried
+#   now.json         {review, repo, head, step, text, was}: what it is about
+#   <repo>.shown     the processes run from the copy (factory-start reads it)
+#
+#   state      start      ready     fail     stop       stopped
+#   (absent)   STARTING   refused   refused  refused    refused
+#   STARTING   refused    RUNNING   FAILED   STOPPING   refused
+#   RUNNING    refused    refused   refused  STOPPING   refused
+#   STOPPING   refused    refused   refused  refused    (absent)
+#   FAILED     STARTING   refused   refused  STOPPING   refused
+#
+# FAILED has nothing left of the copies: only why, for the person to read. A
+# container that stops in STARTING or STOPPING cleans up when it is back.
+set -uo pipefail
+
+# The manifest, the session, the windows and the place of a trial (factory-start), the one restart of a window
+# and the one way to run a repository's hooks: sourced, never copied.
+FACTORY_ENTRYPOINT_SOURCED=1
+# shellcheck source=factory-restart-window
+. factory-restart-window
+# shellcheck source=factory-sync
+. factory-sync
+unset FACTORY_ENTRYPOINT_SOURCED
+set +e
+
+STATE="$TRY_DIR/state"
+NOW="$TRY_DIR/now.json"
+SHOWN="$TRY_DIR/$ME.shown"
+REQUEST="$TRY_DIR/$ME.request"
+LOG="$TRY_DIR/$ME.log"
+WAIT="${FACTORY_TRY_WAIT:-180}"
+
+say() { echo "[try] $*"; }
+now() { jq -r ".$1 // empty" "$NOW" 2>/dev/null; }
+now_write() { cat >"$NOW.tmp" && mv -f "$NOW.tmp" "$NOW"; }
+now_set() { jq "$@" "$NOW" | now_write; }
+step() {
+  say "$1"
+  now_set --arg s "$1" '.step = $s'
+}
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+mine() { [ "$(now repo)" = "$ME" ]; }
+databases() { jq -r '.services.postgres.databases[]' "$M"; }
+
+# pg_connect -- the local cluster, as the app's own role, from the address the app is given.
+pg_connect() {
+  local name url
+  name="$(jq -r '.services.postgres.exports | keys[0]' "$M")"
+  # shellcheck disable=SC1090 # the repository's env file
+  url="$(
+    set +u
+    . "$ENV_PATH"
+    printf '%s' "${!name}"
+  )"
+  [[ "$url" =~ ^postgresql://([^:]+):([^@]*)@([^:/]+):([0-9]+)/ ]] || return 1
+  export PGUSER="${BASH_REMATCH[1]}" PGPASSWORD="${BASH_REMATCH[2]}" PGHOST="${BASH_REMATCH[3]}" PGPORT="${BASH_REMATCH[4]}"
+}
+
+copy_code() { # HEAD
+  case "$1" in '' | *[!0-9a-f]*) die "this change names no commit" ;; esac
+  git -C "$WORK_DIR" cat-file -e "$1^{commit}" 2>/dev/null || git -C "$WORK_DIR" fetch -q origin -- "$1" \
+    || die "the commit of this change is not on this computer"
+  # Locked, so that a clean-up of old worktrees leaves it alone.
+  git -C "$WORK_DIR" worktree add -q --lock --detach "$TRY_COPY" "$1" || die "could not make a copy of the code"
+}
+
+# copy_databases -- each one dumped into its copy. `CREATE DATABASE ... TEMPLATE` refuses a database
+# somebody is connected to; a dump reads one moment of it and holds nobody up.
+copy_databases() {
+  local db size=0 free
+  for db in $(databases); do
+    size=$((size + $(psql -XAtqc "SELECT pg_database_size('$db') / 1024" postgres || echo 0)))
+  done
+  free="$(df -Pk "${FACTORY_PG_DATA:-/var/lib/postgresql}" | awk 'NR == 2 {print $4}')"
+  [ "$free" -gt $((size * 2)) ] || die "there is no room on the disk for a copy of the data"
+  for db in $(databases); do
+    createdb "try_$db" \
+      && pg_dump --no-owner --no-privileges --no-comments "$db" | psql -Xq -v ON_ERROR_STOP=1 -1 -d "try_$db" >/dev/null \
+      || die "could not copy the database $db"
+  done
+}
+
+# write_env -- the repository's env file with each local database's address naming its copy.
+write_env() {
+  local db script=""
+  for db in $(databases); do
+    script+="s#(@(localhost|127\.0\.0\.1):$PGPORT/)$db([^A-Za-z0-9_]|\$)#\1try_$db\3#g;"
+  done
+  mkdir -p "$(dirname "$TRY_ENV")"
+  (umask 077 && sed -E "$script" "$ENV_PATH" >"$TRY_ENV")
+}
+
+# restart_all FILE -- every process of a Procfile, where factory-start now says it runs.
+restart_all() {
+  local names
+  mapfile -t names < <(factory_procfile_entries "$1" | cut -f1)
+  [ "${#names[@]}" -eq 0 ] || factory-restart-window "${names[@]}"
+}
+
+# wait_for_app -- the default port answers; or its process ended, or it took too long.
+wait_for_app() {
+  local port win pid gone=0 end=$((SECONDS + WAIT))
+  port="$(jq -r '.ports[] | select(.default) | .port' "$M")"
+  win="$SESSION:$(jq -r '.services.primary' "$M")"
+  until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+    pid="$(tmux list-panes -t "$win" -F '#{pane_pid}' 2>/dev/null | head -n1)"
+    if [ -n "$pid" ] && ! pgrep -P "$pid" >/dev/null; then gone=$((gone + 1)); else gone=0; fi
+    if [ "$gone" -ge 5 ] || [ "$SECONDS" -ge "$end" ]; then
+      tmux capture-pane -p -t "$win" | grep -v '^[[:space:]]*$' | tail -n 15
+      [ "$gone" -ge 5 ] && die "the app stopped as soon as it started"
+      die "the app did not start in $WAIT seconds"
+    fi
+    sleep 1
+  done
+}
+
+# show REPO -- the dev address shows this member of the pod; outside a pod there is only one.
+show() {
+  [ "$IN_POD" = 1 ] || return 0
+  factory-select "$1"
+}
+shown_member() { jq -r '.selected as $s | .repos[] | select(.slug == $s) | .name' "$POD"; }
+
+prepare() {
+  step code
+  copy_code "$(now head)"
+  [ -f "$TRY_PROCFILE" ] || die "this change has no $(basename "$TRY_PROCFILE") to start the app with"
+  step data
+  pg_connect || die "the local database has no address here"
+  copy_databases
+  write_env
+  step packages
+  run_hooks .hooks.provision "$TRY_COPY" "$TRY_ENV" </dev/null || die "the project's setup commands failed"
+  step app
+  : >"$SHOWN"
+  restart_all "$TRY_PROCFILE" || die "the app could not be started"
+  wait_for_app
+  if [ "$IN_POD" = 1 ] && [ "$(shown_member)" != "$ME" ]; then
+    now_set --arg w "$(shown_member)" '.was = $w'
+    show "$ME" || die "the dev address could not be switched to $ME"
+  fi
+}
+
+# undo -- the processes run from the checkout again, and both copies are gone. Safe to run again.
+undo() {
+  local was db name
+  if [ -e "$SHOWN" ]; then
+    # A process only the change has goes with it.
+    while IFS= read -r name; do
+      factory_procfile_entries "$MAIN_PROCFILE" | cut -f1 | grep -Fqx -- "$name" || tmux kill-window -t "$SESSION:$name" 2>/dev/null
+    done < <(factory_procfile_entries "$TRY_PROCFILE" | cut -f1)
+    rm -f "$SHOWN"
+    restart_all "$MAIN_PROCFILE"
+  fi
+  was="$(now was)"
+  if [ -n "$was" ] && [ "$(shown_member)" = "$ME" ]; then show "$was"; fi
+  pg_connect && for db in $(databases); do
+    psql -Xqc "DROP DATABASE IF EXISTS try_$db WITH (FORCE)" postgres 2>&1 | grep -v NOTICE
+  done
+  rm -f "$TRY_ENV"
+  git -C "$WORK_DIR" worktree remove -f -f "$TRY_COPY" 2>/dev/null
+  rm -rf "$TRY_COPY"
+  rmdir "$(dirname "$TRY_COPY")" 2>/dev/null
+  git -C "$WORK_DIR" worktree prune
+}
+
+failed() { # WHY
+  say "failed: $1"
+  undo
+  now_set --arg t "$1" '.text = $t'
+  state_move "$STATE" STARTING FAILED
+}
+
+start() { # REVIEW HEAD
+  local was
+  was="$(state_read "$STATE")"
+  case "$was" in '' | FAILED) ;; *)
+    say "another change is being tried"
+    return 0
+    ;;
+  esac
+  state_move "$STATE" "${was:--}" STARTING || return 0
+  say "trying $1 at $2"
+  jq -n --arg review "$1" --arg repo "$ME" --arg head "$2" '{$review, $repo, $head}' | now_write
+  # A process group of its own: a stop in the middle ends whatever it runs.
+  setsid "$0" prepare >"$LOG" 2>&1 &
+  PREPARING=$!
+}
+
+stop() {
+  local was
+  mine || return 0
+  was="$(state_read "$STATE")"
+  state_move "$STATE" "$was" STOPPING || return 0
+  if [ -n "$PREPARING" ]; then
+    kill -TERM -- "-$PREPARING" 2>/dev/null
+    wait "$PREPARING" 2>/dev/null
+    PREPARING=""
+  fi
+  finish_stop
+}
+finish_stop() {
+  undo
+  rm -f "$STATE" "$NOW"
+  say "stopped"
+}
+
+watch() {
+  local taken="$REQUEST.taken"
+  mkdir -p "$TRY_DIR"
+  PREPARING=""
+  if mine; then
+    case "$(state_read "$STATE")" in
+      STARTING) failed "it was interrupted: try it again" ;;
+      STOPPING) finish_stop ;;
+    esac
+  fi
+  # A start asked of the container before this one is not begun now; a stop still holds.
+  [ "$(jq -r .action "$REQUEST" 2>/dev/null)" = stop ] || rm -f "$REQUEST"
+  : >"$TRY_DIR/$ME.ready"
+  say "ready"
+  while :; do
+    if [ -n "$PREPARING" ] && ! kill -0 "$PREPARING" 2>/dev/null; then
+      if wait "$PREPARING"; then state_move "$STATE" STARTING RUNNING && say "running"; else failed "$(tail -n 20 "$LOG")"; fi
+      PREPARING=""
+    fi
+    if mv -f "$REQUEST" "$taken" 2>/dev/null; then
+      case "$(jq -r .action "$taken")" in
+        start) start "$(jq -r .review "$taken")" "$(jq -r .head "$taken")" ;;
+        stop) stop ;;
+      esac
+    fi
+    sleep "${FACTORY_TRY_POLL:-1}"
+  done
+}
+
+[ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+case "${1:-}" in
+  watch) watch ;;
+  prepare) prepare ;;
+  *)
+    echo "usage: factory-try watch   (the \`try\` window factory-start opens)" >&2
+    exit 2
+    ;;
+esac

@@ -3,7 +3,7 @@
 name: dev-alice
 services:
   net:
-    image: ghcr.io/clankerlabs/factory-base:5
+    image: ghcr.io/clankerlabs/factory-base:6
     pull_policy: always
     restart: unless-stopped
     environment:
@@ -166,7 +166,7 @@ services:
     restart: unless-stopped
     command:
       - -config
-      - /etc/iron-proxy/proxy.yaml
+      - /etc/iron-proxy/config/proxy.yaml
     env_file:
       - /opt/factory/containers/dev-alice/_egress/management.env
     networks:
@@ -174,7 +174,7 @@ services:
         ipv4_address: 172.16.7.2
       egress-out: {}
     volumes:
-      - /opt/factory/containers/dev-alice/_egress/proxy.yaml:/etc/iron-proxy/proxy.yaml:ro
+      - /opt/factory/containers/dev-alice/_egress/config:/etc/iron-proxy/config:ro
       - /opt/factory/containers/dev-alice/_egress/ca.crt:/etc/iron-proxy/ca.crt:ro
       - /opt/factory/containers/dev-alice/_egress/ca.key:/etc/iron-proxy/ca.key:ro
       - /opt/factory/containers/dev-alice/_egress/secrets:/etc/iron-proxy/secrets:ro

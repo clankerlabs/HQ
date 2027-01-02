@@ -3,15 +3,11 @@ import { z } from "zod";
 import {
   GATEWAY_CLUSTER_DEFAULT_PORT,
   GATEWAY_RESERVED_PORTS,
-  PEER_ID_PATTERN,
-  PEER_KEY_PATTERN,
   appHostname,
   gatewayEntry,
   TOOLS_IMAGE,
-  gatewayPeerProblems,
   gatewayToolsProblems,
   hostServesApp,
-  peerCeilingProblem,
 } from "./gateway-config.ts";
 import { TailnetGroup } from "./access.ts";
 import { CheckCache, checkCacheProblems } from "./check-cache.ts";
@@ -1423,106 +1419,6 @@ const BoardName = z
     "a board name (lower-case letters, digits and dashes, at most 63)",
   );
 
-/** `org/team-slug`: the organisation login and the slug in the team's GitHub address (lower case; a capital is read as lower case). */
-const TeamRef = z
-  .string()
-  .regex(
-    /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/,
-    "`org/team-slug`: the organisation and the slug in the team's GitHub address",
-  );
-
-/** A gateway's name among other gateways (`gateway.identity.id`, a peer's `id`): the shape of an id in the app's `GATEWAYS`. */
-const PeerId = z
-  .string()
-  .regex(
-    PEER_ID_PATTERN,
-    "a gateway name: lower-case letters, digits and dashes, 1 to 32, starting and ending with a letter or a digit",
-  );
-
-/** A peer's public key: `ed25519:` and the 32 raw bytes in base64url (what `hq setup peer` prints). */
-const PeerKey = z
-  .string()
-  .regex(
-    PEER_KEY_PATTERN,
-    "`ed25519:` and the public key in base64url (43 characters), as the other gateway publishes it",
-  );
-
-/**
- * `gateway.identity`: this gateway's name among other gateways, and the key it signs with. The
- * private key is a stored value of the host, never in the spec.
- */
-const GatewayIdentity = z
-  .object({
-    id: PeerId.describe(
-      "The name this gateway signs its peer tokens with and the peers pin: the `iss` of every token it sends. Lower-case letters, digits and dashes.",
-    ),
-    keyFrom: gatewayRef("GATEWAY_IDENTITY_KEY"),
-  })
-  .strict();
-
-/** `gateway.peers[]`: another gateway this one talks to, pinned by its public key. */
-const GatewayPeer = z
-  .object({
-    id: PeerId.describe(
-      "The name the peer signs with (its `gateway.identity.id`). Tokens that name another gateway are refused.",
-    ),
-    origin: z
-      .string()
-      .regex(
-        /^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/,
-        "an https origin: `https://host`, lower case, no path",
-      )
-      .describe(
-        "Where the peer's gateway answers (`https://<its gateway.host>`): an https origin, no path.",
-      ),
-    key: z
-      .union([PeerKey, z.array(PeerKey).min(1).max(2)])
-      .describe(
-        "The peer's public key (`ed25519:<base64url>`), or a list of two while the peer rotates its key: both are accepted, and the `kid` in a token picks.",
-      ),
-    vouch: z
-      .array(TeamRef)
-      .max(50)
-      .optional()
-      .describe(
-        "The teams (`org/team-slug`) of YOUR organisations this gateway answers membership questions about, for this peer. Default none: the peer learns of no team of yours.",
-      ),
-    link: z
-      .boolean()
-      .optional()
-      .describe(
-        "`false`: no board is read through this peer by default (its people use a board of yours by signing in to it directly, so the content never passes through the peer's gateway). A `boardPeers` entry may say otherwise. Default true.",
-      ),
-  })
-  .strict();
-
-/** `gateway.boardPeers.<board>[]`: a team of a peer that may use one board. */
-const GatewayBoardPeer = z
-  .object({
-    peer: PeerId.describe("The `id` of a peer declared in `gateway.peers`."),
-    team: TeamRef.describe(
-      "The team of the PEER's organisation (`org/team-slug`) whose members may use the board. The peer answers whether a person is in it; this gateway's own GitHub App need not be installed there.",
-    ),
-    can: z
-      .string()
-      .superRefine((v, ctx) => {
-        const problem = peerCeilingProblem(v);
-        if (problem !== undefined)
-          ctx.addIssue({ code: "custom", message: `\`can\` ${problem}` });
-      })
-      .optional()
-      .describe(
-        "The most the peer's people may do on the board, in the board's own form (`*=read,post,react,label`, the default). It is a ceiling over the board's own grants and never includes `manage`.",
-      ),
-    link: z
-      .boolean()
-      .optional()
-      .describe(
-        "`false`: this team uses the board by signing in to this gateway directly, and not through a link from the peer's gateway. Default: the peer's `link`, else true.",
-      ),
-  })
-  .strict();
-
 /**
  * `gateway.cluster`: this host's gateway is a node of a cluster. The bucket is
  * `s3://<bucket>/[prefix/]`; with no prefix the gateway's own public host name is
@@ -1697,18 +1593,6 @@ const Gateway = z
       .describe(
         "An extra gate: only active members of this organisation, or of any one of the organisations listed, may sign in. The repository gate (push access to a repository of the fleet) always applies.",
       ),
-    boardTeams: z
-      .record(
-        BoardName,
-        z.union([
-          TeamRef,
-          z.array(TeamRef).min(1, "name at least one team").max(20),
-        ]),
-      )
-      .optional()
-      .describe(
-        "Boards tied to GitHub teams: `board-name: org/team-slug`, or a list of teams for a board that two teams share. Only the members of a board's team use that board (its address, the workspace of the same name, its hooks and the person's agents). It is read from GitHub with the GitHub App, which needs the organisation permission \"Members: read\" on each organisation named. A person still has to pass a sign-in gate.",
-      ),
     boardGuests: z
       .record(
         BoardName,
@@ -1732,28 +1616,11 @@ const Gateway = z
       .describe(
         "Narrow a default board that already exists, once (default false). If its starting grant was never edited it becomes the member set (read, post, react, label) and `defaultManagers` get manage; if anyone edited it, nothing changes and the gateway logs why. Turn it off again after the gateway has started once.",
       ),
-    identity: GatewayIdentity.optional().describe(
-      experimental(
-        "This gateway's name and signing key among other gateways (peers): it signs short-lived tokens that name it and the gateway they are for. The private key is a stored value of the host (`secret:gatewayIdentityKey`, minted with `hq secrets rotate GATEWAY_IDENTITY_KEY --yes`), the same on every node of a cluster. Needed when `peers` is set.",
-      ),
-    ),
-    peers: z
-      .array(GatewayPeer)
-      .min(1, "name at least one peer")
-      .max(50)
+    peopleMayAllow: z
+      .boolean()
       .optional()
       .describe(
-        experimental(
-          "The other gateways this one talks to, each pinned by its public key. A gateway that lists no peer answers no peer; a request signed by a gateway that is not listed here is refused. Needs `identity`.",
-        ),
-      ),
-    boardPeers: z
-      .record(BoardName, z.array(GatewayBoardPeer).min(1).max(50))
-      .optional()
-      .describe(
-        experimental(
-          "The teams of a peer that may use one board of this gateway: `board-name: [{ peer, team, can?, link? }]`. The peer's people are not members of this gateway: on the board they are `gateway:peer:<peer>:<login>`, under the ceiling `can` (default `*=read,post,react,label`, never `manage`). A person of the peer's team signs in to this gateway as a guest of that board, or reads it through a link from the peer's gateway. Needs `peers`.",
-        ),
+        "Whether a person may let their own agents reach one more address, for an hour, with a tap in the app when an agent asks (default false). The pod's proxy refuses every address that is not on its list; what an agent can read, it can send to an address it reaches. Off: only the people who keep this file add one, under `egress.allow`.",
       ),
     tools: GatewayTools.optional().describe(
       "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",
@@ -2573,31 +2440,12 @@ export const HostSpecSchema = z
         message:
           "`gateway.cluster.tunnelOwner` needs `ingress.provider: cloudflare-tunnel`: the hosts of a cluster share one tunnel, and only that ingress has one",
       });
-    if (h.gateway?.remote && h.gateway.boardTeams) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["gateway", "boardTeams"],
-        message:
-          "`gateway.remote` and `gateway.boardTeams` cannot be both: a host that runs no gateway ties no board to a team — put `gateway.boardTeams` on the host that runs the gateway",
-      });
-    }
     if (h.gateway?.remote && h.gateway.boardGuests) {
       ctx.addIssue({
         code: "custom",
         path: ["gateway", "boardGuests"],
         message:
           "`gateway.remote` and `gateway.boardGuests` cannot be both: a host that runs no gateway has no board to share — put `gateway.boardGuests` on the host that runs the gateway",
-      });
-    }
-    if (
-      h.gateway?.remote &&
-      (h.gateway.identity || h.gateway.peers || h.gateway.boardPeers)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["gateway", "remote"],
-        message:
-          "`gateway.remote` and `gateway.identity`, `gateway.peers` or `gateway.boardPeers` cannot be both: a host that runs no gateway has no name among other gateways — put them on the host that runs the gateway",
       });
     }
     for (const p of gatewayToolsProblems(h))
@@ -2611,8 +2459,6 @@ export const HostSpecSchema = z
         path: ["gateway", "checkCache"],
         message: p,
       });
-    for (const p of gatewayPeerProblems(h))
-      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     // A cluster node is reached by the other nodes over the tailnet, by the host's name on it.
     if (h.gateway?.cluster && h.access.provider !== "tailscale") {
       ctx.addIssue({

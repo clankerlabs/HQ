@@ -31,6 +31,7 @@ import { cn } from "@clankerlabs/common/ui";
 import * as store from "@/chat/chat-store.ts";
 import { firstLine } from "@/chat/chat-view.ts";
 import { askSubject, askWords, signInWords } from "@/chat/ask-text.ts";
+import { addressIn } from "@/connectors/address.ts";
 import { proposedIn } from "@/connectors/automation.ts";
 import { CHAT } from "@/copy/index.ts";
 import { progressOf } from "@/home/recent.ts";
@@ -41,11 +42,13 @@ import { useApp } from "@/app/app-context.tsx";
 import { useNow } from "@/app/hooks.ts";
 import { useRead } from "@/app/use-read.ts";
 import { useSubmit } from "@/app/use-submit.ts";
+import { AddressAsk } from "../connectors/address-ask.tsx";
 import { AutomationAsk } from "../connectors/automation-ask.tsx";
 import { splitIn } from "../team/split.ts";
 import { SplitAsk } from "../team/split-ask.tsx";
 import { ConnectAsk } from "../connectors/connect-ask.tsx";
 import { opened, useChat } from "./chat-provider.tsx";
+import { Files } from "./files.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { Message } from "@/api/answers.ts";
 import type { AskView, RunView } from "@/chat/chat-store.ts";
@@ -421,7 +424,8 @@ export function Run({ m }: { m: Message }) {
     ? progressOf(run.text)
     : { said: run.text, doing: null };
   const { said: words, proposal } = proposedIn(all, going);
-  const { said: rest, proposal: split } = splitIn(words, going);
+  const { said: tasks, proposal: split } = splitIn(words, going);
+  const { said: rest, proposal: address } = addressIn(tasks, going);
   const checked = state.messages[m.re ?? m.id]?.labels?.[store.CHECK_OF];
   const said = checked ? suggestedIn(rest, going).said : rest;
   const mineHere =
@@ -435,6 +439,7 @@ export function Run({ m }: { m: Message }) {
     >
       {going || run.state === "stale" ? null : <Went m={m} run={run} />}
       {said ? <Markdown text={said} me={me} testID="run-body" /> : null}
+      <Files files={run.files} testID="run-files" />
       {run.asks.map((a) =>
         a.known ? (
           <AskCard key={a.id} ask={a} />
@@ -467,6 +472,9 @@ export function Run({ m }: { m: Message }) {
       ) : null}
       {mineHere && proposal ? (
         <AutomationAsk m={m} proposal={proposal} />
+      ) : null}
+      {mineHere && address ? (
+        <AddressAsk m={m} agent={name} asked={address} />
       ) : null}
       {mineHere && split ? <SplitAsk m={m} proposal={split} /> : null}
       {run.partsMissing ? (

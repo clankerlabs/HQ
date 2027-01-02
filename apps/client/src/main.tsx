@@ -47,7 +47,7 @@ import { FirstRun } from "@/home/first-run.tsx";
 import { Sidebar } from "@/home/sidebar.tsx";
 import { PhoneTabs } from "@/app/tabs.tsx";
 import * as store from "@/chat/chat-store.ts";
-import { GatewaysProvider, useManyBoards } from "@/team/gateways.tsx";
+import { GatewaysProvider, useOpenOf } from "@/team/gateways.tsx";
 import { usePush } from "@/device/push.ts";
 import { useMyAgent } from "@/chat/use-ask.ts";
 import { useWaiting } from "@/home/use-waiting.ts";
@@ -184,13 +184,13 @@ function ToBoard({ page = null }: { page?: BoardPage }) {
 // A board's home: the list on a phone; beside it on a wide screen, a new conversation with my agent.
 function BoardHome() {
   const narrow = useNarrow();
-  const { board, homeBoard, agentsHere, sidebar: sb } = useChat();
+  const { board, homeBoard, sidebar: sb } = useChat();
   const { agent } = useMyAgent();
   // Home is one, and another space is its channels and tasks.
   if (board && board !== homeBoard)
     return <Redirect to={boardPath(board, { page: "team" })} replace />;
   if (narrow) return <Sidebar full />;
-  if (agent && agentsHere)
+  if (agent)
     return <Channel channel={store.agentChannel(agent.id)} thread={null} />;
   // With no agent the list stands beside the team's channels: none is opened, and so read, by itself.
   return sb.channels.length && board ? (
@@ -218,7 +218,7 @@ function BoardRoute() {
         label: CHAT.createThisBoard,
         variant: "default",
         testID: "board-create",
-        onPress: () => createBoard(board).catch(() => {}),
+        onPress: () => createBoard(board, null).catch(() => {}),
       });
     if (boards && boards.length && !own)
       actions.push({
@@ -267,7 +267,7 @@ function Shell({ login }: { login: boolean }) {
   usePush();
   const { authReady, navigate } = useApp();
   const { ready, board, boards, creating, setCreating } = useChat();
-  useManyBoards(!!boards && boards.length > 1);
+  useOpenOf(boards && boards.length > 1 ? board : null);
   const narrow = useNarrow();
   useLinked();
   if (login) return <Login />;

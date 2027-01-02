@@ -4,7 +4,7 @@ import type { Env } from "../shared/env.ts";
 import { inBatches } from "../shared/batches.ts";
 import { registryOf } from "./call.ts";
 import type { MadeBoard } from "./registry.ts";
-import { guestBoardNames } from "./guests.ts";
+import { guestBoardsOf } from "./guests.ts";
 import { teamAdmits } from "./teams.ts";
 
 const AT_ONCE = 8;
@@ -16,7 +16,7 @@ export async function visibleBoards(
 ): Promise<MadeBoard[]> {
   const boards = await registryOf(env).list(origin);
   if (caller.guest) {
-    const invited = await guestBoardNames(env, caller.login);
+    const invited = guestBoardsOf(env, caller.login);
     return boards.filter((b) => invited.includes(b.name));
   }
   const admitted = await inBatches(boards, AT_ONCE, async (b) =>

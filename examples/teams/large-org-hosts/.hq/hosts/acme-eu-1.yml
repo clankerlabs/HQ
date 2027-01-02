@@ -69,24 +69,9 @@ pods:
 # carry this block, the same on each.
 gateway:
   host: api.example.dev
-  imageTag: "v5.3.1"
+  imageTag: "v6.0.2"
   appFrom: {}
   githubOrg: acme
-  # One board for each team. The board is for the team: nobody outside it sees
-  # it. The GitHub App needs "Members: read" on the organisation.
-  boardTeams:
-    platform: acme/platform
-    sre: acme/sre
-    security: acme/security
-    payments: acme/payments
-    data: acme/data
-    ml: acme/ml
-    web: acme/web
-    mobile: acme/mobile
-    search: acme/search
-    design: acme/design
-    # One board two teams share.
-    incidents: [acme/sre, acme/security]
   cluster:
     bucket: s3://acme-hq/
     endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com

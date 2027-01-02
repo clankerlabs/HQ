@@ -134,16 +134,15 @@ const joined = (...parts: (string | null | undefined | false)[]): string =>
 
 /** `thread`: the conversation open beside the list. */
 export function HomeList({ thread }: { thread: string | null }) {
-  const { state, sidebar, board, defaultBoard, agentsHere, actions, me } =
-    useChat();
+  const { state, sidebar, board, defaultBoard, actions, me } = useChat();
   const { navigate, go } = useApp();
   const { draftReply, available } = useAsk();
   const { here, runs, away, now } = useWaiting();
   const { labelled } = useMerged(board);
   const [shown, setShown] = useState(SHOWN);
   const mine = useMemo(
-    () => (agentsHere ? sidebar.myAgents.map((g) => g.id) : []),
-    [agentsHere, sidebar.myAgents],
+    () => sidebar.myAgents.map((g) => g.id),
+    [sidebar.myAgents],
   );
   const channels = mine.map(store.agentChannel);
   // Read as a channel is when it is opened; the feed keeps it current.
@@ -168,6 +167,18 @@ export function HomeList({ thread }: { thread: string | null }) {
     return (m && titleOfThread(m)) || store.nameOf(state, agent);
   };
   const need = (i: InboxItem) => {
+    if (i.kind === "news")
+      return (
+        <Line
+          key={i.id}
+          testID={`need-${i.id}`}
+          tone="needs"
+          kind={i.kind}
+          title={store.titleOf(state, i.channel)}
+          sub={HOME.news(i.posts)}
+          onOpen={() => navigate(itemPath(board, i))}
+        />
+      );
     const by =
       i.kind === "mention" || i.kind === "review"
         ? store.nameOf(state, i.by)
@@ -191,9 +202,7 @@ export function HomeList({ thread }: { thread: string | null }) {
           ? joined(HOME.mentioned(by), store.titleOf(state, i.channel))
           : joined(CHAT.inboxKinds[i.kind], nameOf(i.agent), ago(now, i.at));
     const tag =
-      i.kind === "mention" && agentsHere && available
-        ? store.tagOf(state, i.root)
-        : null;
+      i.kind === "mention" && available ? store.tagOf(state, i.root) : null;
     const draft = tag && draftOf(state, tag, now);
     const drafted = draft && draft.state !== "none" ? draft : null;
     return (
@@ -275,9 +284,7 @@ export function HomeList({ thread }: { thread: string | null }) {
         unread={tone === "done" && store.threadUnread(state, r.root)}
         open={r.root === thread}
         onOpen={() =>
-          navigate(
-            boardAt(defaultBoard, { channel: r.channel, thread: r.root }),
-          )
+          navigate(boardAt(board, { channel: r.channel, thread: r.root }))
         }
       />
     );

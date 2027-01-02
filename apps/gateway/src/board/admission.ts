@@ -1,8 +1,8 @@
 // Whether the creator of a scheduled send may still act, asked when the send is due.
 //
 // A live request passes the Worker: the token is verified, the person is checked against every gate of the gateway
-// (`accessStillOk`), a board tied to a team asks the team, a guest is let in by the setting that names them and a peer's
-// person by the peer's team. The board's alarm passes none of that: it makes the send with the creator's stored principal.
+// (`accessStillOk`), a board tied to a team asks the team, and a guest is let in by the setting that
+// names them. The board's alarm passes none of that: it makes the send with the creator's stored principal.
 // So the same questions are asked here, through the same functions.
 //
 // Nothing here grants anything: it can only say no to what the board would have allowed. It throws when the answer is not
@@ -11,15 +11,11 @@ import { accessStillOk } from "../auth/access.ts";
 import { authStore } from "../auth/client.ts";
 import { githubSettings } from "../auth/settings.ts";
 import type { Env } from "../shared/env.ts";
-import { peerSettings } from "../peers/config.ts";
-import { peerBoardDecision } from "../peers/membership.ts";
 import type { TokenReference } from "./caller.ts";
 import { guestBoardsOf } from "./guests.ts";
 import { teamRefusal } from "./teams.ts";
 
 const USER = /^gateway:user:([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
-const PEER =
-  /^gateway:peer:([a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?):([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
 
 /** Let in (the board's grants decide the rest), or a definite no: the schedule then ends as `revoked`. */
 export type Admitted =
@@ -39,9 +35,6 @@ export async function creatorAdmitted(
   // A server without sign-in has nobody to ask: the board's grants are all there is.
   if (github.mode !== "github") return YES;
 
-  const [, peer, peerLogin] = PEER.exec(principal.id) ?? [];
-  if (peer && peerLogin) return peerBoardDecision(env, peerLogin, board, peer);
-
   const login = USER.exec(principal.id)?.[1]?.toLowerCase();
   if (!login)
     return principal.kind === "person"
@@ -53,10 +46,9 @@ export async function creatorAdmitted(
   if (!person) return no(`${login} is not known to this gateway`);
 
   if (person.person_guest) {
-    // A guest is let in by the invitation (the setting, or a peer's team) and by nothing else: the gates refused them.
-    if (guestBoardsOf(env, login).includes(board)) return YES;
-    return peerSettings(env).boards.size
-      ? peerBoardDecision(env, login, board)
+    // A guest is let in by the setting that names them and by nothing else: the gates refused them.
+    return guestBoardsOf(env, login).includes(board)
+      ? YES
       : no(`${login} is no longer a guest of this board`);
   }
 

@@ -111,7 +111,7 @@ describe("schema/safe.ts", () => {
     table(
       ImageRef,
       [
-        "ghcr.io/clankerlabs/factory-base:5",
+        "ghcr.io/clankerlabs/factory-base:6",
         "ghcr.io/acme/web:factory",
         "registry.example:5000/a/b:tag",
         "ubuntu",

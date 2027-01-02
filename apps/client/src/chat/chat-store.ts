@@ -31,6 +31,7 @@ import type {
   Labels,
   Message,
   WorkspaceAgent,
+  Share,
 } from "../api/answers.ts";
 import { activityOf, isMine, listCurrent } from "./board-reads.ts";
 import type {
@@ -54,6 +55,8 @@ export type Action =
   | { type: "channels"; list?: ChannelInfo[] | null }
   | { type: "channel"; path: string }
   | { type: "actors"; list?: readonly (ActorInfo | null | undefined)[] | null }
+  | { type: "people"; people: string[] | null }
+  | { type: "shares"; shares: readonly Share[] }
   | {
       type: "threads";
       channel: string;
@@ -127,6 +130,8 @@ function boardState(): Omit<ChatState, "me" | "boards" | "board" | "agents"> {
     channels: {}, // path -> {path, messages?, threads?}
     channelsLoaded: false,
     actors: {}, // actor id -> {id, kind, handle, name}
+    people: null, // the logins of the board's GitHub team, or null: it is for everyone here
+    shares: [], // the channels another company reads
     messages: {}, // id -> the newest view known
     summaries: {}, // root id -> {replies (the board's count), last (an id or null)}
     lists: {}, // channel -> {ids: [root ids], older (the next page's cursor or null), loaded}
@@ -491,6 +496,7 @@ function agentRow(a: WorkspaceAgent): AgentRow {
     models: info.models?.offered?.length ? info.models : null,
     task: info.task || "",
     pod: info.pod || null,
+    trial: info.trial || null,
     card: a.card || null,
     last_seen: a.last_seen || null,
     repos: a.repos || {},
@@ -531,6 +537,10 @@ export function reduce(state: ChatState, a: Action): ChatState {
           .sort((x, y) => x.name.localeCompare(y.name)),
       });
     }
+    case "people":
+      return Object.assign({}, state, { people: a.people });
+    case "shares":
+      return Object.assign({}, state, { shares: a.shares });
     // Another board: nothing of the one before stays.
     case "board":
       return a.name === state.board

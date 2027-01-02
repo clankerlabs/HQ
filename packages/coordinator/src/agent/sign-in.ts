@@ -30,9 +30,13 @@ function howTo({ userCode, needsSecret }: CardPrompt): string {
     : "Open the page and approve. The agent carries on when you do.";
 }
 
-export interface SignInHost {
+/** The board of a run: where its sign-in card is posted. */
+export interface SignInBoard {
   readonly posts: BoardPosts;
   readonly questions: Questions;
+}
+
+export interface SignInHost {
   readonly owner: string;
   /** Where the login CLI runs, and with what. */
   readonly workDir: string;
@@ -70,7 +74,7 @@ export class SignIn {
   }
 
   /** Signs the harness in for a run. -> whether it is */
-  signIn(run: Run): Promise<boolean> {
+  signIn(run: Run, board: SignInBoard): Promise<boolean> {
     const stopped = new Promise<void>((resolve) =>
       run.halt.signal.addEventListener("abort", () => resolve(), {
         once: true,
@@ -82,28 +86,28 @@ export class SignIn {
       if (run.stopping) return false;
       // A sign-in that finished while this one waited signed this one in.
       if (this.state === "ok" && (await this.ask()) !== false) return true;
-      return !run.stopping && (await this.withCard(run));
+      return !run.stopping && (await this.withCard(run, board));
     })();
     // The next in line waits for this one and for those before it.
     this.line = Promise.allSettled([before, mine]);
     return mine;
   }
 
-  private async withCard(run: Run): Promise<boolean> {
+  private async withCard(run: Run, board: SignInBoard): Promise<boolean> {
     this.state = "signing-in";
     this.changed();
     const card = new SignInCard(
       run,
-      (asking) => this.readCode(asking),
+      (asking) => this.readCode(asking, board),
       this.host.log,
     );
     run.signInCard = card;
     run.tell();
     let ok = false;
     try {
-      const { ok: approved, detail } = await this.runCli(run, card);
+      const { ok: approved, detail } = await this.runCli(run, card, board);
       ok = approved && (await this.ask()) !== false;
-      await this.closeCard(card, ok, detail);
+      await this.closeCard(card, board, ok, detail);
       return ok;
     } finally {
       // Whatever happened, the harness is signed in or it is not: never `signing in` for good.
@@ -114,14 +118,14 @@ export class SignIn {
     }
   }
 
-  private async runCli(run: Run, card: SignInCard) {
+  private async runCli(run: Run, card: SignInCard, board: SignInBoard) {
     try {
       return await runLogin(this.spec, {
         env: this.host.childEnv(),
         cwd: this.host.workDir,
         signal: run.halt.signal,
         log: this.host.log,
-        onPrompt: (prompt) => this.postCard(card, prompt),
+        onPrompt: (prompt) => this.postCard(card, board, prompt),
         readSecret: () => card.waitForCode(),
       });
     } catch (e) {
@@ -132,8 +136,12 @@ export class SignIn {
     }
   }
 
-  private async postCard(card: SignInCard, prompt: CardPrompt): Promise<void> {
-    const { posts, questions, owner } = this.host;
+  private async postCard(
+    card: SignInCard,
+    { posts, questions }: SignInBoard,
+    prompt: CardPrompt,
+  ): Promise<void> {
+    const { owner } = this.host;
     card.text = `**${this.spec.title}**\n\n${prompt.url}\n\n${howTo(prompt)}\n\nOnly ${owner} can do this. Reply to this message with \`cancel\` to call it off.`;
     card.id = await questions.post(card, {
       re: card.run.id,
@@ -151,12 +159,13 @@ export class SignIn {
 
   private async closeCard(
     card: SignInCard,
+    { posts, questions }: SignInBoard,
     ok: boolean,
     detail: string,
   ): Promise<void> {
     const { id, text } = card;
     if (!id) return;
-    const { posts, questions, agentCall } = this.host;
+    const { agentCall } = this.host;
     questions.forget(id);
     // The code is not needed any more: the gateway forgets it.
     agentCall("DELETE", `/login/${encodeURIComponent(id)}`).catch(() => {});
@@ -174,8 +183,11 @@ export class SignIn {
    * What the owner handed the gateway for a card: asked again while it is not there yet or the answer is lost (the
    * gateway keeps it for a short while after the first read).
    */
-  private async readCode({ id }: SignInCard): Promise<string | null> {
-    const { posts, agentCall } = this.host;
+  private async readCode(
+    { id }: SignInCard,
+    { posts }: SignInBoard,
+  ): Promise<string | null> {
+    const { agentCall } = this.host;
     for (let i = 1; id && i <= CODE_TRIES; i++) {
       const r = await agentCall<{ secret?: string } | null>(
         "GET",

@@ -8,11 +8,11 @@
 //
 // The words about an agent are general and never quote it: a lock screen is read by whoever is near. A
 // mention says who, where and the first line, as the app's own notification does.
+import { loginOf } from "../board/caller.ts";
 import { extractMentions } from "../board/model.ts";
 
 /** A run shorter than this was watched: its end is not news. */
 export const LONG_RUN_MS = 60_000;
-const PERSON = /^gateway:user:([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,38}$/;
 
 const TEXT = {
@@ -41,8 +41,6 @@ export interface News {
   readonly body: string;
 }
 
-const loginOf = (actor: string): string | null =>
-  PERSON.exec(actor)?.[1]?.toLowerCase() ?? null;
 /** The person themself: no profile, or a page of the board they are signed in to. */
 const isPerson = ({ profile }: Told["by"]): boolean =>
   profile === null || profile.startsWith("web-");

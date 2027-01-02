@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS people (
   -- 1 when the person's last sign-in was as a guest: every gate had refused them (access_ok is 0 with it).
   guest        INTEGER NOT NULL DEFAULT 0,${ADMISSION_COLUMNS}
 );
--- A board tied to a GitHub team (GATEWAY_BOARD_TEAMS): one row per person and team, written only from an answer.
+-- A board tied to a GitHub team: one row per person and team, written only from an answer.
 CREATE TABLE IF NOT EXISTS team_access (
   login        TEXT NOT NULL,
   team         TEXT NOT NULL,${ADMISSION_COLUMNS},
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS connections (
   generation   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (login, name)
 );
--- A counter per person, moved by every change of their connections: what the broker's long poll waits on.
+-- A counter per person, moved by every change of their connections and of the addresses they allow: what the broker's long poll waits on.
 CREATE TABLE IF NOT EXISTS connect_versions (
   login        TEXT PRIMARY KEY,
   version      INTEGER NOT NULL
@@ -228,4 +228,43 @@ DROP TABLE IF EXISTS idempotency;
     sql.exec("UPDATE rate_hits SET until = at + 3600000");
 };
 
-export const AUTH_MIGRATIONS: readonly Migration[] = [first];
+/** Channels shared with another HQ (src/shares/store.ts), in place of the gateways an operator declared. */
+const shares: Migration = (sql) => {
+  sql.exec(`
+DROP TABLE IF EXISTS peer_jti;
+DROP TABLE IF EXISTS peer_stats;
+DROP TABLE IF EXISTS peer_access;
+CREATE TABLE shares (
+  id           TEXT PRIMARY KEY,
+  board        TEXT NOT NULL,
+  channel      TEXT NOT NULL,
+  partner      TEXT NOT NULL,
+  peer         TEXT NOT NULL,
+  can_write    INTEGER NOT NULL,
+  state        TEXT NOT NULL,
+  -- Of the link while it is invited, of the other HQ's key once it is accepted.
+  secret_hash  TEXT NOT NULL UNIQUE,
+  created_by   TEXT NOT NULL,
+  expires_at   INTEGER NOT NULL,
+  UNIQUE (board, channel)
+);
+`);
+};
+
+/** The addresses a person lets their agents reach for a while, past the list their team keeps (src/connect/addresses.ts). */
+const allowedAddresses: Migration = (sql) => {
+  sql.exec(`
+CREATE TABLE allowed_addresses (
+  login        TEXT NOT NULL,
+  host         TEXT NOT NULL,
+  until        INTEGER NOT NULL,
+  PRIMARY KEY (login, host)
+);
+`);
+};
+
+export const AUTH_MIGRATIONS: readonly Migration[] = [
+  first,
+  shares,
+  allowedAddresses,
+];

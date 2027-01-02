@@ -1047,17 +1047,22 @@ test("5.2 in a pod the entry is the pod's own wrapper, `factory-gateway mcp --wo
   const inPod = gatewayServer({
     label: "claude",
     workspace: "acme",
+    board: "design",
     env: { PATH: `/nonexistent:${bin}` },
   });
   assert.deepEqual(inPod, {
     name: "gateway",
     command: wrapper,
     args: ["mcp", "--workspace", "acme"],
-    env: [{ name: "FACTORY_GATEWAY_LABEL", value: "claude" }],
+    env: [
+      { name: "FACTORY_GATEWAY_LABEL", value: "claude" },
+      { name: "GATEWAY_BOARD", value: "design" },
+    ],
   });
   const outside = gatewayServer({
     label: "claude",
     workspace: "acme",
+    board: "design",
     server: "https://gateway.example",
     env: { PATH: "/nonexistent" },
   });
@@ -1074,6 +1079,7 @@ test("5.2 in a pod the entry is the pod's own wrapper, `factory-gateway mcp --wo
   assert.deepEqual(outside.env, [
     { name: "FACTORY_GATEWAY_LABEL", value: "claude" },
     { name: "GATEWAY_ROLE", value: "agent" },
+    { name: "GATEWAY_BOARD", value: "design" },
   ]);
   // a directory of that name is not the wrapper
   mkdirSync(path.join(tempDir("pod-dir-"), "factory-gateway"));

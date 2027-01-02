@@ -72,7 +72,13 @@ import type {
   PendingPost,
   SidebarLists,
 } from "@/chat/chat-store.ts";
-import type { Labels, WorkspaceEvent, WorkspaceState } from "@/api/answers.ts";
+import type {
+  Board,
+  GithubTeam,
+  Labels,
+  WorkspaceEvent,
+  WorkspaceState,
+} from "@/api/answers.ts";
 import type { ComposeRequest } from "@/composer/compose.ts";
 import type { FeedStatus, PhaseDetail } from "@/api/board-feed.ts";
 import type { FeedState as FeedPhase } from "@/api/feed-lifecycle.ts";
@@ -117,7 +123,7 @@ interface OpenView {
 }
 
 /** A dialog opened from the list and drawn by the shell. */
-export type Creating = "channel" | "board" | null;
+export type Creating = "channel" | "board" | "shared" | null;
 
 /** Every action the screens take on the board. A refusal is thrown on for the screen to word. */
 export interface ChatActions {
@@ -142,6 +148,13 @@ export interface ChatActions {
   shareGoal(channel: string, key: string, split: Split): Promise<void>;
   access: ReturnType<typeof createAccess>;
   incoming: ReturnType<typeof createIncoming>;
+  /** Shares a channel with another company; the link to send it, which is answered once. */
+  share(to: {
+    channel: string;
+    partner: string;
+    write: boolean;
+  }): Promise<string>;
+  stopShare(id: string): Promise<void>;
   send(post: OutgoingPost): ReturnType<Outbox["send"]>;
   retry(p: PendingPost): ReturnType<Outbox["retry"]>;
   discard(p: PendingPost): ReturnType<Outbox["discard"]>;
@@ -166,7 +179,7 @@ export interface ChatValue {
   sidebar: SidebarLists;
   me: string | null;
   board: string | null;
-  boards: { name: string }[] | null;
+  boards: Board[] | null;
   defaultBoard: string | null;
   /** The board of Home: where my agents answer, whichever space is chosen. */
   homeBoard: string | null;
@@ -175,13 +188,20 @@ export interface ChatValue {
   /** What stands between the person and the board, in one word (src/chat/board-phase.ts). */
   phase: BoardPhase;
   boardWorkspace: string | null;
-  agentsHere: boolean;
   live: LiveStatus;
   snapshot: WorkspaceState | null;
   ready: boolean;
   loadError: string | null;
   actions: ChatActions | null;
-  createBoard: (name: string) => Promise<{ name: string }>;
+  createBoard: (name: string, team: string | null) => Promise<Board>;
+  /** Says who a space is for: one of my GitHub teams, or everyone here (null). Only its maker may. */
+  setTeam: (name: string, team: string | null) => Promise<void>;
+  /** Adds the channel another company sent a link to, as a space for one of my GitHub teams or for everyone here (null). */
+  acceptShare: (link: string, team: string | null) => Promise<Board>;
+  /** Gives such a channel back. */
+  leaveShare: (name: string) => Promise<void>;
+  /** The GitHub teams I am in. */
+  myTeams: () => Promise<GithubTeam[]>;
   askAgent: (id: string, text: string) => Promise<Message>;
   withdrawAgent: (message: Message | null | undefined) => Promise<void>;
   workspace: string;
@@ -526,13 +546,40 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // Making a board needs no board to be open (the first one is made from nothing).
   const createBoard = useCallback(
-    async (name: string) => {
-      const r: { board: { name: string } } = await api.createBoard(name);
+    async (name: string, team: string | null) => {
+      const r = await api.createBoard(name, team);
       dispatch({ type: "boardAdded", board: r.board });
       return r.board;
     },
     [api],
   );
+
+  const setTeam = useCallback(
+    async (name: string, team: string | null) => {
+      await api.setTeam(name, team);
+      await loadBoards();
+    },
+    [api, loadBoards],
+  );
+
+  const acceptShare = useCallback(
+    async (link: string, team: string | null) => {
+      const { board: added } = await api.acceptShare(link, team);
+      dispatch({ type: "boardAdded", board: added });
+      return added;
+    },
+    [api],
+  );
+
+  const leaveShare = useCallback(
+    async (name: string) => {
+      await api.leaveShare(name);
+      await loadBoards();
+    },
+    [api, loadBoards],
+  );
+
+  const myTeams = useCallback(async () => (await api.myTeams()).teams, [api]);
 
   // ---- one board: its reads -----------------------------------------------------
 
@@ -590,6 +637,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [api],
   );
 
+  const loadShares = useCallback(
+    async (b: string) => {
+      const { shares } = await api.shares(b);
+      if (refs.current.state.board === b) dispatch({ type: "shares", shares });
+    },
+    [api],
+  );
+
   // Everything a board shows beside the open channel. On (re)connect.
   const loadBoard = useCallback(
     async (b: string) => {
@@ -604,6 +659,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         actorsP,
         loadMentions(b),
         asksP,
+        store.remoteOf(refs.current.state) ? null : loadShares(b),
       ]);
       if (refs.current.state.board !== b) return;
       if (who.status === "fulfilled" && login)
@@ -622,8 +678,29 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setLoadError(null);
       } else setLoadError(messageOf(channels.reason));
     },
-    [api, login, loadMentions],
+    [api, login, loadMentions, loadShares],
   );
+
+  // The people of a space for one GitHub team, read again when its maker names another.
+  const row = boards?.find((b) => b.name === board);
+  const team = (!row?.from && row?.team) || null;
+  useEffect(() => {
+    if (!api || !login || !board || !known) return undefined;
+    let stopped = false;
+    const read = team
+      ? api.teamPeople(board)
+      : Promise.resolve({ people: null });
+    read
+      .then((r) => {
+        if (!stopped) dispatch({ type: "people", people: r.people });
+      })
+      .catch((e: unknown) => {
+        if (!stopped) setLoadError(messageOf(e));
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [api, login, board, known, team]);
 
   // ---- one board: the connection --------------------------------------------------
 
@@ -982,6 +1059,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       // Who may read a channel (src/chat/access.ts) and the apps that post in it (src/connectors/incoming.ts).
       access: createAccess({ api, board: b, me: login }),
       incoming: createIncoming({ api, ws: workspace }),
+      share: async (to) => {
+        const { link } = await api.share(b, to);
+        await loadShares(b);
+        return link;
+      },
+      stopShare: async (id) => {
+        await api.stopShare(b, id);
+        await loadShares(b);
+      },
       // files: attachments already uploaded (uploadFile), sent by id. The post has one key for
       // good (src/chat/outbox.ts): a retry after a lost response can never post twice.
       send: (post) => outbox.send(post),
@@ -1132,6 +1218,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     outbox,
     loadBoards,
     loadBoard,
+    loadShares,
     loadChannel,
     loadThread,
     loadSide,
@@ -1141,13 +1228,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // or the agents (a word added to an answer changes neither).
   const sidebar = useMemo(
     () => store.sidebar(state),
-    [state.channels, state.agents, state.me],
+    [state.channels, state.agents, state.me, state.boards],
   );
   // The workspace a run started from this board is announced through: the board's own name.
   const boardWorkspace = board && board === defaultBoard ? workspace : board;
-  // The pods' agents answer on the workspace's own board and nowhere else: only
-  // there are they listed, mentioned from the menu, and their channels offered.
-  const agentsHere = !!board && board === defaultBoard;
 
   // A message for one of my agents, wherever I am: written in its own channel on
   // the workspace's board (the Team screen's dev URL switch).
@@ -1194,13 +1278,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       space,
       phase,
       boardWorkspace,
-      agentsHere,
       live,
       snapshot,
       ready,
       loadError,
       actions,
       createBoard,
+      setTeam,
+      acceptShare,
+      leaveShare,
+      myTeams,
       askAgent,
       withdrawAgent,
       workspace,
@@ -1229,13 +1316,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       space,
       phase,
       boardWorkspace,
-      agentsHere,
       live,
       snapshot,
       ready,
       loadError,
       actions,
       createBoard,
+      setTeam,
+      acceptShare,
+      leaveShare,
+      myTeams,
       askAgent,
       withdrawAgent,
       workspace,

@@ -1,7 +1,7 @@
 // src/chat/board-reads.ts -- what the screens read of a board: its channels, threads, runs and questions,
 // derived from the state (src/chat/chat-store.ts) each time and kept nowhere.
 
-import type { Message } from "../api/answers.ts";
+import type { Board, Message, Share } from "../api/answers.ts";
 import type {
   AgentRow,
   AgentState,
@@ -17,6 +17,7 @@ import { at, labelsOf } from "./chat-store.ts";
 import {
   actorOf,
   channelAgent,
+  guestOf,
   handleOf,
   handleOfActor,
   isAgent,
@@ -34,9 +35,11 @@ export const REPLY_IN = "reply.in";
 export const REPLY_TO = "reply.to";
 /** On a message that asks my agent to check a change for me: the review and its revision (src/review/agent-check.ts). */
 export const CHECK_OF = "review.check";
+/** On a message that has my agent run a change, or stop it: the review and its revision, or `stop` (src/review/trial.ts). */
+export const TRY_OF = "review.try";
 /** Was this conversation begun from a place that shows its answer itself? Then no list shows it too. */
 export const isErrand = (m: Pick<Message, "labels"> | undefined): boolean =>
-  !!(m?.labels?.[REPLY_TO] || m?.labels?.[CHECK_OF]);
+  [REPLY_TO, CHECK_OF, TRY_OF].some((label) => !!m?.labels?.[label]);
 /** What a run's message says before the answer has a first word (the runner's own constant). */
 export const WORKING = "_working…_";
 
@@ -89,6 +92,32 @@ export function hookNameOf(id: Id): string | null {
   return name ? name.charAt(0).toUpperCase() + name.slice(1) : null;
 }
 
+/** The open board's other side, when it is a channel of another company's HQ. */
+export const remoteOf = (
+  state: ChatState | null | undefined,
+): Board["from"] | null =>
+  state?.boards?.find((b) => b.name === state.board)?.from ?? null;
+
+/** A channel as it is shared with another company, once its link was used. */
+export const sharedWith = (
+  state: ChatState,
+  channel: string,
+): Share | undefined =>
+  state.shares.find((s) => s.channel === channel && s.state === "accepted");
+
+/** A person, and the company they are of when it is not mine. In another company's channel its own people have the plain logins. */
+export function personOf(
+  state: ChatState | null | undefined,
+  id: Id,
+): { login: string; company: string | null } {
+  const guest = guestOf(id);
+  const from = remoteOf(state);
+  const login = guest?.login ?? String(id || "");
+  if (from) return { login, company: guest ? null : from.hq };
+  const partner = state?.shares.find((s) => s.peer === guest?.peer)?.partner;
+  return { login, company: guest ? (partner ?? guest.peer) : null };
+}
+
 /**
  * What someone is called on screen. A person is their login; an agent is the
  * name in its description (apps/gateway/src/workspace/card.ts: its `name` field), else
@@ -96,7 +125,10 @@ export function hookNameOf(id: Id): string | null {
  * its label. The id itself stays the identity -- in @mentions -- and never changes.
  */
 export function nameOf(state: ChatState | null | undefined, id: Id): string {
-  if (!isAgent(id)) return String(id || "");
+  if (!isAgent(id)) {
+    const { login, company } = personOf(state, id);
+    return company ? `${login} (${company})` : login;
+  }
   const g = agentOf(state, id);
   return (
     (g && g.card && g.card.name) ||
@@ -216,7 +248,9 @@ export function sidebar(state: ChatState): SidebarLists {
   const me = loginOfMe(state);
   const mine = (id: string): boolean =>
     !!me && ownerOf(id).toLowerCase() === me.toLowerCase();
-  const myAgents = Object.values(state.agents)
+  // None of them answers in another company's channel.
+  const agents = remoteOf(state) ? [] : Object.values(state.agents);
+  const myAgents = agents
     .filter((g) => isAgent(g.id) && mine(g.id))
     .sort((a, b) => podName(a).localeCompare(podName(b)) || byHarness(a, b));
   const all = Object.values(state.channels).sort((a, b) =>
@@ -230,30 +264,42 @@ export function sidebar(state: ChatState): SidebarLists {
   return { myAgents, channels, agentChannels };
 }
 
+/** May this person use the board: on one for a GitHub team, only who is in the team; in another company's channel, who has written there. */
+export function isHere(state: ChatState, login: string): boolean {
+  const key = login.toLowerCase();
+  if (remoteOf(state))
+    return Object.values(state.actors).some(
+      (x) => x.handle?.toLowerCase() === key,
+    );
+  return !state.people || state.people.some((p) => p.toLowerCase() === key);
+}
+
 /**
  * Everyone I can @mention, as handles: people first, then agents. Whoever has
- * written on this board, and (`agents`, on the board the pods' agents answer
- * on) the agents of mine and every agent's owner. A teammate's agent answers only them, so it is not offered.
+ * written on this board, the agents of mine and every agent's owner. A teammate's agent answers only them, so it is not offered.
  */
-export function mentionable(
-  state: ChatState,
-  { agents = true }: { agents?: boolean } = {},
-): string[] {
+export function mentionable(state: ChatState): string[] {
   const me = state.me ? state.me.handle.toLowerCase() : "";
   const set = new Map<string, string>();
   const mine = (id: Id): boolean => !!me && ownerOf(id).toLowerCase() === me;
   const add = (h: Id): void => {
     const handle = String(h || "");
-    if (handle && handle.toLowerCase() !== me && !set.has(handle.toLowerCase()))
+    if (
+      handle &&
+      handle.toLowerCase() !== me &&
+      !set.has(handle.toLowerCase()) &&
+      isHere(state, ownerOf(handle))
+    )
       set.set(handle.toLowerCase(), handle);
   };
+  for (const login of state.people ?? []) add(login.toLowerCase());
   for (const x of Object.values(state.actors))
     if (
       x.handle &&
       (x.kind === "person" || (x.kind === "agent" && mine(x.handle)))
     )
       add(x.handle);
-  for (const g of agents ? Object.values(state.agents) : []) {
+  for (const g of Object.values(state.agents)) {
     add(ownerOf(g.id).toLowerCase());
     if (isAgent(g.id) && mine(g.id)) add(handleOf(g.id));
   }
@@ -345,13 +391,13 @@ function runObs(state: ChatState, m: Message, now: number): RunObs {
   const stopping = all.some(
     (r) => mine(r) && isMine(state, r) && labelsOf(r).answer === "cancel",
   );
-  // The parts are numbered from 1: a number missing below the highest is part of the answer not here.
+  // The run is the answer's first part, and the others are numbered from 2: a number missing below the highest is part of the answer not here.
   const numbers = new Set(
     parts.map((p) => Number(labelsOf(p)["run.part"])).filter(Number.isInteger),
   );
   const top = Math.max(0, ...numbers);
   let gap = false;
-  for (let n = 1; n <= top; n += 1) if (!numbers.has(n)) gap = true;
+  for (let n = 2; n <= top; n += 1) if (!numbers.has(n)) gap = true;
   return { all, parts, asks, label, quiet, stopping, gap };
 }
 
@@ -443,6 +489,7 @@ export function runOf(
     stopping: card === "stopping",
     partsMissing: o.gap,
     text: own + parts.map((p) => p.text).join(""),
+    files: [m, ...parts].flatMap((p) => p.attachments ?? []),
     asks: o.asks.map((r) => askOf(state, r, now)),
     mine: isMyAgents(state, m),
     known: isKnownAgent(state, m),

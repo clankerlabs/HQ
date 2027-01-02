@@ -38,6 +38,7 @@ import type {
   Attachment,
   Audience,
   AuthConfig,
+  Addresses,
   Automation,
   Board,
   BoardEvent,
@@ -69,6 +70,8 @@ import type {
   WorkflowRun,
   WorkspaceEvent,
   WorkspaceState,
+  GithubTeam,
+  Share,
 } from "./answers.ts";
 import { messageOf, nameOf } from "./failure.ts";
 
@@ -278,8 +281,26 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
 
     // {boards: [{name, url, creator, createdAt}]}; making one answers {board, created}.
     boards: (opts?: RequestOptions) => get<{ boards: Board[] }>("/b", opts),
-    createBoard: (name: string) =>
-      post<{ board: Board; created: boolean }>("/b", { name }),
+    createBoard: (name: string, team: string | null) =>
+      post<{ board: Board; created: boolean }>("/b", { name, team }),
+    // The GitHub teams I am in, to make a space for; who a space is for; the logins in its team.
+    myTeams: () => get<{ teams: GithubTeam[] }>("/auth/teams"),
+    setTeam: (board: string, team: string | null) =>
+      post<{ team: string | null }>(b(board, "/x/team"), { team }),
+    // A channel of another company's HQ, by the link it sent; giving it back. And the other side: the channels of a
+    // board that are shared, sharing one (the link is answered once), stopping it.
+    acceptShare: (link: string, team: string | null) =>
+      post<{ board: Board }>("/b", { link, team }),
+    leaveShare: (board: string) => del(b(board, "/x/remote")),
+    shares: (board: string) => get<{ shares: Share[] }>(b(board, "/x/shares")),
+    share: (
+      board: string,
+      body: { channel: string; partner: string; write: boolean },
+    ) => post<{ share: Share; link: string }>(b(board, "/x/shares"), body),
+    stopShare: (board: string, id: string) =>
+      del(b(board, `/x/shares/${enc(id)}`)),
+    teamPeople: (board: string) =>
+      get<{ people: string[] | null }>(b(board, "/x/people")),
     // Who I am on a board: {actor, principal, handle, name, can}.
     boardMe: (board: string) =>
       get<{
@@ -287,7 +308,7 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
         principal: string;
         handle: string;
         name?: string;
-        can?: string[];
+        can: Can;
       }>(b(board, "/me")),
     // {channels: [{path, messages?, threads?}], next}; making one answers {channel, created}.
     channels: (
@@ -805,6 +826,11 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
     // gateway's host runs). It asks nobody anything, so the app does it when it opens.
     link: () => post<unknown>("/connect"),
     disconnect: (name: string) => del(`/connect/${enc(name)}`),
+
+    // The sites I let my own agents reach for an hour, past the list the managers keep.
+    addresses: () => get<Addresses>("/addresses"),
+    allowAddress: (host: string) => post<Addresses>("/addresses", { host }),
+    stopAddress: (host: string) => del<Addresses>(`/addresses/${enc(host)}`),
 
     // An integration, with the person's own connection to it (gateway's src/integrations.js). Everything is
     // read from the integration each time. A person who has not connected it is an ApiError `not_connected`;

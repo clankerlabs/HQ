@@ -48,6 +48,47 @@ const start = () =>
     ] satisfies S.Action[]
   ).reduce(S.reduce, S.initial(null));
 
+test("new posts wait on me in a channel where only some write, and nowhere else", () => {
+  const channels: S.Action = {
+    type: "channels",
+    list: [
+      { path: "announcements", messages: 3 },
+      { path: "general", messages: 3 },
+      { path: "agents/bob/pod", messages: 3 },
+    ],
+  };
+  const me = S.meOf("ada", {
+    can: {
+      "*": ["read", "post"],
+      "announcements/": ["read", "react"],
+      "agents/bob/": ["read"],
+    },
+  });
+  const s = [channels, { type: "me", me } satisfies S.Action].reduce(
+    S.reduce,
+    start(),
+  );
+  const items = inboxItems(s, NOW);
+  assert.deepEqual(
+    items.map((i) => [i.kind, i.id]),
+    [["news", "news:announcements"]],
+  );
+  assert.equal(
+    itemPath(
+      "e2e",
+      found(items, (i) => i.kind === "news"),
+    ),
+    "/boards/e2e/c/announcements",
+  );
+  const read = S.reduce(s, {
+    type: "seen",
+    seen: { announcements: 3 },
+    since: NOW,
+    threads: {},
+  });
+  assert.deepEqual(inboxItems(read, NOW), []);
+});
+
 test("the inbox: what my agents ask me, the threads that mention me, my failed runs", () => {
   let s = start();
   s = S.reduce(s, {

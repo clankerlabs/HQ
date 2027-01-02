@@ -19,14 +19,14 @@ import { boardsProblem } from "./board/call.ts";
 import { guestFrontGate } from "./board/guest-gate.ts";
 import { boardRoutes, frontendSessionRoutes } from "./board/routes.ts";
 import { brokerRoutes } from "./broker/routes.ts";
+import { addressRoutes } from "./connect/addresses.ts";
 import { connectRoutes } from "./connect/routes.ts";
 import type { Env } from "./shared/env.ts";
 import { ROUTES } from "./shared/help.ts";
 import { integrationRoutes } from "./integrations/routes.ts";
-import { directoryRoutes } from "./peers/directory.ts";
-import { peerRoutes } from "./peers/routes.ts";
 import { BODY_MAX_BYTES, boundedBody } from "./shared/body.ts";
 import { errorAnswer, fail, json, text } from "./shared/http.ts";
+import { shareRoutes } from "./shares/routes.ts";
 import { toolsRoutes } from "./tools/routes.ts";
 import { signInRoutes } from "./tools/sign-in.ts";
 import { hookRoute } from "./workspace/hook-route.ts";
@@ -47,11 +47,11 @@ type Area = (env: Env, request: Request, url: URL) => Promise<Response | null>;
 const AREAS: readonly Area[] = [
   about,
   guestFrontGate,
-  peerRoutes,
-  directoryRoutes,
+  shareRoutes,
   authRoutes,
   brokerRoutes,
   connectRoutes,
+  addressRoutes,
   integrationRoutes,
   signInRoutes,
   toolsRoutes,
@@ -62,7 +62,7 @@ const AREAS: readonly Area[] = [
 ];
 
 /** The areas that bound a body themselves: a board takes files, a hook takes very little. */
-const BOUNDS_ITS_OWN = /^\/(b(\/|$)|hooks\/|peers\/v1\/b\/)/;
+const BOUNDS_ITS_OWN = /^\/(b(\/|$)|hooks\/|shares\/v1\/b\/)/;
 
 export default {
   async fetch(request, env) {

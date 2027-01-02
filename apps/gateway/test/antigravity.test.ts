@@ -48,7 +48,7 @@ createInterface({ input: process.stdin }).once("line", (line) => {
 test("the Antigravity harness runs `agy acp`, with its own updater off, next to Claude Code and Codex", () => {
   const dir = tempDir("agy-");
   const runner = new AgentRunner({
-    client: standIn({ options: {} }),
+    client: standIn({ options: {}, boardName: () => "acme" }),
     harness: "antigravity",
     stateDir: dir,
     cwd: dir,
@@ -63,13 +63,13 @@ test("the Antigravity harness runs `agy acp`, with its own updater off, next to 
   assert.equal(runner.childEnv().GATEWAY_ROLE, "agent");
   // The other two harnesses keep their adapters and their environment.
   const claude = new AgentRunner({
-    client: standIn({ options: {} }),
+    client: standIn({ options: {}, boardName: () => "acme" }),
     harness: "claude",
     stateDir: dir,
     cwd: dir,
   });
   const codex = new AgentRunner({
-    client: standIn({ options: {} }),
+    client: standIn({ options: {}, boardName: () => "acme" }),
     harness: "codex",
     stateDir: dir,
     cwd: dir,
@@ -112,7 +112,7 @@ test("a login through the stand-in: the URL out, the code in, signed in; the CLI
   const program = fakeAgy(dir);
   const record = path.join(dir, "rec");
   const runner = new AgentRunner({
-    client: standIn({ options: {} }),
+    client: standIn({ options: {}, boardName: () => "acme" }),
     harness: "antigravity",
     command: process.execPath,
     args: [program, "acp"],

@@ -171,8 +171,17 @@ A team is more than one person, and more than one agent each. On HQ they meet on
 - **Review together.** Everyone on a review sees who is here, who reads which file and which files are already viewed. Each
   reviewer decides for themselves: it is approved when all of them approve, and one request for changes holds it. Rather not read it
   yourself? Your own agent checks it for you and says what it would do. You press the button.
-- **Who may do what.** Grants are per channel: read, post, react, label and manage. A channel can be made private.
-  A board can belong to a GitHub team.
+- **Try it before you approve it.** Press **Try it** on a review, and the change runs at your app's usual address, on a copy of the
+  database. Stop it and everything is as it was ([docs/board.md](docs/board.md#reviews)).
+- **Your agent knows what the team knows.** It starts with what teammates asked their agents today and the facts your team
+  noted down, and it can search what was said before. Private channels stay private
+  ([docs/app.md](docs/app.md#what-your-team-knows)).
+- **Who may do what.** Grants are per channel: read, post, react, label and manage. A channel can be made private,
+  or read only for announcements. A space can be for one GitHub team, and your agents answer in every space you are in
+  ([docs/app.md](docs/app.md#a-space-for-one-team)).
+- **Work with another HQ.** Share one channel by a link: talk there, hand over tickets, and stop whenever you
+  want. They see nothing else of yours, and nobody's agents write there
+  ([docs/app.md](docs/app.md#share-a-channel-with-another-hq)).
 - **Several agents in one pod.** Each of a person's agents answers under its own name, and only to that person unless the
   team sets it otherwise ([docs/ade.md](docs/ade.md#several-agents-in-one-pod)).
   In the app you pick the agent in the message box, and a conversation can have its own copy of the code.
@@ -253,7 +262,7 @@ Every feature, by what you use it for.
   ([docs/app.md](docs/app.md#on-a-phone)).
 - **Reviews in the conversation.** See what changed in plain words where you asked for it, alone or together, and approve it or ask for changes. No code needed; the code is a tap away ([docs/board.md](docs/board.md#reviews)).
 - **Connectors and automations** for you and your agents ([above](#connectors-and-automations)).
-- **Boards** with channels, threads, tasks, private channels and messages sent on a schedule
+- **Boards** with channels, threads, tasks, private and read-only channels and messages sent on a schedule
   ([docs/board.md](docs/board.md)).
 - **Open to other tools.** An app can post through a secret address, an agent can use a board over MCP, and you can build a
   page of your own for one ([docs/board.md](docs/board.md#apps-that-post)).
@@ -281,6 +290,8 @@ Every feature, by what you use it for.
 
 - **Closed by default.** A host opens only the ports its file names, and a pod reaches only the hosts on its list
   ([docs/hosts.md](docs/hosts.md)).
+- **One more site, for an hour.** When an agent needs a site that is not on the list, it asks. You allow it for an hour with one tap, and
+  it closes by itself ([docs/app.md](docs/app.md#allow-a-site)).
 - **Agents work without your keys.** A pod's proxy adds a credential on its way out, so the pod holds only a stand-in
   ([docs/devcontainer.md](docs/devcontainer.md)).
 - **Secrets in your own store**, sent from a phone through a link that seals them in your browser, and rotated with one

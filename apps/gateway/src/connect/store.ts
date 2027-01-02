@@ -57,6 +57,8 @@ export type ConnectionRow = {
   expires_at: number | null;
   generation: number;
 };
+/** An address a person's agents may reach until then (ms). */
+export type AllowedAddress = { host: string; until: number };
 type Held = Pick<ConnectionRow, "kind" | "blob" | "generation">;
 
 export class ConnectionStore extends Store {
@@ -263,6 +265,40 @@ export class ConnectionStore extends Store {
     return { removed: true, revocation };
   }
 
+  // ---- the addresses a person allows for a while (src/connect/addresses.ts) ----
+
+  addresses(login: string): AllowedAddress[] {
+    return rows<AllowedAddress>(
+      this.sql,
+      "SELECT host, until FROM allowed_addresses WHERE login = ? AND until > ? ORDER BY host",
+      login,
+      Date.now(),
+    );
+  }
+
+  async allowAddress(login: string, host: string, forMs: number) {
+    const now = Date.now();
+    rows(
+      this.sql,
+      "INSERT INTO allowed_addresses (login, host, until) VALUES (?, ?, ?) ON CONFLICT (login, host) DO UPDATE SET until = excluded.until",
+      login,
+      host,
+      now + forMs,
+    );
+    this.#changed(login);
+    await this.host.arm(now);
+  }
+
+  stopAddress(login: string, host: string): void {
+    rows(
+      this.sql,
+      "DELETE FROM allowed_addresses WHERE login = ? AND host = ?",
+      login,
+      host,
+    );
+    this.#changed(login);
+  }
+
   /** The person's version, after waiting for it to move from `since`, at most `waitMs`. */
   async waitForChange(
     login: string,
@@ -387,6 +423,7 @@ export class ConnectionStore extends Store {
       this.sql,
       `SELECT MIN(at) AS at FROM (
          SELECT MIN(expires_at) + 1000 AS at FROM connect_states
+         UNION ALL SELECT MIN(until) FROM allowed_addresses
          UNION ALL SELECT MIN(next_at) FROM revocations
          UNION ALL SELECT MIN(at) + ? FROM connect_refusals)`,
       REFUSAL_MS,
@@ -395,6 +432,7 @@ export class ConnectionStore extends Store {
 
   override async sweep(now: number): Promise<void> {
     rows(this.sql, "DELETE FROM connect_states WHERE expires_at <= ?", now);
+    rows(this.sql, "DELETE FROM allowed_addresses WHERE until <= ?", now);
     rows(
       this.sql,
       "DELETE FROM connect_refusals WHERE at <= ?",

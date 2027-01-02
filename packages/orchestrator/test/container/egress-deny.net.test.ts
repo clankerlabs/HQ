@@ -150,9 +150,7 @@ describe("the pod's proxy refuses metadata and private addresses (iron-proxy, Do
       upstream,
     )!;
     // The plan's own address and the management listener, moved onto this test's network.
-    const config = renderProxyConfig({ ...plan, proxyIp: PROXY_IP })
-      .replace(/^(\s*ca_cert:).*$/m, "$1 /etc/iron-proxy/ca.crt")
-      .replace(/^(\s*ca_key:).*$/m, "$1 /etc/iron-proxy/ca.key");
+    const config = renderProxyConfig({ ...plan, proxyIp: PROXY_IP });
     const file = path.join(dir, `${name}.yaml`);
     fs.writeFileSync(file, config);
     const container = `${tag}-${name}`;

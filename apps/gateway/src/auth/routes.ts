@@ -12,9 +12,9 @@
 // Where the rest of it is: the gates at sign-in (gates.ts), and asked again while a token lives (access.ts); the tokens and
 // everything else that is kept (object.ts and its parts); who a request is from (principal.ts); the pods (pod-gate.ts).
 //
-// A board can also be tied to a GitHub team (GATEWAY_BOARD_TEAMS, src/board/teams.ts) and can admit GUESTS
+// A board can also be for one GitHub team (src/board/teams.ts) and can admit GUESTS
 // (GATEWAY_BOARD_GUESTS, src/board/guests.ts): named logins that none of the gates admit, for that board only.
-import { guestBoardNames } from "../board/guests.ts";
+import { guestBoardsOf } from "../board/guests.ts";
 import type { Env } from "../shared/env.ts";
 import { bearer, errorAnswer, fail, json } from "../shared/http.ts";
 import { readObject, string } from "../shared/json.ts";
@@ -27,6 +27,7 @@ import {
   githubToken,
   requireOwnClientToken,
 } from "./gates.ts";
+import { githubApp } from "./github-app.ts";
 import { mintForGithubToken } from "./mint.ts";
 import { openLimited } from "./open-limits.ts";
 import {
@@ -76,6 +77,9 @@ export async function authRoutes(
   const route = `${request.method} ${path}`;
   if (route === "GET /auth/verify") return podVerify(env, github, request, url);
   if (route === "GET /auth/config") return config(env, github, request, url);
+  // Nobody signs in here, so nobody has a team to choose.
+  if (github.mode !== "github" && route === "GET /auth/teams")
+    return json({ teams: [] });
   if (github.mode !== "github")
     return fail(
       404,
@@ -261,10 +265,21 @@ async function signedIn(
         principal.guest
           ? {
               ...principal,
-              boards: await guestBoardNames(env, principal.login),
+              boards: guestBoardsOf(env, principal.login),
             }
           : principal,
       );
+    // The teams a person may make a board for: theirs, in the organisations that admit people here.
+    case "GET /auth/teams": {
+      assertPerson(principal, "can choose a team");
+      const app = githubApp(env);
+      const teams = app
+        ? await Promise.all(
+            github.orgs.map((org) => app.teamsOf(org, principal.login)),
+          )
+        : [];
+      return json({ teams: teams.flat() });
+    }
     case "POST /auth/logout":
       if (principal.token_id)
         await tokens.revoke(principal.login, principal.token_id);

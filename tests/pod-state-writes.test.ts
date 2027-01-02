@@ -97,6 +97,18 @@ const ALLOWED: Allowed[] = [
       "installs the credential VALUE file (0400, replaced whole); the debt it creates is recorded first with reload_move",
   },
   {
+    file: "bin/factory-pod-connections",
+    line: 'mv -f "$ALLOWED.tmp.$$" "$ALLOWED"',
+    reason:
+      "what the gateway last said a person allows, and until when: a DATUM written whole; the proxy's reload it may owe moves with reload_move",
+  },
+  {
+    file: "bin/factory-pod-connections",
+    line: 'mv -f "$tmp" "$live"',
+    reason:
+      "installs the proxy's own config (0400, replaced whole); the debt it creates is recorded first with reload_move",
+  },
+  {
     file: "bin/factory-pod-select",
     line: '"$DYNAMIC_DIR/.$PROJECT.yml.tmp" && mv -f',
     reason:
@@ -107,6 +119,24 @@ const ALLOWED: Allowed[] = [
     line: 'mv -f "$REQUESTS/.select.request.$id" "$req"',
     reason:
       "a requester publishes its OWN request file whole (one file per request id); the queue's claim and answer are net's",
+  },
+  {
+    file: "bin/factory-try",
+    line: 'mv -f "$NOW.tmp" "$NOW"',
+    reason:
+      "what the trial is ABOUT (the review, the step, why it failed), data replaced whole for the app to show; its state word moves with state_move",
+  },
+  {
+    file: "bin/factory-try",
+    line: ': >"$TRY_DIR/$ME.ready"',
+    reason:
+      "says that this repository's window is up, written once when it starts; no state depends on it",
+  },
+  {
+    file: "bin/factory-try",
+    line: 'mv -f "$REQUEST" "$taken"',
+    reason:
+      "the CLAIM of a request: one rename takes it, so one that lands meanwhile is never lost",
   },
 ];
 

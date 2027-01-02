@@ -10,7 +10,7 @@
   "customizations": {
     "orchestrator": {
       "$schema": "https://raw.githubusercontent.com/clankerlabs/HQ/main/schemas/devcontainer-customizations.v1.json",
-      "image": { "base": "ghcr.io/clankerlabs/factory-base:5" },
+      "image": { "base": "ghcr.io/clankerlabs/factory-base:6" },
       "host": {
         "ref": "./hosts/acme.yml"
       }

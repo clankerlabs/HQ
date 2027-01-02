@@ -19,8 +19,7 @@
 // in to each team's gateway (`hq login --server https://api.acme.example`) and names a board on the
 // other one by its address: `--board ops@https://api.acme.example`, or the address `board url` prints
 // (`--board https://api.acme.example/b/ops`). Each gateway is spoken to with its own login only.
-// `board list --all` lists the boards of every gateway this machine is signed in to. `board list --gateway` asks the
-// gateway itself (experimental: gateway.peers) for its own boards and for its peers', each with what waits on you.
+// `board list --all` lists the boards of every gateway this machine is signed in to.
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -35,11 +34,7 @@ import {
   type Access,
   type Terminal,
 } from "../board/board-access.ts";
-import {
-  listAllGateways,
-  listBoards,
-  listWithPeers,
-} from "../board/board-list.ts";
+import { listAllGateways, listBoards } from "../board/board-list.ts";
 import { completeTask, createTask } from "../board/board-tasks.ts";
 import { createClient, type ClientOptions } from "../client/client.ts";
 import { savedCredential, serverKey, tokenFor } from "../client/credentials.ts";
@@ -293,10 +288,7 @@ async function runVerb(
   const at: Access = { ...gateway, url };
   switch (verb) {
     case "board list":
-      if (own.all && own.gateway)
-        throw new UsageError("--all or --gateway, not both", verb);
       if (own.all) return listAllGateways(gateway, name, terminal);
-      if (own.gateway) return listWithPeers(gateway, terminal);
       return listBoards(gateway, terminal);
     case "board create":
       printJson(

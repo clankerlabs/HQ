@@ -46,13 +46,10 @@ export function useReplyDraft(
   text: string,
   put: (text: string) => void,
 ): Drafting {
-  const { state, board, defaultBoard, sidebar, agentsHere, actions } =
-    useChat();
+  const { state, board, sidebar, actions } = useChat();
   const { navigate } = useApp();
   const { draftReply, available } = useAsk();
-  // My agents answer on the workspace's own board only.
-  const here =
-    tag && agentsHere && available && board === defaultBoard ? tag : null;
+  const here = tag && available ? tag : null;
   const channels = here
     ? sidebar.myAgents.map((g) => store.agentChannel(g.id))
     : [];

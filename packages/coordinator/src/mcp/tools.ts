@@ -189,6 +189,26 @@ const TOOLS: readonly Tool[] = [
     ),
     run: ({ board }, a) => board("GET", `/messages/${pathSegment(a.id)}`),
   }),
+  tool<{ text: string }>({
+    name: "board_search",
+    title: "Search what the team wrote",
+    description:
+      "The newest messages that hold every word, from the conversations and channels the whole team may read: what somebody asked their agent, what it found out, what was decided. Look here before finding out again what a teammate may know. Each answer names its thread, which board_thread reads whole.",
+    annotations: READS,
+    inputSchema: obj(
+      {
+        text: str(
+          "1 to 8 words, such as checkout rounding. Parts of words match too",
+        ),
+      },
+      ["text"],
+    ),
+    outputSchema: shape({
+      messages: { type: "array", items: { type: "object" } },
+    }),
+    run: ({ board }, a) =>
+      board("GET", `/x/team-knowledge${queryOf({ text: a.text })}`),
+  }),
   tool({
     name: "board_post",
     title: "Post to a channel",

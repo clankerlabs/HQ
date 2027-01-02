@@ -134,10 +134,18 @@ test("board calls: every path is under /b, a write is a POST, and nothing names 
     check(c, jsonBody(c));
   };
   await seen(api.boards(), (c: Seen) => assert.equal(c.url, "/b"));
-  await seen(api.createBoard("ops"), (c: Seen, body: unknown) => {
+  await seen(
+    api.createBoard("ops", "acme/platform"),
+    (c: Seen, body: unknown) => {
+      assert.equal(c.init.method, "POST");
+      assert.equal(c.url, "/b");
+      assert.deepEqual(body, { name: "ops", team: "acme/platform" });
+    },
+  );
+  await seen(api.setTeam("ops", null), (c: Seen, body: unknown) => {
     assert.equal(c.init.method, "POST");
-    assert.equal(c.url, "/b");
-    assert.deepEqual(body, { name: "ops" });
+    assert.equal(c.url, "/b/ops/x/team");
+    assert.deepEqual(body, { team: null });
   });
   await seen(api.boardMe("e2e"), (c: Seen) => assert.equal(c.url, "/b/e2e/me"));
   await seen(api.channels("e2e"), (c: Seen) =>

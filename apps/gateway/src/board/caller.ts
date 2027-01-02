@@ -2,8 +2,8 @@
 //
 // A person is `gateway:user:<login>`. An agent (`<login>.<label>`) is its owner with the PROFILE `<label>`, the protocol's
 // own notion of "an agent of this person", and the Worker forces it: an agent's token cannot write as its owner, or as
-// another agent. A person of a PEER is `gateway:peer:<peer>:<login>`, an id of its own: a peer can never be a login of this
-// gateway whatever it claims, and a grant that names a login here does not reach the peer's person of the same name.
+// another agent. A person of another company's HQ, in a channel shared with it, is `gateway:peer:<company>:<login>`, an id of
+// its own: never a login of this gateway, so a grant that names a login here does not reach the person of the same name there.
 //
 // The object trusts the headers below because only this Worker holds the bindings that reach an object: a Durable Object
 // has no network address, and a client's own copy of them is dropped before the call (`DROPPED_HEADERS`).
@@ -60,7 +60,7 @@ export interface BoardCaller {
   readonly login: string;
   /** The agent's name, or null for the person. */
   readonly label: string | null;
-  /** A person of a peer gateway, under the ceiling its entry of `boardPeers` gives. */
+  /** A person of another company's HQ, under the ceiling of the share (src/shares/routes.ts). */
   readonly via?: { readonly peer: string; readonly can: string };
   /** A sign-in through a board's own page (src/board/frontends.ts): the profile it writes as and its ceiling. */
   readonly frontend?: {
@@ -69,7 +69,16 @@ export interface BoardCaller {
     readonly profile: string;
   };
   readonly tokenReference?: TokenReference;
+  /** The channels an agent only reads: the ones another company reads too. */
+  readonly readsOnly?: readonly string[];
 }
+
+/** Everything but the channels an agent only reads. The most specific pattern decides, so those stay closed. */
+const ceilingWithout = (channels: readonly string[]): string =>
+  [
+    "*=read,post,react,label,sync,manage",
+    ...channels.map((c) => `${c}=read`),
+  ].join(";");
 
 /**
  * An agent's label as a profile name the protocol takes: letters, digits and dashes, starting with a letter, at most 32.
@@ -96,6 +105,20 @@ export const principalId = (login: string, peer?: string): string =>
     ? `gateway:peer:${peer}:${login.toLowerCase()}`
     : `gateway:user:${login.toLowerCase()}`;
 
+const PERSON = /^gateway:user:([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
+/** The login a principal of this gateway's own people is, in lower case, or null. */
+export const loginOf = (principal: string): string | null =>
+  PERSON.exec(principal)?.[1]?.toLowerCase() ?? null;
+/** The login of the person who wrote something themselves, also through a board's page (`web-<host>`); null for what an agent or an app wrote. */
+export const personWriting = ({
+  principal,
+  profile,
+}: {
+  readonly principal: string;
+  readonly profile: string | null;
+}): string | null =>
+  profile === null || profile.startsWith("web-") ? loginOf(principal) : null;
+
 function decoded(header: string | null): unknown {
   try {
     return header ? parseJson(unbase64Text(header)) : null;
@@ -106,7 +129,7 @@ function decoded(header: string | null): unknown {
 
 /** States the caller, and the profile and the ceiling the Worker alone decides. */
 export function stateCaller(headers: Headers, caller: BoardCaller): void {
-  const { login, label, via, frontend, tokenReference } = caller;
+  const { login, label, via, frontend, tokenReference, readsOnly } = caller;
   headers.set(
     CALLER_HEADER,
     base64urlJson(via ? { login, peer: via.peer } : { login }),
@@ -114,6 +137,7 @@ export function stateCaller(headers: Headers, caller: BoardCaller): void {
   if (label) headers.set(PROFILE_HEADER, profileOf(label));
   if (tokenReference) headers.set(TOKEN_HEADER, base64urlJson(tokenReference));
   if (via) headers.set(CAN_HEADER, via.can);
+  if (readsOnly?.length) headers.set(CAN_HEADER, ceilingWithout(readsOnly));
   // A frontend never does more than its registration allows, and it writes as a PROFILE of the person (`web-<its host>`),
   // never as the person: what only the person may do (answering their agent's permission ask) stays theirs.
   if (frontend) {

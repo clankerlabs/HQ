@@ -215,7 +215,8 @@ watch_pass() {
     # A closed port already explains everything; comparing build output on
     # top of it would restart for the wrong reason (and read as a passing
     # stale-output check in a test that forgot to open the port).
-    if [ "$DO_BUILD" = 1 ] && [ "$open" = 1 ] && [ -n "$out" ] && [ "${#srcs[@]}" -gt 0 ]; then
+    # While a change is being tried the window builds from that copy: the checkout's sources say nothing of it.
+    if [ "$DO_BUILD" = 1 ] && ! trying && [ "$open" = 1 ] && [ -n "$out" ] && [ "${#srcs[@]}" -gt 0 ]; then
       cur_src="$(glob_digest "${srcs[@]}")"
       cur_out="$(glob_digest "$out")"
       if [ -z "$S_OUT" ] || [ "$cur_out" != "$S_OUT" ]; then

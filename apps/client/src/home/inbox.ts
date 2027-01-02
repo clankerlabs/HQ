@@ -1,6 +1,6 @@
 // src/home/inbox.ts -- what is waiting on me (Home's "Needs you"): the questions my agents ask (a
-// permission, a sign-in), the reviews that need me, the threads that mention me, and
-// my agents' failed runs. Plain TypeScript over the store's state and the reviews the
+// permission, a sign-in), the reviews that need me, the threads that mention me,
+// my agents' failed runs, and new posts in a channel where only some people write. Plain TypeScript over the store's state and the reviews the
 // gateway says need me (inbox.test.ts).
 //
 // A thing is here ONCE. A review's news also reaches me as a mention in its board
@@ -11,6 +11,7 @@
 // browser's, per board and thread: chat-store.ts `threadUnread`). Newest first.
 
 import type { Message } from "../api/answers.ts";
+import { manages, writable } from "../chat/access.ts";
 import { askSubject } from "../chat/ask-text.ts";
 import { draftOf } from "../chat/reply-draft.ts";
 import { reviewPath } from "../review/review.ts";
@@ -20,13 +21,16 @@ import {
   agentChannel,
   at,
   authorOf,
+  sharedWith,
   type ChatState,
+  type Me,
   isMyAgents,
   isRun,
   latestRun,
   ownerOf,
   tagOf,
   threadUnread,
+  unreadOf,
   waitingAsks,
 } from "../chat/chat-store.ts";
 
@@ -71,6 +75,16 @@ export interface MentionItem {
   readonly review: string | null;
   readonly at: number;
   readonly hot: boolean;
+}
+
+/** New posts in a channel where only some people write: an announcement is for everyone who reads it. */
+interface NewsItem {
+  readonly kind: "news";
+  readonly id: string;
+  readonly channel: string;
+  readonly posts: number;
+  readonly at: number;
+  readonly hot: true;
 }
 
 /** A review that needs me. */
@@ -124,7 +138,7 @@ export type WaitingReview = Pick<
 >;
 
 /** One line of a board's inbox. `hot` marks what needs me. */
-type BoardItem = AskItem | FailedItem | MentionItem;
+type BoardItem = AskItem | FailedItem | MentionItem | NewsItem;
 export type InboxItem = BoardItem | ReviewItem;
 
 const reviewItems = (
@@ -158,7 +172,10 @@ const itemPath = (board: string | null, i: InboxItem): string =>
     : i.kind === "review" || (i.kind === "mention" && i.review)
       ? reviewPath(i.review)
       : board
-        ? boardPath(board, { channel: i.channel, thread: i.root })
+        ? boardPath(board, {
+            channel: i.channel,
+            thread: i.kind === "news" ? null : i.root,
+          })
         : "/";
 
 /** What a board holds for me; `reviews` are the ones listed beside it. */
@@ -236,7 +253,32 @@ function boardItems(
       hot: !mine(newest) && (drafted || threadUnread(state, id)),
     });
   }
+  for (const path of Object.keys(state.channels)) {
+    const posts =
+      me.can &&
+      !path.startsWith("agents/") &&
+      (!writable(me.can, path) || looksAfter(state, me, path))
+        ? unreadOf(state, path)
+        : 0;
+    // The board does not say when a channel was last written in: news stands under what waits for an answer.
+    if (posts)
+      out.push({
+        kind: "news",
+        id: `news:${path}`,
+        channel: path,
+        posts,
+        at: 0,
+        hot: true,
+      });
+  }
   return out.sort(newestFirst);
+}
+
+/** Is a channel between two companies mine to look after: I manage it here, or I added it from the other company's link? */
+function looksAfter(state: ChatState, me: Me, path: string): boolean {
+  if (sharedWith(state, path)) return manages(me.can, path);
+  const open = state.boards?.find((b) => b.name === state.board);
+  return !!open?.from && open.creator?.toLowerCase() === me.login.toLowerCase();
 }
 
 /** The open board's inbox: what it holds for me and the reviews that need me, newest first. */

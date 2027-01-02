@@ -13,6 +13,7 @@ import { boardAt, useNow } from "@/app/hooks.ts";
 import { useRead } from "@/app/use-read.ts";
 import { useSubmit } from "@/app/use-submit.ts";
 import { opened, useChat } from "@/chat/chat-provider.tsx";
+import { writable } from "@/chat/access.ts";
 import * as store from "@/chat/chat-store.ts";
 import { TASKS } from "@/copy/index.ts";
 import { ChannelSelect } from "@/team/channel-select.tsx";
@@ -89,8 +90,10 @@ function Shared({ goal }: { goal: Goal }) {
 }
 
 function Proposed({ taskKey, proposal }: { taskKey: string; proposal: Split }) {
-  const { actions, sidebar } = useChat();
-  const channels = sidebar.channels.map((c) => c.path);
+  const { state, actions, sidebar } = useChat();
+  const channels = sidebar.channels
+    .map((c) => c.path)
+    .filter((c) => writable(state.me?.can ?? null, c));
   const [picked, setPicked] = useState<string | null>(null);
   const [goal, setGoal] = useState(proposal.goal);
   // Each task keeps its key, so that taking one out leaves the others' fields as they are.

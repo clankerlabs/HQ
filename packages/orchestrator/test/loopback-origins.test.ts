@@ -193,7 +193,7 @@ describe("validate on a host that is this machine", () => {
   it("asks no pull token for a machine image and does not call a loopback port unreachable", async () => {
     const r = await validateDevcontainerText(
       {
-        image: "localhost/hq/factory-base:5",
+        image: "localhost/hq/factory-base:6",
         forwardPorts: [8080],
         portsAttributes: { "8080": { label: "web" } },
         customizations: {

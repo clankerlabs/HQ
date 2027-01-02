@@ -194,7 +194,7 @@ describe("generated compose (legacy NAMES, never legacy state)", () => {
         reservedNames: [],
       }),
     );
-    assert.equal(mdoc.services.app.image, "ghcr.io/clankerlabs/factory-base:5");
+    assert.equal(mdoc.services.app.image, "ghcr.io/clankerlabs/factory-base:6");
     assert.equal(mdoc.services.app.runtime, undefined);
   });
 });
@@ -331,6 +331,8 @@ describe("host layout for a container", () => {
       {
         dir: "/opt/factory/containers/dev-alice/_egress",
         config: "/opt/factory/containers/dev-alice/_egress/proxy.yaml",
+        liveDir: "/opt/factory/containers/dev-alice/_egress/config",
+        live: "/opt/factory/containers/dev-alice/_egress/config/proxy.yaml",
         caCert: "/opt/factory/containers/dev-alice/_egress/ca.crt",
         caKey: "/opt/factory/containers/dev-alice/_egress/ca.key",
         secretsDir: "/opt/factory/containers/dev-alice/_egress/secrets",
@@ -392,7 +394,7 @@ describe("the pod compose", () => {
     const { input } = alicePod();
     const doc = podComposeDocument({
       ...input,
-      netImage: "localhost/hq/factory-base:5",
+      netImage: "localhost/hq/factory-base:6",
     }) as { services: Record<string, Service> };
     assert.equal(doc.services.net!.pull_policy, "never");
     assert.equal(doc.services.hello!.pull_policy, "always");
@@ -416,7 +418,7 @@ describe("the pod compose", () => {
     ]);
     const net = doc.services.net!;
     assertParts(net, {
-      image: "ghcr.io/clankerlabs/factory-base:5",
+      image: "ghcr.io/clankerlabs/factory-base:6",
       pull_policy: "always",
       restart: "unless-stopped",
       environment: {
@@ -450,7 +452,7 @@ describe("the pod compose", () => {
     assert.equal((net.healthcheck as { test: string[] }).test.length, 2);
     assert.ok((net.cap_add as unknown[]).includes("NET_ADMIN"));
     assert.ok((net.cap_add as unknown[]).includes("NET_RAW"));
-    assert.equal(POD_NET_IMAGE, "ghcr.io/clankerlabs/factory-base:5");
+    assert.equal(POD_NET_IMAGE, "ghcr.io/clankerlabs/factory-base:6");
     assert.deepEqual(net.volumes, [
       "tailscale-state:/var/lib/tailscale",
       "pod-state:/opt/factory/pod/state",
@@ -491,11 +493,11 @@ describe("the pod compose", () => {
     // A mirrored base image is an explicit override, per pod.
     const mirrored = podComposeDocument({
       ...input,
-      netImage: "registry.acme.example/factory-base:5",
+      netImage: "registry.acme.example/factory-base:6",
     }) as { services: Record<string, Service> };
     assert.equal(
       mirrored.services.net!.image,
-      "registry.acme.example/factory-base:5",
+      "registry.acme.example/factory-base:6",
     );
   });
 

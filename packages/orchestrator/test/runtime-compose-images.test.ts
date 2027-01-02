@@ -25,7 +25,7 @@ const plain = (v: unknown): unknown =>
       : v;
 
 const IMAGES = [
-  { ref: "localhost/hq/factory-base:5", dockerfile: "images/base/Dockerfile" },
+  { ref: "localhost/hq/factory-base:6", dockerfile: "images/base/Dockerfile" },
 ];
 const input = {
   context: "/src/engine",
@@ -38,11 +38,11 @@ describe("the images stage", () => {
     const { run } = await runProgram(async () => ({
       images: declareMachineImages(input),
     }));
-    const image = run.byName("localhost-hq-factory-base-5");
+    const image = run.byName("localhost-hq-factory-base-6");
     assert.equal(image.type, "docker:index/image:Image");
     assert.equal(image.retainOnDelete, true);
     assertParts(image.inputs, {
-      imageName: "localhost/hq/factory-base:5",
+      imageName: "localhost/hq/factory-base:6",
       skipPush: true,
       build: {
         context: "/src/engine",
@@ -64,7 +64,7 @@ describe("the images stage", () => {
     }));
     assert.deepEqual(
       (
-        run.byName("localhost-hq-factory-base-5").inputs as never as {
+        run.byName("localhost-hq-factory-base-6").inputs as never as {
           build: { args: Record<string, string> };
         }
       ).build.args,
@@ -83,7 +83,7 @@ describe("the images stage", () => {
       ),
     }));
     const { build } = plain(
-      run.byName("localhost-hq-factory-base-5").inputs,
+      run.byName("localhost-hq-factory-base-6").inputs,
     ) as { build: { args: Record<string, string>; network?: string } };
     assert.equal(build.network, "host");
     assertParts(build.args, {

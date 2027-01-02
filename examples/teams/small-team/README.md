@@ -10,8 +10,8 @@ boards, and you do not want to think about more than one server.
 - **One host** (`.hq/hosts/acme-dev.yml`): a server of 4 vCPU and 8 GB, the size for one to five pods with nothing
   to set (every protection is on and fails closed).
 - **One gateway** on that host. It is the sign-in, the boards and the broker the pods get git credentials from.
-- **Boards that stay inside the team.** The fleet's own board belongs to everyone the gateway admits. One more
-  board, `backend`, is tied to the GitHub team `acme/backend` with `gateway.boardTeams`: nobody outside that team
+- **Boards that stay inside the team.** The fleet's own board belongs to everyone the gateway admits. A person
+  of the GitHub team `acme/backend` makes one more in the app, `backend`, and picks that team: nobody outside it
   sees it or opens it. Nothing is shared with another team: there are no guests and no second gateway.
 
 | File                     | What it is                                                                         |
@@ -52,13 +52,12 @@ the sealed code the page shows as `sealed.txt`. The `--sealed` run stores the Ap
 
 ## The keys that matter
 
-| Key                         | Where                    | What it does here                                                                                                      |
-| --------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `pod.default`, `pod.limits` | `.hq/factory.yml`        | The member a fresh pod shows, and the ceiling on each member so one build cannot starve the others.                    |
-| `repos[].access`            | `.hq/factory.yml`        | Who may hold a pod with that repository. Push access to a fleet repository also admits a person to the gateway.        |
-| `gateway.githubOrg`         | `.hq/hosts/acme-dev.yml` | An extra gate: only active members of `acme` sign in.                                                                  |
-| `gateway.boardTeams`        | `.hq/hosts/acme-dev.yml` | Ties the board `backend` to the team `acme/backend`. The GitHub App needs the organisation permission "Members: read". |
-| `gateway.imageTag`          | `.hq/hosts/acme-dev.yml` | The exact release of the gateway image. Rolling back is converging with the previous tag.                              |
+| Key                         | Where                    | What it does here                                                                                               |
+| --------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `pod.default`, `pod.limits` | `.hq/factory.yml`        | The member a fresh pod shows, and the ceiling on each member so one build cannot starve the others.             |
+| `repos[].access`            | `.hq/factory.yml`        | Who may hold a pod with that repository. Push access to a fleet repository also admits a person to the gateway. |
+| `gateway.githubOrg`         | `.hq/hosts/acme-dev.yml` | An extra gate: only active members of `acme` sign in.                                                           |
+| `gateway.imageTag`          | `.hq/hosts/acme-dev.yml` | The exact release of the gateway image. Rolling back is converging with the previous tag.                       |
 
 ## Good to know
 

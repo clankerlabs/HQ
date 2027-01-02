@@ -41,3 +41,26 @@ test("the other people, each with their agents; the one whose agent works is fir
   );
   assert.equal(people[0]?.agents[0]?.task, "the search");
 });
+
+test("a space for one GitHub team has the people of that team: also who never wrote, and nobody else", () => {
+  const s = (
+    [
+      { type: "me", me: S.meOf("ada") },
+      {
+        type: "agents",
+        list: [
+          { id: "bob.pod", online: true, info: {} },
+          { id: "cy.pod", online: true, info: {} },
+        ],
+      },
+      { type: "people", people: ["Ada", "Bob", "eve"] },
+    ] satisfies S.Action[]
+  ).reduce(S.reduce, S.initial(null));
+  assert.deepEqual(
+    peopleOf(s).map((p) => p.login),
+    ["bob", "eve"],
+  );
+  assert.deepEqual(S.mentionable(s), ["bob", "eve"]);
+  const other = S.reduce(s, { type: "board", name: "other" });
+  assert.equal(other.people, null);
+});

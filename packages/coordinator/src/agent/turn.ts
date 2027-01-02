@@ -55,6 +55,8 @@ import type { Thread } from "./thread.ts";
 const STALE_MS = 10 * 60 * 1000;
 /** The sidebar hears of a new step at most this often. */
 const STEP_BEAT_MS = 5000;
+/** What a change that does not start said last. */
+const TRY_CHARS = 3000;
 const SKIPPED =
   "Skipped: this message waited too long for the agent (it was away or busy), so it was not run. Send it again to run it.";
 const FRESH_SESSION =
@@ -142,7 +144,7 @@ export class Turn implements SessionListener {
   async take(): Promise<void> {
     const runId = await this.start();
     if (!runId) return;
-    // `/new` and `/select [name]` are the runner's to answer: the model is never asked.
+    // `/new`, `/select [name]` and `/try [review]` are the runner's to answer: the model is never asked.
     if (/^\/new\s*$/i.test(this.asked)) {
       await this.thread.startOver();
       this.log(`fresh session (/new from ${this.asker})`);
@@ -152,6 +154,20 @@ export class Turn implements SessionListener {
     if (select) {
       const { ok, text } = await this.runner.select(this.byOwner, select[1]);
       return this.settle(runId, ok ? "done" : "failed", text);
+    }
+    const trial = /^\/try(?:\s+(\S+))?\s*$/i.exec(this.asked);
+    if (trial) {
+      // It takes minutes, and no model: other threads go on meanwhile.
+      this.leavePlace();
+      const { ok, text } = await this.runner
+        .tryChange(this.byOwner, trial[1])
+        .catch((e) => ({ ok: false, text: messageOf(e) }));
+      await this.runner.heartbeat();
+      return this.settle(
+        runId,
+        ok ? "done" : "failed",
+        cardBlock(redactText(text), TRY_CHARS),
+      );
     }
     await this.work(runId);
   }
@@ -384,7 +400,7 @@ export class Turn implements SessionListener {
     run.step("needs_login");
     return thread.session.close().then(() => {
       thread.session.forgetIfBlank();
-      return runner.signIn.signIn(run);
+      return runner.signIn.signIn(run, runner);
     });
   }
 
@@ -553,7 +569,10 @@ export class Turn implements SessionListener {
       for (const step of this.steps.values())
         if (step.status === "running") step.status = "failed";
     let problem = why && redactLine(why);
-    const truncated = await this.answer.finish(problem);
+    const truncated = await this.answer.finish(
+      problem,
+      (this.thread.workPlace ?? runner.ownPlace).workDir,
+    );
     if (truncated) {
       runner.log(`run ${run.id}: the answer could not be written whole`);
       if (result === "done") result = "failed";

@@ -41,7 +41,7 @@
 //      the address only when the MAC verifies; a visitor's own copy of either header is never
 //      forwarded). No secret: nothing is sent and one notice is logged.
 //      `POST /auth/logout` revokes the token on gateway and clears the
-//      cookie. `GET /auth/config` and `GET /auth/whoami` are forwarded; no
+//      cookie. `GET /auth/config`, `/auth/whoami` and `/auth/teams` are forwarded; no
 //      other `/auth/*` path is (token minting and listing are the CLI's) --
 //      `GET /auth/pod` is this worker's own route, job 6, and `GET /auth/tools` (the sign-in of the
 //      host's tools server, answered by gateway's `POST /sign-in/authorize`) is job 9.
@@ -79,6 +79,13 @@
 //      the signed-in person: the protocol's profile and narrowing headers
 //      are not forwarded. `/b` is an API prefix only: the app's own pages
 //      for a board live under `/boards`.
+//
+//      A PAGE SOMEONE ATTACHED (an HTML file, most often made by an agent) is a download like any file,
+//      but the app may also show it: `GET /b/<board>/attachments/<id>?view=page`, answered only to a
+//      frame and only for HTML, under a policy of its own (PAGE_HEADERS). The page runs its own inline
+//      scripts on no origin at all: it reads no cookie, calls nothing here and loads nothing from
+//      elsewhere. That it cannot move its frame to another site either, and carry what it shows along,
+//      is the APP's policy: `frame-src 'self'` in pages/_headers.
 //
 //   3. NEVER ANSWER A MISSING BUNDLE WITH THE SHELL. Pages answers a miss by
 //      falling through to index.html -- HTTP 200, text/html. For a page route
@@ -135,7 +142,8 @@
 //      THE INTEGRATIONS (`/integrations/:name/...`, gateway `src/integrations.js`): what a person reads
 //      and changes at an outside system with that connection. Forwarded exactly like `/w/*`, for the
 //      app's own gateway only. So is what a person does at the tools server the gateway's host runs
-//      (`/tools/...`, gateway `src/tools-person.js`): answering an agent, finishing a sign-in to a service.
+//      (`/tools/...`, gateway `src/tools-person.js`): answering an agent, finishing a sign-in to a service,
+//      and the sites their agents may reach for an hour (`/addresses`).
 //
 //   8. A BOARD'S OWN FRONTEND. Anybody may build a page for a board on their
 //      own address (gateway `src/frontends.js`). It signs a person in through
@@ -263,6 +271,7 @@ const AUTH_ROUTES: Readonly<
 > = {
   "GET /auth/config": { bearer: "optional" },
   "GET /auth/whoami": { bearer: true },
+  "GET /auth/teams": { bearer: true },
   "POST /auth/logout": { bearer: true, clears: true },
 };
 
@@ -287,6 +296,10 @@ function isIntegrationsPath(pathname: string): boolean {
 function isToolsPath(pathname: string): boolean {
   return matchesPrefix(pathname, "/tools");
 }
+/** The sites a person lets their own agents reach for an hour (gateway `src/connect/addresses.ts`). */
+function isAddressesPath(pathname: string): boolean {
+  return matchesPrefix(pathname, "/addresses");
+}
 /** Whether gateway answers it: every other path is the app's own. */
 function isApiPath(pathname: string): boolean {
   return [
@@ -295,6 +308,7 @@ function isApiPath(pathname: string): boolean {
     isAuthPath,
     isConnectPath,
     isIntegrationsPath,
+    isAddressesPath,
     isToolsPath,
   ].some((is) => is(pathname));
 }
@@ -1690,8 +1704,45 @@ async function boardRoute(
     sessionCache.delete(token);
     return relay(upstream, { "set-cookie": clearSession(gw.cookie) });
   }
+  if (
+    upstream.ok &&
+    asksForPage(request, url) &&
+    /^text\/html\b/i.test(upstream.headers.get("content-type") ?? "")
+  ) {
+    const page = relay(upstream, PAGE_HEADERS);
+    page.headers.delete("content-disposition");
+    return page;
+  }
   return relay(upstream);
 }
+
+/** What an attached page may do in the app's frame: run what is written in it, and nothing else. */
+const PAGE_HEADERS: Record<string, string> = {
+  "content-security-policy": [
+    "sandbox allow-scripts",
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "font-src data:",
+    "media-src data: blob:",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'self'",
+    "webrtc 'block'",
+  ].join("; "),
+  "x-frame-options": "SAMEORIGIN",
+  "x-content-type-options": "nosniff",
+  "x-dns-prefetch-control": "off",
+  "referrer-policy": "no-referrer",
+};
+
+/** The app's own frame asks for an attachment as a page. Anything else gets it as the file it is. */
+const asksForPage = (request: Request, url: URL): boolean =>
+  request.method === "GET" &&
+  /^\/b\/[^/]+\/attachments\/[^/]+$/.test(url.pathname) &&
+  url.searchParams.get("view") === "page" &&
+  request.headers.get("sec-fetch-dest") === "iframe";
 
 // Job 7: the person's connected services. The four API calls are forwarded
 // like /w/*; the link the app renders (`GET /connect/:name/start`) is this

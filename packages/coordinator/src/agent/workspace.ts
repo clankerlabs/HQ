@@ -125,11 +125,11 @@ export class Workspace {
    * Git worktrees for one conversation alone (`hq worktree add`, from the trunk), or the ones it has already: they are
    * named for the conversation's first message.
    */
-  async copyFor(label: string, rootMessageId: string): Promise<Place> {
+  async copyFor(label: string, conversation: string): Promise<Place> {
     const [first] = this.checkouts();
     if (!first)
       throw new Error("there is no git repository here to make a copy of");
-    const digest = createHash("sha256").update(rootMessageId).digest("hex");
+    const digest = createHash("sha256").update(conversation).digest("hex");
     const copy = `${label.slice(0, 31)}-${digest.slice(0, 8)}`;
     const single = first === this.cwd;
     const out = await this.runWorktree(first, [

@@ -2,6 +2,7 @@
 // read code or not. From the top, in the order it is needed:
 //
 //   what it is   who asks, and the change in plain words as its author wrote it
+//   try it       the app runs with the change, on a copy of its database (trial-view.tsx)
 //   the people   who was asked, what each decided and said, and who is here
 //   my agent     one tap has it check the change for me (agent-check-view.tsx)
 //   the code     behind "See the code", kept open for who opened it once (review-code.tsx)
@@ -49,6 +50,7 @@ import { useAsk } from "@/chat/use-ask.ts";
 import { AgentCheck, useAgentCheck } from "./agent-check-view.tsx";
 import { FinishReview } from "./finish-review.tsx";
 import { ReviewCode } from "./review-code.tsx";
+import { TryIt } from "./trial-view.tsx";
 import { useReading } from "./use-reading.ts";
 import type { ReviewState } from "./review-shape.ts";
 
@@ -286,6 +288,11 @@ export function ReviewPage() {
                 <Markdown text={review.summary} testID="review-summary" />
               ) : null}
             </div>
+            {person ? (
+              <div className="max-w-2xl empty:hidden">
+                <TryIt review={review} />
+              </div>
+            ) : null}
             {people.length ? <People people={people} /> : null}
             {person && checker && !closed ? (
               <div className="max-w-2xl">

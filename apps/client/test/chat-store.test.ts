@@ -113,6 +113,7 @@ test("who is who: a person, and an agent by its workspace id or its board handle
     principal: "gateway:user:ada",
     actor: "gateway:user:ada",
     handle: "ada",
+    can: null,
   });
   assert.equal(S.meOf(null), null);
 });
@@ -723,7 +724,7 @@ test("a run is a reply labelled run: its state, its answer across parts, what it
         re: "1",
         replyTo: "2",
         text: "\nthree",
-        labels: { "run.part": "2" },
+        labels: { "run.part": "3" },
       }),
     ),
     posted(
@@ -732,7 +733,7 @@ test("a run is a reply labelled run: its state, its answer across parts, what it
         re: "1",
         replyTo: "2",
         text: "\ntwo",
-        labels: { "run.part": "1" },
+        labels: { "run.part": "2" },
       }),
     ),
   );
@@ -1172,11 +1173,6 @@ test("the channel list: my agents, the channels, other agents' channels apart; w
     ["bob", "cy", "ada/pod"],
     "people first, then my agents, never me or an agent that answers only somebody else",
   );
-  assert.deepEqual(
-    S.mentionable(s, { agents: false }),
-    ["cy"],
-    "on another board: only who has written there",
-  );
   // A channel made here shows before the board lists it, and survives the next listing.
   s = run(
     s,
@@ -1495,14 +1491,22 @@ test("an answer with a part missing is cut short, and loading the thread fills i
       labels: { "run.part": String(n) },
     });
   let s = withRun({ labels: { run: "done" } });
-  s = run(s, posted(part(4, 1)), posted(part(6, 3)));
+  s = run(s, posted(part(4, 2)), posted(part(6, 4)));
   let r = runOf(s, s.messages["2"]);
   assert.deepEqual([r.state, r.partsMissing], ["truncated", true]);
-  s = run(s, posted(part(5, 2)));
+  s = run(s, posted(part(5, 3)));
   r = runOf(s, s.messages["2"]);
   assert.deepEqual(
     [r.state, r.partsMissing, r.text],
-    ["done", false, "working on itp1p2p3"],
+    ["done", false, "working on itp2p3p4"],
+  );
+  // The files it hands over are its last part, with no text.
+  const page = { id: "f1", name: "report.html", type: "text/html", size: 9 };
+  s = run(s, posted({ ...part(7, 5), text: "", attachments: [page] }));
+  r = runOf(s, s.messages["2"]);
+  assert.deepEqual(
+    [r.state, r.text, r.files],
+    ["done", "working on itp2p3p4", [page]],
   );
   // A failed run stays failed whatever its parts.
   s = withRun({ labels: { run: "failed" } });

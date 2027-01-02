@@ -41,6 +41,7 @@ import {
 } from "./support.ts";
 import { createSync } from "./sync.ts";
 import { createSyncRecords } from "./sync-records.ts";
+import { createTeamKnowledge } from "./team-knowledge.ts";
 import { createTables, type ThreadPosition } from "./tables.ts";
 import {
   checkBatch,
@@ -240,6 +241,7 @@ export function createBoardBackend(
     timersChanged,
   });
   const automations = createAutomations({ now, schedules, writes, write });
+  const team = createTeamKnowledge({ tables, people, now });
   const grants = createGrants({ store, now, binding });
   const schemas = createDataSchemas(store, now);
   const queue = createMatchQueue(store, now);
@@ -797,6 +799,7 @@ export function createBoardBackend(
       };
     },
     automations,
+    team,
     /** Sets the alarm to the earliest timer the board holds: what a freshly built object calls. */
     rearm,
     /** Matches the events that landed since watchers were last run: what a freshly built object calls. */

@@ -1,14 +1,17 @@
 // src/chat/board-state.ts -- a board as the app holds it (src/chat/chat-store.ts changes it), as types.
 
 import type {
+  AgentTrial,
   AgentModels,
   ActorInfo,
   Attachment,
   Board,
   BoardThread,
+  Can,
   ChannelInfo,
   Labels,
   Message,
+  Share,
 } from "../api/answers.ts";
 import type { OutboxState } from "./outbox-lifecycle.ts";
 import type { AskCardState, RunCardState } from "./run-card-lifecycle.ts";
@@ -19,6 +22,8 @@ export interface Me {
   principal: string;
   actor: string;
   handle: string;
+  /** What I may do, by channel pattern; null until the board has said. */
+  can: Can | null;
 }
 
 /** An agent's state: where it stands, from the workspace's feed. */
@@ -37,6 +42,8 @@ export interface AgentRow {
   models: AgentModels | null;
   task: string;
   pod: { project?: string } | null;
+  /** The changes its computer can try; null when none. */
+  trial: AgentTrial | null;
   card: {
     name?: string;
     description?: string;
@@ -92,6 +99,10 @@ export interface ChatState {
   channels: Record<string, ChannelInfo>;
   channelsLoaded: boolean;
   actors: Record<string, ActorInfo>;
+  /** The logins of the board's GitHub team; null when it is for everyone here. */
+  people: string[] | null;
+  /** The channels of the board that another company reads. */
+  shares: readonly Share[];
   messages: Record<string, Message>;
   summaries: Record<string, Summary>;
   lists: Record<string, ChannelList>;
@@ -151,6 +162,7 @@ export interface RunView {
   stopping: boolean;
   partsMissing: boolean;
   text: string;
+  files: Attachment[];
   asks: AskView[];
   mine: boolean;
   known: boolean;

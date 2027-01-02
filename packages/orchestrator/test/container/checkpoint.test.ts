@@ -107,7 +107,7 @@ function fakeRunner(answer: (script: string) => string): SshRunner & {
 /** What the checkpoint script prints for `archive`. */
 function sent(archive: Buffer, extra = ""): string {
   const b64 = (archive.toString("base64").match(/.{1,76}/g) ?? []).join("\n");
-  return `${extra}@@HQ-IMAGE@@ localhost/hq/factory-base:5
+  return `${extra}@@HQ-IMAGE@@ localhost/hq/factory-base:6
 @@HQ-HOLDS@@ 3 1 10240 20480 40960
 @@HQ-SHA256@@ ${sha256(archive)} ${archive.length}
 @@HQ-ARCHIVE-BEGIN@@
@@ -125,7 +125,7 @@ function meta(over: Partial<CheckpointMeta> = {}): CheckpointMeta {
     project: SUBJECT.project,
     container: SUBJECT.container,
     repo: SUBJECT.repo,
-    image: "localhost/hq/factory-base:5",
+    image: "localhost/hq/factory-base:6",
     createdAt: "2026-12-18T00:15:00.000Z",
     archive: { sha256: "", bytes: 0 },
     holds: { changed: 3, deleted: 1, changes: 1, clone: 2, database: 3 },
@@ -306,7 +306,7 @@ describe("the host scripts", () => {
     const r = restoreScript({
       subject: SUBJECT,
       id: "alice-hello-20261218t001500z",
-      base: "localhost/hq/factory-base:5",
+      base: "localhost/hq/factory-base:6",
       archive,
     });
     const sum = r.indexOf(`${sha256(archive)} ${archive.length}`);
@@ -459,7 +459,7 @@ describe("taking one: what the host sends", () => {
       c,
     );
     assert.equal(r.archive.equals(archive), true);
-    assert.equal(r.image, "localhost/hq/factory-base:5");
+    assert.equal(r.image, "localhost/hq/factory-base:6");
     assert.deepEqual(r.holds, {
       changed: 3,
       deleted: 1,

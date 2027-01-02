@@ -12,7 +12,7 @@ import http from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { projectRoot, testServer, wsClient } from "./helpers.ts";
-import { call } from "./peers-kit.ts";
+import { call } from "./two-hqs-kit.ts";
 
 const WS = "bodies";
 let srv: Awaited<ReturnType<typeof testServer>>;
@@ -161,10 +161,11 @@ const READERS = {
   "auth/web-sign-in.ts": ENTRY,
   "board/frontends.ts": "FRONTEND_BODY_MAX_BYTES",
   "board/routes.ts": "BOARD_BODY_MAX_BYTES, before each read",
+  "connect/addresses.ts": ENTRY,
   "connect/routes.ts": ENTRY,
   "integrations/routes.ts": `${ENTRY}, and a smaller one for each kind of call`,
-  "peers/routes.ts": "MEMBERSHIP_BODY_MAX_BYTES",
   "push/routes.ts": ENTRY,
+  "shares/routes.ts": "bounded by board/routes.ts, which hands it the request",
   "shared/body.ts": "it is the limit: it reads no further than it allows",
   "tools/routes.ts": ENTRY,
   "tools/sign-in.ts": ENTRY,

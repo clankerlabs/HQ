@@ -1,5 +1,5 @@
-// Who may sign in is any of several organisations, and a board may be tied to a GitHub team
-// (GATEWAY_GITHUB_ORG as a list, GATEWAY_BOARD_TEAMS, src/board/teams.ts). The team is read through the
+// Who may sign in is any of several organisations, and a board may be for one GitHub team
+// (GATEWAY_GITHUB_ORG as a list, src/board/teams.ts). The team is read through the
 // GitHub App and moves with the admission lifecycle (src/auth/admission-lifecycle.ts): one answer per person and
 // team per recheck period, the last answer standing while GitHub cannot be asked, until the ceiling.
 // The fake GitHub (test/helpers.ts) serves organisations, teams and the App's installation token.
@@ -7,7 +7,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { sleep } from "@clankerlabs/common/testing";
 import { fakeGithub, testServer } from "./helpers.ts";
-import { gateProblem, parseBoardTeams } from "../src/shared/gate.ts";
+import { gateProblem } from "../src/shared/gate.ts";
 import * as settings from "../src/server/settings.ts";
 import type { FakeApp } from "./helpers.ts";
 import { appKeys } from "./kit.ts";
@@ -203,7 +203,6 @@ describe("teams and organisations", { concurrency: true }, () => {
       teams,
       github: {
         GATEWAY_GITHUB_ORG: "acme",
-        GATEWAY_BOARD_TEAMS: "platform=acme/platform",
       },
     });
     try {
@@ -212,7 +211,12 @@ describe("teams and organisations", { concurrency: true }, () => {
       const hubot = await tokenOf(url, "hubot");
       const mona = await tokenOf(url, "mona");
       assert.equal(
-        (await call(url, octo, "POST", "/b", { name: "platform" })).status,
+        (
+          await call(url, octo, "POST", "/b", {
+            name: "platform",
+            team: "acme/platform",
+          })
+        ).status,
         201,
         "a member makes the board",
       );
@@ -318,30 +322,64 @@ describe("teams and organisations", { concurrency: true }, () => {
     }
   });
 
-  test("a board of two teams is for the members of either", async () => {
-    const teams = { "acme/platform": ["octo"], "beta/ops": ["hubot"] };
+  test("whoever makes a board picks one of their teams, lists its people, and is the only one who changes it", async () => {
+    const teams = {
+      "acme/platform": ["octo", "hubot"],
+      "acme/design": ["octo"],
+      "acme/sales": ["mona"],
+    };
     const g = await gateway({
-      orgs: { acme: ["octo", "hubot", "mona"], beta: ["hubot"] },
+      orgs: { acme: ["octo", "hubot", "mona"] },
       teams,
-      github: {
-        GATEWAY_GITHUB_ORG: "acme",
-        GATEWAY_BOARD_TEAMS: "shared=acme/platform, shared=beta/ops",
-      },
+      github: { GATEWAY_GITHUB_ORG: "acme" },
     });
     try {
       const { url } = g.s;
       const octo = await tokenOf(url, "octo");
       const hubot = await tokenOf(url, "hubot");
       const mona = await tokenOf(url, "mona");
-      assert.equal(
-        (await call(url, octo, "POST", "/b", { name: "shared" })).status,
-        201,
+      assert.deepEqual((await call(url, octo, "GET", "/auth/teams")).data, {
+        teams: [
+          { key: "acme/platform", name: "platform" },
+          { key: "acme/design", name: "design" },
+        ],
+      });
+      const make = (token: string, team: unknown) =>
+        call(url, token, "POST", "/b", { name: "space", team });
+      assert.equal((await make(octo, "acme/sales")).status, 403, "not theirs");
+      assert.equal((await make(octo, "other/team")).status, 400);
+      assert.equal((await make(octo, "not a team")).status, 400);
+      const made = await make(octo, "acme/platform");
+      assert.equal(made.status, 201);
+      assert.equal(made.data.board.team, "acme/platform");
+      assert.deepEqual(
+        (await call(url, hubot, "GET", "/b/space/x/people")).data,
+        { people: ["octo", "hubot"] },
       );
-      assert.equal((await call(url, octo, "GET", "/b/shared/me")).status, 200);
-      assert.equal((await call(url, hubot, "GET", "/b/shared/me")).status, 200);
-      const out = await call(url, mona, "GET", "/b/shared/me");
-      assert.equal(out.status, 403);
-      assert.match(out.data.error.message, /acme\/platform or beta\/ops/);
+      assert.equal(
+        (await call(url, mona, "GET", "/b/space/x/people")).status,
+        403,
+      );
+
+      const change = (token: string, team: string | null) =>
+        call(url, token, "POST", "/b/space/x/team", { team });
+      assert.equal((await change(hubot, null)).status, 403, "not its maker");
+      const agent = (
+        await call(url, octo, "POST", "/auth/agent-token", { agent: "pod" })
+      ).data.token;
+      assert.equal((await change(agent, null)).status, 403, "an agent never");
+      assert.equal((await change(octo, "acme/sales")).status, 403);
+      // The team is gone from GitHub: its maker names another.
+      delete (teams as Record<string, string[]>)["acme/platform"];
+      assert.equal((await change(octo, "acme/design")).status, 200);
+      assert.equal((await call(url, octo, "GET", "/b/space/me")).status, 200);
+      assert.equal((await call(url, hubot, "GET", "/b/space/me")).status, 403);
+      assert.equal((await change(octo, null)).status, 200);
+      assert.equal((await call(url, mona, "GET", "/b/space/me")).status, 200);
+      assert.deepEqual(
+        (await call(url, mona, "GET", "/b/space/x/people")).data,
+        { people: null },
+      );
     } finally {
       await g.stop();
     }
@@ -352,10 +390,9 @@ describe("teams and organisations", { concurrency: true }, () => {
     const g = await gateway({
       orgs: { acme: ["octo", "hubot", "mona"] },
       teams,
-      // The user list asks GitHub nothing, so the outage reaches the team read alone.
       github: {
         GATEWAY_GITHUB_USERS: "octo,mona",
-        GATEWAY_BOARD_TEAMS: "platform=acme/platform",
+        GATEWAY_GITHUB_ORG: "acme",
       },
       tunables: { GATEWAY_ACCESS_UNKNOWN_MS: "3000" },
     });
@@ -364,7 +401,12 @@ describe("teams and organisations", { concurrency: true }, () => {
       const octo = await tokenOf(url, "octo");
       const mona = await tokenOf(url, "mona");
       assert.equal(
-        (await call(url, octo, "POST", "/b", { name: "platform" })).status,
+        (
+          await call(url, octo, "POST", "/b", {
+            name: "platform",
+            team: "acme/platform",
+          })
+        ).status,
         201,
       );
       assert.equal(
@@ -410,21 +452,18 @@ describe("teams and organisations", { concurrency: true }, () => {
         403,
         "unreachable for too long is not an answer",
       );
-      assert.equal(closed.data.error.code, "not_in_team");
-      assert.match(closed.data.error.message, /not in it/);
-      assert.equal(
-        (await call(url, octo, "GET", "/auth/whoami")).status,
-        200,
-        "the person is still signed in: the team closes the board only",
-      );
+      // The organisation that owns the team is a gate here too, and it is asked first.
+      assert.equal(closed.data.error.code, "no_repo_access");
 
-      // GitHub is back: let in again at the next recheck, with no new sign-in.
+      // GitHub is back: the organisation is asked at the next recheck and the team at its own, with no new sign-in.
       g.APP.outage = false;
-      await sleep(10_500);
-      assert.equal(
-        (await call(url, octo, "GET", "/b/platform/me")).status,
-        200,
-      );
+      const reasons: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        await sleep(10_500);
+        const r = await call(url, octo, "GET", "/b/platform/me");
+        reasons.push(r.status === 200 ? "open" : r.data.error.code);
+      }
+      assert.deepEqual(reasons, ["not_in_team", "open"]);
     } finally {
       await g.stop();
     }
@@ -432,10 +471,12 @@ describe("teams and organisations", { concurrency: true }, () => {
 
   test("an App without the permission is named, and is never read as 'not a member'", async () => {
     const teams = { "acme/platform": ["octo"] };
-    const github = {
-      GATEWAY_GITHUB_ORG: "acme",
-      GATEWAY_BOARD_TEAMS: "platform=acme/platform",
-    };
+    const github = { GATEWAY_GITHUB_ORG: "acme" };
+    const ask = (url: string, token: string) =>
+      call(url, token, "POST", "/b", {
+        name: "platform",
+        team: "acme/platform",
+      });
     const orgs = { acme: ["octo", "mona"] };
 
     // The installation does not hold "Members": GitHub refuses the token for that permission (422).
@@ -447,11 +488,7 @@ describe("teams and organisations", { concurrency: true }, () => {
     });
     try {
       const octo = await tokenOf(g.s.url, "octo");
-      assert.equal(
-        (await call(g.s.url, octo, "POST", "/b", { name: "platform" })).status,
-        503,
-      );
-      const r = await call(g.s.url, octo, "GET", "/b/platform/me");
+      const r = await ask(g.s.url, octo);
       assert.equal(
         r.status,
         503,
@@ -479,7 +516,7 @@ describe("teams and organisations", { concurrency: true }, () => {
     g = await gateway({ orgs, teams, github, app: { teamForbidden: true } });
     try {
       const octo = await tokenOf(g.s.url, "octo");
-      const r = await call(g.s.url, octo, "GET", "/b/platform/me");
+      const r = await ask(g.s.url, octo);
       assert.equal(r.status, 503);
       assert.match(r.data.error.message, /"Members: read"/);
       assert.equal(r.data.error.code, "team_unavailable");
@@ -487,11 +524,11 @@ describe("teams and organisations", { concurrency: true }, () => {
       await g.stop();
     }
 
-    // GitHub answers 404 for a team the App cannot see (a typo in the setting, or no permission): the team itself is asked for, so a 404 on it is not "not a member".
+    // GitHub answers 404 for a team the App cannot see (a typo, or no permission): the team itself is asked for, so a 404 on it is not "not a member".
     g = await gateway({ orgs, teams: {}, github, app: {} });
     try {
       const octo = await tokenOf(g.s.url, "octo");
-      const r = await call(g.s.url, octo, "GET", "/b/platform/me");
+      const r = await ask(g.s.url, octo);
       assert.equal(r.status, 503);
       assert.equal(r.data.error.code, "team_unavailable");
       assert.match(r.data.error.message, /acme\/platform/);
@@ -505,7 +542,7 @@ describe("teams and organisations", { concurrency: true }, () => {
     g = await gateway({ orgs, teams, github, app: { orgInstallations: {} } });
     try {
       const octo = await tokenOf(g.s.url, "octo");
-      const r = await call(g.s.url, octo, "GET", "/b/platform/me");
+      const r = await ask(g.s.url, octo);
       assert.equal(r.status, 503);
       assert.match(r.data.error.message, /not installed on acme/);
       assert.match(r.data.error.message, /"Members: read"/);
@@ -515,90 +552,13 @@ describe("teams and organisations", { concurrency: true }, () => {
   });
 });
 
-test("the two settings are checked before the server starts: every entry is named, none is dropped", () => {
-  const problem = (
-    github:
-      | { GATEWAY_GITHUB_ORG: string; GATEWAY_GITHUB_APP_ID: string }
-      | { GATEWAY_BOARD_TEAMS: string },
-    auth?: string,
-  ) => settings.admissionProblem({ github, auth });
-  const base = { GATEWAY_GITHUB_ORG: "acme", GATEWAY_GITHUB_APP_ID: "1" };
-  assert.equal(
-    problem({
-      ...base,
-      GATEWAY_GITHUB_ORG: "acme, beta",
-      GATEWAY_BOARD_TEAMS: "platform=acme/platform,ops=beta/Ops-Team",
-    }),
-    null,
-  );
+test("the organisations are checked before the server starts: every entry that is none is named", () => {
+  const problem = (GATEWAY_GITHUB_ORG: string) =>
+    settings.admissionProblem({ github: { GATEWAY_GITHUB_ORG } });
+  assert.equal(problem("acme, beta"), null);
   assert.match(
-    problem({ ...base, GATEWAY_GITHUB_ORG: "acme, not an org" })!,
+    problem("acme, not an org")!,
     /GATEWAY_GITHUB_ORG entry "not an org"/,
   );
-  assert.match(
-    problem({ ...base, GATEWAY_BOARD_TEAMS: "platform" })!,
-    /GATEWAY_BOARD_TEAMS entry "platform" is not board=org\/team-slug/,
-  );
-  assert.match(
-    problem({ ...base, GATEWAY_BOARD_TEAMS: "Platform=acme/platform" })!,
-    /"Platform" is not a board name/,
-  );
-  assert.match(
-    problem({ ...base, GATEWAY_BOARD_TEAMS: "platform=acme/Not A Slug" })!,
-    /is not a GitHub team slug/,
-  );
-  assert.match(
-    problem({ ...base, GATEWAY_BOARD_TEAMS: "platform=bad org/platform" })!,
-    /"bad org" is not a GitHub organisation/,
-  );
-  assert.match(
-    problem({ ...base, GATEWAY_BOARD_TEAMS: "ok=acme/team, nope" })!,
-    /entry "nope"/,
-    "one bad entry beside a good one is still an error",
-  );
-  assert.match(
-    problem({
-      GATEWAY_GITHUB_ORG: "acme",
-      GATEWAY_BOARD_TEAMS: "platform=acme/platform",
-    })!,
-    /needs a GitHub App.*Members: read/,
-  );
-  assert.match(
-    problem({
-      GATEWAY_BOARD_TEAMS: "platform=acme/platform",
-      GATEWAY_GITHUB_APP_ID: "1",
-    })!,
-    /no admission gate is set/,
-    "a team does not sign anybody in by itself",
-  );
-  assert.match(
-    problem({ GATEWAY_BOARD_TEAMS: "platform=acme/platform" }, "open")!,
-    /needs GitHub sign-in/,
-  );
-  assert.equal(
-    settings.authMode({
-      github: { GATEWAY_BOARD_TEAMS: "platform=acme/platform" },
-    }),
-    "github",
-    "naming a team turns sign-in on, never leaves the board open",
-  );
-
-  const { boards, problems } = parseBoardTeams(
-    "a=acme/x, a=ACME/X, a=beta/y, b=acme/z",
-  );
-  assert.deepEqual(problems, []);
-  assert.deepEqual(
-    boards.get("a")!.map((t) => t.key),
-    ["acme/x", "beta/y"],
-    "a repeated pair is one, and a board may name several teams",
-  );
-  assert.deepEqual(
-    boards.get("b")!.map((t) => t.key),
-    ["acme/z"],
-  );
   assert.equal(gateProblem({ GATEWAY_GITHUB_USERS: "octocat" }), null);
-  assert.ok(
-    settings.GITHUB_SETTINGS.includes("GATEWAY_BOARD_TEAMS"),
-    "the server hands the setting to its worker",
-  );
 });

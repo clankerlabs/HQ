@@ -59,12 +59,7 @@ state:
 # credentials from. One gateway for the whole team.
 gateway:
   host: api.example.dev
-  imageTag: "v5.3.1"
+  imageTag: "v6.0.2"
   appFrom: {}
   # An extra gate: only active members of this organisation sign in.
   githubOrg: acme
-  # The fleet's own board belongs to everyone the gateway admits. This board
-  # is for one GitHub team: nobody outside `acme/backend` sees it or opens it.
-  # The GitHub App needs the organisation permission "Members: read".
-  boardTeams:
-    backend: acme/backend

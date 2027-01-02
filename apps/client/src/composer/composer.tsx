@@ -192,8 +192,7 @@ export function Composer({
   onSent,
   onAgent,
 }: Props) {
-  const { actions, me, board, agentsHere, state, compose, setCompose } =
-    useChat();
+  const { actions, me, board, state, compose, setCompose } = useChat();
   const { navigate, api, ensureSession } = useApp();
   const coarse = useMedia("(pointer: coarse)");
   const narrow = useNarrow();
@@ -255,11 +254,14 @@ export function Composer({
   // voice note (which keeps its transcript) stays on every screen.
   const dictateOk = canDictate() && !coarse && !narrow;
   const ready = pending.filter((p) => p.status === "ready");
-  const members: string[] = store.mentionable(state, { agents: agentsHere });
+  // No agent writes where another company reads, so none is offered there.
+  const shared = store.sharedWith(state, channel);
+  const members: string[] = store
+    .mentionable(state)
+    .filter((id) => !shared || !store.isAgent(id));
   // My own agent's channel: what is written here is addressed to it, and it takes commands.
   const owner = store.channelAgent(channel);
   const myAgent =
-    agentsHere &&
     owner &&
     store.ownerOf(owner).toLowerCase() === String(me || "").toLowerCase()
       ? owner

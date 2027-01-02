@@ -456,6 +456,23 @@ export const RUNS = {
 };
 
 // What my own agent does again and again (src/connectors/automation.ts), and the page of everything that starts by itself.
+export const ADDRESS = {
+  needs: (agent: string, host: string) => `${agent} wants to reach ${host}`,
+  means:
+    "For one hour your agents can use this site, and send it what they can read, your code included.",
+  allow: "Allow for an hour",
+  deny: "Don’t allow",
+  without: "Go on without it",
+  managers: (host: string) =>
+    `The people who run your HQ decide which sites agents reach. Ask them to add ${host}.`,
+  until: (host: string, time: string) => `${host} is allowed until ${time}`,
+  title: "Sites you allowed",
+  stop: "Stop now",
+  goOnMessage: (host: string) =>
+    `You can reach ${host} for an hour. Please go on.`,
+  goWithoutMessage: (host: string) => `Please go on without ${host}.`,
+};
+
 export const AUTOMATION = {
   turnOn: "Turn on",
   isOn: "On",

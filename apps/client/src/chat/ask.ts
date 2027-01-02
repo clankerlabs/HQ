@@ -47,6 +47,14 @@ export const threadDraft = (
 ): string =>
   `About ${owner ? `${owner}’s` : "the"} conversation ${said(title)} (thread ${root} on the board):\n\n`;
 
+/** "Give to my agent" on a task in a channel shared with another `company`: what my agent is told, in its own channel. */
+export const ticketDraft = (
+  root: string,
+  title: string,
+  company: string,
+): string =>
+  `${company} asks for this: ${said(title)} (thread ${root} on the board). Please work on it and tell me here what you did. I answer them and finish the task myself.`;
+
 /** What a draft reads of a repository or a run that is amiss (the line `attentionLine` made). */
 export interface AttentionRow {
   readonly kind: string;

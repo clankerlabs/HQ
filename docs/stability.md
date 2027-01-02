@@ -71,7 +71,6 @@ a GitHub App key that belongs to no App. Where the record does not say which, th
 |                         | host admission (`pods`) and the bounded fleet sync         | run live                                                                    |
 |                         | `pod.isolated`                                             | covered by tests, **experimental**                                          |
 | Several hosts           | `hosts`, `place` and `gateway.remote`                      | covered by tests, **experimental**                                          |
-| Gateways and peers      | `gateway.identity`, `gateway.peers`, `gateway.boardPeers`  | covered by tests, **experimental**                                          |
 | The gateway             | on a host, behind the host's proxy, brokering git tokens   | run live                                                                    |
 |                         | sign-in, boards, `gateway.app.serve: host`                 | covered by tests; the services start and answer over https in the rehearsal |
 | Repository environments | `cloudflare`, `hetzner` and `neon` stages                  | run live                                                                    |
@@ -93,7 +92,6 @@ has, and they may change or be removed in any minor release. The list is:
 
 - several hosts in one fleet, the `hosts` key and `place`;
 - `gateway.remote`;
-- `gateway.identity`, `gateway.peers` and `gateway.boardPeers` (gateways that talk to each other);
 - `pod.isolated`;
 - the S3 state backend (`state.backend: s3`, with or without `oidc`), and the
   `aws-secrets-manager` secrets provider;
@@ -135,6 +133,9 @@ An experimental feature has no such period. When it changes or goes, the changel
 A change to what this page calls stable is made only in a new major version, is refused with the new name in its
 message (no alias is kept), and is listed here with the steps in [UPGRADING.md](../UPGRADING.md).
 
+- **6.0.2, the host spec.** `gateway.boardTeams`, `gateway.identity`, `gateway.peers` and `gateway.boardPeers` are gone and
+  refused. The person who makes a space chooses its team in the app, and a channel is shared with another HQ by a link.
+  The base image's float is `factory-base:6`.
 - **5.0.0, the host spec and the toolkit.** A host names the registry its images come from (`image.namespace`, with
   `image.signedBy`): the default that borrowed this repository's is gone. The files of the replicator and of the static-site
   toolkit end in `.ts`, and a static-site contract with an unknown key is refused. The base image's float is `factory-base:5`, and the

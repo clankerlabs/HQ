@@ -17,7 +17,7 @@ import { messageOf } from "@clankerlabs/common/core/values";
 import type { Settings } from "../shared/env.ts";
 import { base64url, concat, unbase64, utf8 } from "../shared/encoding.ts";
 import { isRepo } from "../shared/gate.ts";
-import { at, readJson, string } from "../shared/json.ts";
+import { at, list, readJson, string } from "../shared/json.ts";
 
 type Permissions = Readonly<Record<string, "read" | "write">>;
 
@@ -174,6 +174,8 @@ type OrgToken =
   | { missing: "installation" | "permission"; detail: string };
 
 const RENEW_BEFORE_MS = 5 * 60_000;
+/** How many people of a team GitHub lists at once. */
+const TEAM_PAGE = 100;
 const live = (kept: KeptToken | undefined): string | null =>
   kept && kept.expiresAt - Date.now() > RENEW_BEFORE_MS ? kept.token : null;
 
@@ -626,7 +628,65 @@ function createApp(appId: string, pem: string, api: string) {
     };
   }
 
-  return { token, access, login, orgMember, teamMember };
+  /** The teams of an organisation `login` is in. None when the App cannot read them: there is nothing to choose from then. */
+  async function teamsOf(
+    org: string,
+    login: string,
+  ): Promise<{ key: string; name: string }[]> {
+    const token = await orgToken(org);
+    if ("missing" in token) return [];
+    const response = await call("/graphql", token.token, {
+      query:
+        "query($org:String!,$login:String!){organization(login:$org){teams(first:100,userLogins:[$login],orderBy:{field:NAME,direction:ASC}){nodes{slug name}}}}",
+      variables: { org, login },
+    });
+    if (!response.ok)
+      throw new AppError(
+        502,
+        `GitHub answered ${response.status} listing the teams of ${org}`,
+      );
+    const nodes = at(
+      await json(response),
+      "data",
+      "organization",
+      "teams",
+      "nodes",
+    );
+    return list(nodes).map((team) => ({
+      key: `${org}/${string(at(team, "slug"))}`,
+      name: string(at(team, "name")),
+    }));
+  }
+
+  /** The logins in a team, or null when GitHub does not say. */
+  async function teamPeople(
+    org: string,
+    slug: string,
+  ): Promise<string[] | null> {
+    const token = await orgToken(org);
+    if ("missing" in token) return null;
+    const people: string[] = [];
+    for (let page = 1; ; page += 1) {
+      const response = await call(
+        `/orgs/${encodeURIComponent(org)}/teams/${encodeURIComponent(slug)}/members?per_page=${TEAM_PAGE}&page=${page}`,
+        token.token,
+      );
+      if (!response.ok) return null;
+      const members = list(await readJson(response));
+      people.push(...members.map((m) => string(at(m, "login"))));
+      if (members.length < TEAM_PAGE) return people;
+    }
+  }
+
+  return {
+    token,
+    access,
+    login,
+    orgMember,
+    teamMember,
+    teamsOf,
+    teamPeople,
+  };
 }
 
 // Does `login` hold write access to the gate repositories: at least one

@@ -10,6 +10,7 @@
 // never sees a credential.
 import { authStore } from "../auth/client.ts";
 import { AuthError } from "../auth/errors.ts";
+import { githubApp } from "../auth/github-app.ts";
 import { authenticate } from "../auth/principal.ts";
 import { githubSettings, publicOrigin } from "../auth/settings.ts";
 import type { Env } from "../shared/env.ts";
@@ -32,6 +33,7 @@ import {
 } from "./call.ts";
 import {
   type BoardCaller,
+  CAN_HEADER,
   profileOf,
   splitAgent,
   type TokenReference,
@@ -42,9 +44,17 @@ import {
   frontendToken,
   personSessions,
 } from "./frontends.ts";
-import { guestAccessFor } from "./guests.ts";
-import { teamRefusal } from "./teams.ts";
+import { guestAccess } from "./guests.ts";
+import {
+  outsideTeam,
+  teamOfBoard,
+  teamOfKey,
+  teamRefusal,
+  type Team,
+} from "./teams.ts";
 import { visibleBoards } from "./visible.ts";
+import { acceptShare, remoteBoard } from "../shares/remote.ts";
+import { boardShares, sharedChannels } from "../shares/routes.ts";
 
 const BOARD_PATH = new RegExp(`^/b/(${BOARD_NAME_PATTERN})(/.*)?$`);
 
@@ -59,7 +69,7 @@ export interface Caller extends BoardCaller {
  * Who is calling, or null for nobody. With GitHub sign-in the token decides. In open mode (a local server, the tests) there
  * are no tokens: the bearer value IS the name, as the rest of an open server takes the agent a request names.
  */
-export async function callerOf(
+async function callerOf(
   env: Env,
   request: Request,
   url: URL,
@@ -88,7 +98,6 @@ export async function callerOf(
       github_id: principal.github_id,
       ...(principal.token_id ? { token_id: principal.token_id } : {}),
       ...(principal.guest ? { guest: true } : {}),
-      ...(principal.via ? { via: principal.via } : {}),
     };
   }
   const named = splitAgent(bearer(request) ?? "");
@@ -185,7 +194,7 @@ export async function boardRoutes(
   });
 }
 
-/** `GET /b` lists the boards the caller may use, `POST /b {name}` makes one. */
+/** `GET /b` lists the boards the caller may use, `POST /b {name}` makes one, `POST /b {link}` adds a channel of another company's HQ. */
 async function theBoards(
   env: Env,
   request: Request,
@@ -202,7 +211,7 @@ async function theBoards(
     throw new Refused(
       405,
       "method_not_allowed",
-      "GET lists the boards, POST {name} makes one",
+      "GET lists the boards, POST {name} makes one, POST {link} adds another company's channel",
     );
   if (!caller)
     throw new Refused(
@@ -212,7 +221,7 @@ async function theBoards(
     );
   // A guest lists the boards they are a guest of and makes none (`authenticate` has decided it; asked again here so that
   // this file never serves a guest on a decision it did not read).
-  if (caller.guest) await guestVia(env, caller.login, request.method, "/b");
+  if (caller.guest) assertGuest(env, caller.login, request.method, "/b");
   const origin = publicOrigin(env, url);
   if (request.method === "GET")
     return json({ boards: await visibleBoards(env, caller, origin) });
@@ -220,14 +229,24 @@ async function theBoards(
   // Only a person makes a board: its creator is who may manage it.
   if (caller.label)
     throw personOnly("a board is made by a person, not by an agent's token");
-  const name = string((await readObject(await bounded(request))).name);
-  // A board tied to a team is made by someone in it, so nobody outside can take its name.
-  const closed = await teamRefusal(env, name, caller.login);
-  if (closed) return closed;
+  const body = await readObject(await bounded(request));
+  const link = string(body.link);
+  const name = string(body.name);
+  // A team's board is made by someone in the team.
+  const team = teamAsked(env, body.team);
+  const outside =
+    team &&
+    (await outsideTeam(env, name || "this channel", team, caller.login));
+  if (outside) return outside;
+  if (link)
+    return acceptShare(env, caller, origin, { link, team: team?.key ?? null });
+  const taken = await teamRefusal(env, name, caller.login);
+  if (taken) return taken;
   const made = await registryOf(env).create(
     name,
     caller.login.toLowerCase(),
     origin,
+    team?.key ?? null,
   );
   if (!("refused" in made)) return json(made, made.created ? 201 : 200);
   if (made.refused === "board_unfinished")
@@ -236,6 +255,12 @@ async function theBoards(
       made.refused,
       "the board is registered but its access is not set up yet; ask again",
     );
+  if (made.refused === "name_taken")
+    throw new Refused(
+      409,
+      made.refused,
+      "a channel of another company has that name here: choose another one",
+    );
   throw new Refused(
     400,
     made.refused,
@@ -243,16 +268,62 @@ async function theBoards(
   );
 }
 
-/** The peer a guest is let in by, if one is; throws the refusal of a guest who is not let in. */
-async function guestVia(
+/** The team a person asks a board to be for: null for everyone here. */
+function teamAsked(env: Env, asked: unknown): Team | null {
+  if (asked === undefined || asked === null) return null;
+  const team = teamOfKey(string(asked));
+  if (!team || !githubSettings(env).orgs.includes(team.org))
+    throw new Refused(
+      400,
+      "invalid_team",
+      "team is `org/team-slug`, in an organisation that admits people to this gateway",
+    );
+  return team;
+}
+
+/** `POST /b/<board>/x/team {team}`: the person who made a board says who it is for, a team they are in or everyone here. */
+async function changeTeam(
+  env: Env,
+  request: Request,
+  caller: Caller | null,
+  board: string,
+): Promise<Response> {
+  if (!caller || caller.label || caller.frontend || caller.guest)
+    throw personOnly("who a board is for is a person's choice");
+  const team = teamAsked(env, (await readObject(await bounded(request))).team);
+  const outside = team && (await outsideTeam(env, board, team, caller.login));
+  if (outside) return outside;
+  const changed = await registryOf(env).setTeam(
+    board,
+    caller.login.toLowerCase(),
+    team?.key ?? null,
+  );
+  if (!changed)
+    throw new Refused(
+      403,
+      "not_maker",
+      "only the person who made a board says who it is for",
+    );
+  return json({ team: team?.key ?? null });
+}
+
+/** `GET /b/<board>/x/people`: the people of the board's team; null when it is for everyone, or GitHub does not say. */
+async function peopleOfTeam(env: Env, board: string): Promise<Response> {
+  const team = await teamOfBoard(env, board);
+  const people =
+    team && (await githubApp(env)?.teamPeople(team.org, team.slug));
+  return json({ people: people ?? null });
+}
+
+/** Throws the refusal of a guest who is not let in. */
+function assertGuest(
   env: Env,
   login: string,
   method: string,
   path: string,
-): Promise<Pick<Caller, "via">> {
-  const access = await guestAccessFor(env, login, method, path);
+): void {
+  const access = guestAccess(env, login, method, path);
   if (!access.ok) throw new AuthError(403, access.code, access.detail);
-  return access.via ? { via: access.via } : {};
 }
 
 /** `POST /x/frontends/session`: a frontend's own server trading its ticket for a session. It carries no token and reads nothing of the board. */
@@ -284,31 +355,52 @@ async function oneBoard(
       "a frontend's token is for its own board",
     );
 
+  // Before the team's rule: a team that is gone from GitHub closes its board to the one who can name another, too.
+  if (rest === "/x/team" && request.method === "POST")
+    return changeTeam(env, request, caller, board);
+
   // A guest reaches the boards they were invited to (the operator's list, read now) and no team rule applies to them: the
   // invitation is the admission. Everyone else: a board tied to a GitHub team is for the people in it, decided here once,
   // before anything of the board is reached.
   if (caller?.guest) {
-    // The decision just read, not the one the token's check made: a peer's person on this board or the setting's own.
-    const { login, label, guest } = caller;
-    caller = {
-      login,
-      label,
-      guest,
-      ...(await guestVia(env, login, request.method, url.pathname)),
-    };
+    assertGuest(env, caller.login, request.method, url.pathname);
   } else if (caller || !opensFrontendSession(request, rest)) {
     const closed = await teamRefusal(env, board, caller?.login ?? null);
     if (closed) return closed;
   }
 
+  if (
+    rest === "/x/people" &&
+    request.method === "GET" &&
+    caller &&
+    !caller.guest
+  )
+    return peopleOfTeam(env, board);
+
+  const remote = await registryOf(env).remoteOf(board);
+  if (remote)
+    return remoteBoard(env, request, url, { caller, board, remote, rest });
+
   if (caller?.label) {
     request = await bounded(request);
     await assertAgentMay(request, rest);
+    caller = { ...caller, ...(await agentCeiling(env, request, board)) };
   }
+
+  const shares = /^\/x\/shares(?:\/([^/]+))?$/.exec(rest);
+  if (shares)
+    return boardShares(env, await bounded(request), publicOrigin(env, url), {
+      caller,
+      board,
+      id: shares[1] ?? null,
+    });
 
   const automation = /^\/x\/automations(?:\/([^/]+))?$/.exec(rest);
   if (automation)
     return automations(env, request, caller, board, automation[1] ?? null);
+
+  if (rest === "/x/team-knowledge")
+    return teamKnowledge(env, request, caller, url, board);
 
   // The frontends of a board are this server's own routes, not the board's.
   const person =
@@ -351,6 +443,26 @@ async function oneBoard(
   // No caller is not refused here: discovery, the API description and a few more of the protocol's routes take none, and
   // the board itself answers 401 for the rest.
   return forwardToBoard(env, request, url, caller, board);
+}
+
+/**
+ * An agent writes nothing in a channel another company reads: it knows code they must not learn of. One that has narrowed
+ * itself is refused to write on such a board, since the protocol takes one ceiling.
+ */
+async function agentCeiling(
+  env: Env,
+  request: Request,
+  board: string,
+): Promise<Pick<Caller, "readsOnly">> {
+  if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return {};
+  const readsOnly = await sharedChannels(env, board);
+  if (readsOnly.length && request.headers.has(CAN_HEADER))
+    throw new Refused(
+      403,
+      "shared_board",
+      "a channel of this board is shared with another company, and a narrowed token writes on no such board",
+    );
+  return { readsOnly };
 }
 
 /**
@@ -400,6 +512,27 @@ async function automations(
     request.method,
     id,
     body,
+  );
+}
+
+/** `GET /b/<board>/x/team-knowledge[?text=]`: what the team knows, for the agents of its own people (src/board/team-knowledge.ts). */
+async function teamKnowledge(
+  env: Env,
+  request: Request,
+  caller: Caller | null,
+  url: URL,
+  board: string,
+): Promise<Response> {
+  if (!caller) throw signedOut();
+  if (caller.frontend || caller.via || caller.guest)
+    throw new Refused(403, "members_only", "this is for the team's own people");
+  if (request.method !== "GET")
+    throw new Refused(405, "method_not_allowed", "GET");
+  if (!(await registryOf(env).has(board)))
+    throw new Refused(404, "no_board", `there is no board named ${board} here`);
+  return env.BOARD.getByName(board).team(
+    caller.login,
+    url.searchParams.get("text"),
   );
 }
 

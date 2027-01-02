@@ -13,7 +13,9 @@
 // Plain TypeScript, injected `api`s (roster.test.ts).
 
 import { messageOf, statusOf } from "./failure.ts";
+import { readsOnly } from "../chat/access.ts";
 import * as store from "../chat/chat-store.ts";
+import { HOME as COPY } from "../copy/index.ts";
 import { firstLine } from "../chat/chat-view.ts";
 import {
   boardItems,
@@ -29,6 +31,9 @@ import type {
   Board,
   BoardEvent,
   BoardThread,
+  Can,
+  ChannelInfo,
+  Share,
   WhoAmI,
   WorkspaceState,
 } from "./answers.ts";
@@ -41,7 +46,7 @@ interface BoardMe {
   principal: string;
   handle: string;
   name?: string;
-  can?: unknown;
+  can?: Can;
 }
 
 /** The reads a gateway's api answers to the roster (src/api/api.ts, over that gateway's own `scopedFetch`). */
@@ -60,6 +65,8 @@ export interface RosterApi {
     query: { last: number; label: string },
   ): Promise<{ events?: readonly BoardEvent[] } | null | undefined>;
   actors(board: string): Promise<{ actors?: readonly ActorInfo[] }>;
+  channels(board: string): Promise<{ channels?: ChannelInfo[] }>;
+  shares(board: string): Promise<{ shares: readonly Share[] }>;
   reviews(
     workspace: string,
     query: { needs: "me" },
@@ -126,7 +133,7 @@ const rowKey = (gateway: string, board: string): string =>
 async function peekBoard({
   gateway,
   api,
-  board,
+  board: listed,
   login,
   agents,
   reviews,
@@ -135,33 +142,48 @@ async function peekBoard({
 }: {
   gateway: Gateway;
   api: RosterApi;
-  board: string;
+  board: Board;
   login: string | null;
   agents: NonNullable<WorkspaceState["agents"]>;
   reviews: readonly WaitingReview[];
   marks: Marks | null;
   now: number;
 }): Promise<RosterItem[]> {
+  const board = listed.name;
   const start: store.Action[] = [
     { type: "me", me: store.meOf(login) },
+    { type: "boards", list: [listed] },
     { type: "board", name: board },
     { type: "agents", list: agents },
     {
       type: "seen",
-      seen: marks ? marks.seen : null,
+      // On a board I never opened, everything in a channel I only read is new to me.
+      seen: marks ? marks.seen : {},
       since: marks ? marks.since : null,
       threads: marks ? marks.threads : {},
     },
   ];
   let s = start.reduce(store.reduce, store.initial(null));
-  const [who, mentions, asks, actors] = await Promise.allSettled([
+  const [who, mentions, asks, actors, shares] = await Promise.allSettled([
     api.boardMe(board),
     api.threads(board, { mentions: "me", limit: 30 }),
     api.boardEvents(board, { last: 100, label: "ask" }),
     api.actors(board),
+    listed.from ? { shares: [] } : api.shares(board),
   ]);
   if (who.status === "fulfilled")
     s = store.reduce(s, { type: "me", me: store.meOf(login, who.value) });
+  if (shares.status === "fulfilled")
+    s = store.reduce(s, { type: "shares", shares: shares.value.shares });
+  // Only the news of a channel needs the channels.
+  if (
+    who.status === "fulfilled" &&
+    (readsOnly(who.value.can ?? null) || listed.from || s.shares.length)
+  )
+    s = store.reduce(s, {
+      type: "channels",
+      list: (await api.channels(board)).channels,
+    });
   if (actors.status === "fulfilled")
     s = store.reduce(s, { type: "actors", list: actors.value.actors || [] });
   if (asks.status === "fulfilled")
@@ -195,9 +217,11 @@ async function peekBoard({
       path: itemPath(board, i),
       title: who ? store.nameOf(s, who) : where,
       detail:
-        i.kind === "mention" && i.text
-          ? `${firstLine(i.text)} · ${where}`
-          : where,
+        i.kind === "news"
+          ? COPY.news(i.posts)
+          : i.kind === "mention" && i.text
+            ? `${firstLine(i.text)} · ${where}`
+            : where,
     };
   });
 }
@@ -251,9 +275,9 @@ async function readGateway({
   const login: string | null = (who && (who.login || who.agent)) || null;
   try {
     const listed = await api.boards();
-    const boards = ((listed && listed.boards) || [])
-      .map((b) => ({ name: b.name }))
-      .sort((x, y) => x.name.localeCompare(y.name));
+    const boards = [...((listed && listed.boards) || [])].sort((x, y) =>
+      x.name.localeCompare(y.name),
+    );
     // The agents of the gateway's workspace: a question is mine only when one of MY agents asked it.
     let agents: NonNullable<WorkspaceState["agents"]> = [];
     let reviews: readonly ReviewSummary[] = [];
@@ -275,7 +299,7 @@ async function readGateway({
       peekBoard({
         gateway,
         api,
-        board: b.name,
+        board: b,
         login,
         agents,
         reviews,

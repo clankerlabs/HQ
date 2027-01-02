@@ -33,6 +33,7 @@ import { creatorAdmitted } from "./admission.ts";
 import { type BoardBackend, createBoardBackend } from "./backend.ts";
 import {
   BOARD_HEADER,
+  loginOf,
   ORIGIN_HEADER,
   ORIGIN_PINNED_HEADER,
   principalId,
@@ -93,14 +94,13 @@ function storageSeam({ storage }: DurableObjectState): StorageSeam {
   };
 }
 
-const PERSON = /^gateway:user:([A-Za-z0-9][A-Za-z0-9-]{0,38})$/;
 /**
  * Whose agent a new message is for, when its own person (or another agent or hook of theirs) wrote it: the login, or null.
  * The rule a pod's runner starts a turn by (packages/coordinator/src/agent/addressing.ts, `addressedTo`), without the agent's
  * name: a pod may hold several. A board's page signed in as the person (`web-<host>`) sets no agent off, so it wakes none.
  */
 function agentAskedBy({ channel, text, by }: Told): string | null {
-  const login = PERSON.exec(by.principal)?.[1]?.toLowerCase();
+  const login = loginOf(by.principal);
   if (!login || by.profile?.startsWith("web-")) return null;
   const said = text.toLowerCase();
   const named =
@@ -116,6 +116,9 @@ const personOf = (login: string): Known => ({
   handle: login,
 });
 
+/** Any member at all: somebody no grant names. */
+const MEMBER = personOf("");
+
 /** The caller a request states, as the board's own notion of one. */
 function authenticate({
   headers,
@@ -128,7 +131,7 @@ function authenticate({
     ? {
         id: principalId(caller.login, caller.peer),
         kind: "person",
-        handle: `${caller.login}@${caller.peer}`,
+        handle: `${caller.login}--${caller.peer}`,
       }
     : personOf(caller.login);
 }
@@ -240,6 +243,28 @@ export class BoardObject extends DurableObject<Env> {
       return envelope(405, "method_not_allowed", "GET, POST, PATCH or DELETE");
     } catch (e) {
       if ((e instanceof Refused || e instanceof HttpError) && e.status < 500)
+        return envelope(e.status, e.code, e.message);
+      throw e;
+    }
+  }
+
+  /** What `login`'s agent is told of the team, or, with `text`, finds in what the team wrote (src/board/team-knowledge.ts). */
+  async team(login: string, text: string | null): Promise<Response> {
+    if (!this.#ready) return noBoard();
+    const [asker, member] = await Promise.all([
+      this.#backend.accessNow(personOf(login)),
+      this.#backend.accessNow(MEMBER),
+    ]);
+    const { team } = this.#backend;
+    try {
+      const channels = team.open(asker, member);
+      return json(
+        text === null
+          ? team.brief(login, channels)
+          : team.search(text, channels),
+      );
+    } catch (e) {
+      if (e instanceof HttpError && e.status < 500)
         return envelope(e.status, e.code, e.message);
       throw e;
     }

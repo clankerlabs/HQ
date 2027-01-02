@@ -64,6 +64,30 @@ export interface Board {
   url?: string;
   creator?: string;
   createdAt?: string;
+  /** The one GitHub team it is for, `org/team-slug`; null when everyone here may use it. */
+  team?: string | null;
+  /** It is one channel of another company's HQ, which that company shares. */
+  from?: { hq: string; channel: string; write: boolean };
+}
+
+/** One channel of a board that another company reads, by a link that was sent to it. */
+export interface Share {
+  id: string;
+  channel: string;
+  /** The other company, as the person who shared it wrote it. */
+  partner: string;
+  /** The company's name as its people carry it: `alice--beta`. */
+  peer: string;
+  write: boolean;
+  /** `invited` until the link is used. */
+  state: "invited" | "accepted";
+}
+
+/** A GitHub team a person is in. */
+export interface GithubTeam {
+  /** `org/team-slug`. */
+  key: string;
+  name: string;
 }
 
 /** A channel as the board lists it. */
@@ -187,6 +211,18 @@ export interface AgentModels {
 }
 
 /** An agent of the workspace as its feed lists it. */
+/** What an agent's pod can try of the reviews at its dev address, and what it is trying (packages/coordinator/src/agent/trial.ts). */
+export interface AgentTrial {
+  repos: string[];
+  hostname: string;
+  now: {
+    review: string;
+    head: string;
+    state: string;
+    step: string;
+  } | null;
+}
+
 export interface WorkspaceAgent {
   id: string;
   online?: boolean;
@@ -198,6 +234,7 @@ export interface WorkspaceAgent {
     copies?: "main" | "own" | null;
     models?: AgentModels | null;
     pod?: { project?: string } | null;
+    trial?: AgentTrial | null;
   };
   card?: {
     name?: string;
@@ -347,6 +384,12 @@ export interface WaitingRun {
 }
 
 /** What my own agent does for me on days of the week at a time (gateway's src/board/automations.js). */
+/** What `GET /addresses` answers: whether I may allow a site at all, and the ones I did, each until then (ms). */
+export interface Addresses {
+  may: boolean;
+  addresses: { host: string; until: number }[];
+}
+
 export interface Automation {
   id: string;
   channel: string;

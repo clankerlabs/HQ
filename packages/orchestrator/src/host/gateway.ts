@@ -330,7 +330,7 @@ export function gatewayEnv(
       value = computed[row.env];
     } else if (row.source === "value") {
       const v = gatewayFieldValue(block, row.field!);
-      value = v === undefined ? row.default : gatewayValueText(v, row.format);
+      value = v === undefined ? row.default : gatewayValueText(v);
     } else {
       const ref = refOf(block, row);
       const name = ref ? secretName(ref) : undefined;
@@ -451,13 +451,11 @@ export function gatewaySecretFiles(
   env: GatewayEnv,
   /** The host is a cluster node: its three cluster credentials are files too. */
   clustered = false,
-  /** The host's gateway has an identity (`gateway.identity`): its identity key is a file too. */
-  identified = false,
   /** The host runs a tools server (`gateway.tools`): the secret they share is a file too. */
   tools = false,
 ): { name: string; content: string }[] {
   const out: { name: string; content: string }[] = [];
-  for (const row of gatewayRowsFor(false, clustered, identified, tools)) {
+  for (const row of gatewayRowsFor(false, clustered, tools)) {
     if (!row.sensitive) continue;
     const v = env[row.env];
     if (v === undefined) {
@@ -700,8 +698,6 @@ export function renderGatewayCompose(
   servesApp = false,
   /** The host is a cluster node (`hostIsClustered`): its rows, the published cluster port and the cluster's own network are rendered too. */
   clusterPort?: number,
-  /** The host's gateway has an identity (`gateway.identity`): its rows are rendered too. */
-  identified = false,
   /** The machine's proxy and CA, when the host has them: the service dials out through them. */
   machine?: PodMachineEgress | undefined,
   /** The host runs a tools server (`gateway.tools`): its rows are rendered too. */
@@ -718,7 +714,7 @@ export function renderGatewayCompose(
         `packages/orchestrator/host/docker-compose.gateway.yml has no \`${m.trim()}\` marker to substitute`,
       );
   }
-  const rows = gatewayRowsFor(servesApp, clustered, identified, tools);
+  const rows = gatewayRowsFor(servesApp, clustered, tools);
   const env: string[] = [];
   // The machine's CA, for the Node process that relays the gateway's outbound calls through the
   // machine's proxy (apps/gateway/src/server/egress-relay.ts): the proxy variables come from the env file.

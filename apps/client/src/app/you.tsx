@@ -150,7 +150,7 @@ function Quiet({ on }: { on: boolean }) {
 
 export function You() {
   const { api, settings, remember, me, signOut, navigate } = useApp();
-  const { agentsHere, sidebar } = useChat();
+  const { sidebar } = useChat();
   const notify = notifyState(
     settings && settings.notifications,
     notificationPermission(),
@@ -175,14 +175,14 @@ export function You() {
         ) : null}
         <div className="flex flex-col">
           {me ? <ConnectorsRow /> : null}
-          {offered || (agentsHere && sidebar.myAgents.length) ? (
+          {offered || sidebar.myAgents.length ? (
             <LinkRow
               title={RUNS.title}
               onOpen={() => navigate(youPath("automations"))}
               testID="you-automations"
             />
           ) : null}
-          {agentsHere && sidebar.myAgents.length ? (
+          {sidebar.myAgents.length ? (
             <LinkRow
               title={sidebar.myAgents.length > 1 ? YOURS.agents : YOURS.agent}
               onOpen={() => navigate(youPath("agent"))}

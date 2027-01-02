@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 
 import * as S from "../src/chat/chat-store.ts";
 import { message } from "./messages.ts";
-import type { BoardThread, Message } from "../src/api/answers.ts";
+import type {
+  Board,
+  BoardThread,
+  Can,
+  ChannelInfo,
+  Message,
+  Share,
+} from "../src/api/answers.ts";
 import type { Gateway } from "../src/api/gateways.ts";
 import type { ReviewSummary } from "../src/review/review-shape.ts";
 import {
@@ -26,6 +33,10 @@ const refused = () => Object.assign(new Error("sign in"), { status: 401 });
 interface FakeBoard {
   mentions?: BoardThread[];
   asks?: Message[];
+  channels?: ChannelInfo[];
+  can?: Can;
+  shares?: Share[];
+  from?: Board["from"];
 }
 
 /** A fake gateway's api, with the names of the calls it was asked. */
@@ -64,10 +75,15 @@ function fakeApi({
       agents: [{ id: "ada.pod", online: true, info: {} }],
     })),
     boards: gate("boards", async () => ({
-      boards: Object.keys(boards).map((name) => ({ name })),
+      boards: Object.entries(boards).map(([name, { from }]) => ({
+        name,
+        creator: "ada",
+        ...(from ? { from } : {}),
+      })),
     })),
     reviews: gate("reviews", async () => ({ reviews })),
-    boardMe: gate("boardMe", async () => ({
+    boardMe: gate("boardMe", async (board: string) => ({
+      can: boards[board]?.can ?? { "*": ["read", "post"] },
       actor: S.actorOf(login),
       principal: S.principalOf(login),
       handle: login,
@@ -75,6 +91,12 @@ function fakeApi({
     actors: gate("actors", async () => ({ actors: [] })),
     threads: gate("threads", async (board: string) => ({
       threads: boards[board]?.mentions || [],
+    })),
+    channels: gate("channels", async (board: string) => ({
+      channels: boards[board]?.channels ?? [],
+    })),
+    shares: gate("shares", async (board: string) => ({
+      shares: boards[board]?.shares ?? [],
     })),
     boardEvents: gate("boardEvents", async (board: string) => ({
       events: (boards[board]?.asks || []).map((message) => ({
@@ -149,6 +171,73 @@ test("two gateways merge into one list of boards, each row labelled with its gat
     4,
     "two boards of one name never share a key",
   );
+});
+
+test("new posts in a channel I only read wait on me, in a board I never opened too; a board I write in is not asked for its channels", async () => {
+  const api = fakeApi({
+    workspace: "acme",
+    boards: {
+      acme: { channels: [{ path: "general", messages: 9 }] },
+      company: {
+        can: {
+          "*": ["read", "post"],
+          "announcements/": ["read", "react"],
+        },
+        channels: [
+          { path: "announcements", messages: 2 },
+          { path: "general", messages: 4 },
+        ],
+      },
+    },
+  });
+  const read = (seen: Record<string, number> | null) =>
+    readRoster({
+      gateways: [ACME],
+      apiFor: apiFor({ "": api }),
+      seenFor: async () => seen && { seen, since: NOW, threads: {} },
+      now: NOW,
+    });
+  const items = (await read(null)).items;
+  assert.deepEqual(
+    items.map((i) => [i.title, i.detail, i.hot]),
+    [["#announcements", "2 new posts", true]],
+  );
+  assert.match(items[0]?.path ?? "", /company\/c\/announcements$/);
+  assert.equal(api.calls.filter((c) => c === "channels").length, 1);
+  assert.deepEqual((await read({ announcements: 2 })).items, []);
+});
+
+test("a channel between two companies waits on who manages it here, and on who added it there", async () => {
+  const channels = [{ path: "support", messages: 2 }];
+  const shares: Share[] = [
+    {
+      id: "1",
+      channel: "support",
+      partner: "Beta",
+      peer: "beta",
+      write: true,
+      state: "accepted",
+    },
+  ];
+  const waiting = async (boards: Record<string, FakeBoard>, login = "ada") =>
+    (
+      await readRoster({
+        gateways: [ACME],
+        apiFor: apiFor({ "": fakeApi({ workspace: "acme", boards, login }) }),
+        now: NOW,
+      })
+    ).items.map((i) => i.path);
+  const from = { hq: "gamma", channel: "support", write: true };
+  const writes: Can = { "*": ["read", "post"] };
+  const mine = { ours: { channels, shares, can: { "*": "all" } as Can } };
+  assert.deepEqual(await waiting(mine), ["/boards/ours/c/support"]);
+  assert.deepEqual(
+    await waiting({ ours: { channels, shares, can: writes } }),
+    [],
+  );
+  const theirs = { "gamma-support": { channels, from } };
+  assert.deepEqual(await waiting(theirs), ["/boards/gamma-support/c/support"]);
+  assert.deepEqual(await waiting(theirs, "bob"), []);
 });
 
 test("a person with one gateway sees no label and the roster asks nothing of a gateway that is not signed in", async () => {

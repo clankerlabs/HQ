@@ -67,7 +67,7 @@ repos:
       shas: [SHA],
       files: {
         ".devcontainer/devcontainer.json": JSON.stringify({
-          image: "ghcr.io/clankerlabs/factory-base:5",
+          image: "ghcr.io/clankerlabs/factory-base:6",
           forwardPorts: [4321],
           portsAttributes: { "4321": { label: "site" } },
           customizations: {

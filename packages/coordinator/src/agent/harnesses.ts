@@ -99,7 +99,8 @@ export function agentEnv(
  * server acts under an agent's identity or not at all and never lends the owner's own to the coding
  * agent. The agent's label goes in the entry's environment, so the server speaks as THIS agent
  * whichever agent of the pod starts it. `thread` is the conversation the session is, when it is one in the
- * agent's own channel: a review the agent opens from it says so. No token is in the entry.
+ * agent's own channel: a review the agent opens from it says so. `board` is the space the conversation is in: the tools
+ * read and write there. No token is in the entry.
  */
 interface McpServerEntry {
   name: string;
@@ -110,12 +111,14 @@ interface McpServerEntry {
 export function gatewayServer({
   label,
   workspace,
+  board,
   server = "",
   thread = "",
   env = process.env,
 }: {
   label: string;
   workspace: string;
+  board: string;
   server?: string;
   thread?: string;
   env?: NodeJS.ProcessEnv;
@@ -134,7 +137,10 @@ export function gatewayServer({
     return null;
   };
   const pod = onPath("factory-gateway");
-  const from = thread ? [{ name: "GATEWAY_THREAD", value: thread }] : [];
+  const from = [
+    { name: "GATEWAY_BOARD", value: board },
+    ...(thread ? [{ name: "GATEWAY_THREAD", value: thread }] : []),
+  ];
   // The pod's wrapper sets the role itself, after it has the agent's token from the broker.
   const entry = pod
     ? {

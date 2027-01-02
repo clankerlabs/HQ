@@ -15,7 +15,8 @@
 #
 # The ENFORCED policy is the narrow part that cannot lose a screen: scripts load from this
 # origin only (the build writes one external module script and no inline script, eval or
-# `new Function`), the app frames nothing, nothing frames the app, no plugins and no <base>.
+# `new Function`), the app frames only what this
+# origin serves, nothing frames the app, no plugins and no <base>.
 # The rest of the policy below is REPORT-ONLY on purpose: a blocking policy written blind
 # against a bundler-generated app is how the login screen goes missing with no failing
 # check. Promote it to Content-Security-Policy once the reports are quiet. `base-uri` and
@@ -28,7 +29,9 @@
 # is a top-level navigation to github.com and back, not a frame or a fetch; the one
 # form that leaves is the team's app for GitHub (src/connectors/team-app.tsx), so github.com is in form-action.
 #
-# The app frames nothing (`frame-src 'none'`) and
+# The app frames one thing: a page someone attached to a message, which the worker serves from this
+# origin under a policy of its own (pages/_worker.ts, PAGE_HEADERS). `frame-src 'self'` also keeps that
+# frame here: without it a page could send what it shows to another site by going there. The app
 # stays unframeable itself (X-Frame-Options DENY, frame-ancestors 'none').
 #
 # `includeSubDomains` reaches every dev-{user}.example.com environment
@@ -40,8 +43,8 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000; includeSubDomains
-  Content-Security-Policy: script-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'self' https://github.com
+  Content-Security-Policy: script-src 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; form-action 'self' https://github.com
 
 # Everything else -- the HTML shell, the icon, the manifest, the font -- is
 # `no-cache`: revalidated on every use, because Cloudflare's edge cache is not purged

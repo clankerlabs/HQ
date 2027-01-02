@@ -1,20 +1,30 @@
-// src/chat/access.ts -- who may read a channel: closing it to a few people, adding and
-// removing them, opening it again. Over the board's own grants (`/grants`), nothing
+// src/chat/access.ts -- who may read a channel and who may write in it: one choice of three, and the people it
+// names. Over the board's own grants (`/grants`), nothing
 // of ours: a grant says which principals may do what at a channel pattern, and the
 // pattern `team/` covers the channel `team` and everything under it.
 //
 // A board starts open (every signed-in person may read, post, react and label
-// everywhere). A PRIVATE channel is two grants made together, the maker first so
-// that closing it cannot shut its maker out: the people who may (me), and
-// `everyone` at none. Anyone added after that is one more grant at the same pattern.
+// everywhere). A channel kept to some people is two grants made together, the maker first so
+// that it cannot shut its maker out: the people who may (me), and what `everyone` is left with:
+// nothing in a PRIVATE channel, reading and reacting in a READ-ONLY one (announcements). Anyone
+// added after that is one more grant at the same pattern, and changing between the two changes
+// what everyone is left with and leaves the people as they are.
 //
 // Plain TypeScript, no React, an injected api (access.test.ts).
 
 import { codeOf, statusOf } from "../api/failure.ts";
-import type { Grant, GrantInput, Principal } from "../api/answers.ts";
+import type { Can, Grant, GrantInput, Principal } from "../api/answers.ts";
 import type { Api } from "../api/api.ts";
 
-/** One person's reading right at a channel: through which grant, and whether that grant names others too. */
+/** Who uses a channel: everyone, everyone to read and some to write, or some people only. */
+export type Use = "open" | "read_only" | "private";
+/** What everyone is left with in a channel kept to some people. */
+const LEFT: Readonly<Record<Exclude<Use, "open">, string[]>> = {
+  read_only: ["read", "react"],
+  private: [],
+};
+
+/** One person's right at a channel: through which grant, and whether that grant names others too. */
 interface Member {
   userId: string;
   grantId: string;
@@ -25,13 +35,11 @@ interface Member {
 export interface ChannelRule {
   /** The most specific pattern that reaches the channel, or null when only the board's default does. */
   pattern: string | null;
-  /** Everyone may read it. */
-  open: boolean;
-  private: boolean;
+  use: Use;
   /** The pattern is this channel's own to change (a parent's is the parent's). */
   own: boolean;
   members: Member[];
-  /** The grants that give `everyone` nothing. */
+  /** The grants that keep `everyone` from writing. */
   locks: string[];
   /** The grants at that pattern. */
   grants: Grant[];
@@ -93,6 +101,33 @@ const verbsAt = (grant: Grant, pattern: string): Verbs => {
 };
 const mayRead = (v: Verbs): boolean =>
   v === "all" || (Array.isArray(v) && v.includes("read"));
+const mayWrite = (v: Verbs): boolean =>
+  v === "all" || (Array.isArray(v) && v.includes("post"));
+
+/** The pattern of a `can` that decides for a channel: the longest that reaches it. */
+const decides = (patterns: readonly string[], channel: string): string | null =>
+  patterns
+    .filter((p) => covers(p, channel))
+    .sort((a, b) =>
+      a === "*" ? 1 : b === "*" ? -1 : b.length - a.length,
+    )[0] ?? null;
+
+/** May I write in a channel? `can` is what the board says of me (`GET /me`); before it has said, a try is not held back. */
+export function writable(can: Can | null, channel: string): boolean {
+  if (!can) return true;
+  const pattern = decides(Object.keys(can), channel);
+  return pattern !== null && mayWrite(can[pattern] ?? null);
+}
+
+/** Do I manage a channel? */
+export function manages(can: Can | null, channel: string): boolean {
+  const verbs = can?.[decides(Object.keys(can), channel) ?? ""] ?? null;
+  return verbs === "all" || (Array.isArray(verbs) && verbs.includes("manage"));
+}
+
+/** Is there a channel I read and do not write in? */
+export const readsOnly = (can: Can | null): boolean =>
+  Object.values(can ?? {}).some((v) => mayRead(v) && !mayWrite(v));
 
 /** A login as a board user principal (logins are not case sensitive; the board holds them lower case). */
 export const userPrincipal = (login: unknown): Principal => ({
@@ -114,9 +149,9 @@ export const isLogin = (text: unknown): boolean =>
 
 /**
  * What the grants say about one channel: the most specific pattern of them that reaches it (not `*`, which is
- * the board's own default), and from it: `open` (everyone may read it), the `members` (the people with a grant
- * there that lets them read: {userId, grantId, shared}, `shared` when the grant also names others), the
- * `locks` (grants that give `everyone` nothing) and the `grants` at that pattern.
+ * the board's own default), and from it: its `use`, the `members` (the people with a grant there that lets them
+ * read a private channel, or write in a read-only one: {userId, grantId, shared}, `shared` when the grant also names
+ * others), the `locks` (grants that keep `everyone` from writing) and the `grants` at that pattern.
  */
 export function channelRule(
   grants: readonly Grant[] | null | undefined,
@@ -126,50 +161,58 @@ export function channelRule(
   for (const g of grants || [])
     for (const p of Object.keys(g.can || {}))
       if (p !== "*" && covers(p, channel)) patterns.add(p);
-  const pattern = [...patterns].sort((a, b) => b.length - a.length)[0] || null;
+  const pattern = decides([...patterns], channel);
   if (!pattern)
     return {
       pattern: null,
-      open: true,
-      private: false,
+      use: "open",
       own: false,
       members: [],
       locks: [],
       grants: [],
     };
   const here = (grants || []).filter((g) => verbsAt(g, pattern) !== null);
+  const everyones = here.filter((g) =>
+    g.principals.some((p) => p.kind === "everyone" || p.kind === "all-users"),
+  );
+  const may = (ok: (v: Verbs) => boolean): boolean =>
+    everyones.some((g) => ok(verbsAt(g, pattern)));
+  const use = may(mayWrite) ? "open" : may(mayRead) ? "read_only" : "private";
   const members: Member[] = [];
   const locks: string[] = [];
-  let open = false;
   for (const g of here) {
     const v = verbsAt(g, pattern);
     for (const p of g.principals || []) {
-      if (p.kind === "user" && mayRead(v))
+      if (p.kind === "user" && (use === "read_only" ? mayWrite(v) : mayRead(v)))
         members.push({
           userId: p.userId,
           grantId: g.id,
           shared: g.principals.length > 1,
         });
-      else if ((p.kind === "everyone" || p.kind === "all-users") && mayRead(v))
-        open = true;
-      else if (p.kind === "everyone" && Array.isArray(v) && v.length === 0)
-        locks.push(g.id);
+      else if (p.kind === "everyone" && !mayWrite(v)) locks.push(g.id);
     }
   }
   // A pattern that is the channel's own (`team/`, or `team`) is this channel's to change; a parent's is the parent's.
   const own = pattern === patternOf(channel) || pattern === channel;
-  return { pattern, open, private: !open, own, members, locks, grants: here };
+  return { pattern, use, own, members, locks, grants: here };
 }
 
 // ---- the writes -------------------------------------------------------------------------
 
-/** Closing a channel: me first (so it cannot shut me out), then everyone at none. One batch, all or none. */
-export const closeBatch = (channel: string, me: unknown): GrantInput[] => [
+/** Keeping a channel to some people: me first (so it cannot shut me out), then what everyone is left with. One batch, all or none. */
+export const keepBatch = (
+  channel: string,
+  me: unknown,
+  use: Exclude<Use, "open">,
+): GrantInput[] => [
   { principals: [userPrincipal(me)], can: { [patternOf(channel)]: "all" } },
-  { principals: [{ kind: "everyone" }], can: { [patternOf(channel)]: [] } },
+  {
+    principals: [{ kind: "everyone" }],
+    can: { [patternOf(channel)]: LEFT[use] },
+  },
 ];
 
-/** One more person who may read a private channel. */
+/** One more person who reads and writes in a channel kept to some. */
 export const memberGrant = (channel: string, login: unknown): GrantInput => ({
   principals: [userPrincipal(login)],
   can: { [patternOf(channel)]: MEMBER_CAN },
@@ -238,8 +281,22 @@ export function createAccess({
         listed: !!listing,
       };
     },
-    close: (channel: string) =>
-      api.createGrants(board, closeBatch(channel, me)),
+    /** From open, or with no list to read: the two grants. Between private and read-only: what everyone is left with, in place. */
+    async keep(
+      channel: string,
+      use: Exclude<Use, "open">,
+      rule: ChannelRule | null,
+    ): Promise<void> {
+      const lock = rule?.own
+        ? rule.grants.find((g) => g.id === rule.locks[0])
+        : null;
+      if (!lock || !rule?.pattern)
+        await api.createGrants(board, keepBatch(channel, me, use));
+      else
+        await api.updateGrant(board, lock.id, {
+          can: { ...lock.can, [rule.pattern]: LEFT[use] },
+        });
+    },
     add(channel: string, login: string) {
       if (!isLogin(login))
         return Promise.reject(
@@ -270,14 +327,16 @@ export function createAccess({
     },
     // Opening it again: the lock first (so nobody is shut out half way), then the people.
     async open(rule: ChannelRule): Promise<void> {
-      const own = rule.grants.filter((g) => Object.keys(g.can).length === 1);
-      const byId = new Map(own.map((g) => [g.id, g]));
-      for (const id of rule.locks)
-        if (byId.has(id)) await api.removeGrant(board, id);
-      for (const m of rule.members) {
-        const g = byId.get(m.grantId);
-        if (g && g.principals.length === 1 && g.principals[0]?.kind === "user")
-          await api.removeGrant(board, m.grantId);
+      const isLock = (g: Grant): boolean => rule.locks.includes(g.id);
+      const lockFirst = [...rule.grants].sort(
+        (a, b) => Number(isLock(b)) - Number(isLock(a)),
+      );
+      for (const g of lockFirst) {
+        const ours =
+          Object.keys(g.can).length === 1 &&
+          g.principals.length === 1 &&
+          (g.principals[0]?.kind === "user" || isLock(g));
+        if (ours) await api.removeGrant(board, g.id);
       }
     },
   };

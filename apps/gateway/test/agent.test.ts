@@ -7,7 +7,13 @@
 import { execFileSync } from "node:child_process";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { createClient } from "@clankerlabs/coordinator/client/client";
 import {
@@ -927,6 +933,118 @@ test("/select switches what the pod's dev URL shows, through the pod's own facto
   }
 });
 
+test("/try runs a review's change through the pod's own factory-try, for its owner only", async () => {
+  const tryDir = tempDir("agent-try-");
+  const file = (name: string) => path.join(tryDir, name);
+  writeFileSync(file("shop.ready"), "");
+  const { runner, prompts, board } = await runnerFor(
+    "agentws12",
+    "alice.pod",
+    { FAKE_CREDS: "" },
+    { podFile: null, tryDir, hostname: "dev.test", listen: "workspace" },
+  );
+  const api = http(srv.url, "agentws12");
+  const head = "c".repeat(40);
+  const review = async (repo: string) =>
+    (
+      await api("POST", "/reviews?as=bob", {
+        repo,
+        title: "Free shipping",
+        base: "main",
+        head,
+        patch: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n",
+        files: [{ path: "a", status: "M", added: 1, removed: 1 }],
+      })
+    ).data.id as string;
+  // The container's side, by hand: takes the request, and says where the trial stands.
+  const taken = (action: string) =>
+    waitFor(async () => {
+      if (!existsSync(file("shop.request"))) return null;
+      const r = JSON.parse(readFileSync(file("shop.request"), "utf8"));
+      assert.equal(r.action, action);
+      rmSync(file("shop.request"));
+      return r;
+    });
+  const stands = (state: string, about: object = {}) => {
+    writeFileSync(
+      file("now.json"),
+      JSON.stringify({ review: id, repo: "shop", head, ...about }),
+    );
+    writeFileSync(file("state"), `${state}\n`);
+  };
+  const trial = async () =>
+    (await api("GET", "/agents?as=bob")).data.find(
+      (a: { id: string }) => a.id === "alice.pod",
+    ).info.trial;
+  for (const repo of ["shop", "docs"])
+    await api("PUT", `/repos/${repo}?as=bob`, {
+      url: "https://example.invalid/app.git",
+      branch: "main",
+    });
+  await runner.start();
+  const loop = runner.loop();
+  const id = await review("shop");
+  const root = await board.post("alice", "ops", "changes to try");
+  let n = 0;
+  const say = (body: string, as = "alice") => {
+    n += 1;
+    return board.reply(as, root.id, `@alice/pod ${body}`);
+  };
+  const answer = () =>
+    waitFor(async () => {
+      const runs = await board.runs(root.id);
+      return runs.length === n && runs.at(-1).labels.run !== "running"
+        ? runs.at(-1)
+        : null;
+    });
+  try {
+    assert.deepEqual(await trial(), {
+      repos: ["shop"],
+      hostname: "dev.test",
+      now: null,
+    });
+    await say(`/try ${id}`, "bob");
+    assert.match((await answer()).text, /Only alice tries/);
+    await say(`/try ${await review("docs")}`);
+    assert.match((await answer()).text, /docs cannot be tried here/);
+
+    await say(`/try ${id}`);
+    assert.deepEqual(await taken("start"), {
+      action: "start",
+      review: id,
+      head,
+    });
+    stands("STARTING", { step: "data" });
+    await waitFor(async () => (await trial()).now?.step === "data");
+    stands("RUNNING", { step: "app" });
+    let r = await answer();
+    assert.equal(r.labels.run, "done");
+    assert.match(r.text, /runs at https:\/\/dev\.test/);
+    assert.equal((await trial()).now.state, "RUNNING");
+
+    // Another one takes its place, and says why it does not start.
+    await say(`/try ${id}`);
+    await taken("stop");
+    rmSync(file("state"));
+    await taken("start");
+    stands("FAILED", { text: "Error: no such shop\nthe app did not start" });
+    r = await answer();
+    assert.equal(r.labels.run, "failed");
+    assert.match(r.text, /does not start: the app did not start\./);
+    assert.match(r.text, /no such shop/);
+
+    await say("/try stop");
+    await taken("stop");
+    rmSync(file("state"));
+    assert.match((await answer()).text, /Stopped/);
+    assert.equal((await trial()).now, null);
+    assert.equal(prompts().length, 0, "the model was never asked");
+  } finally {
+    await runner.stop();
+    await loop.catch(() => {});
+  }
+});
+
 test("a runner outside a pod reports none, and /select says so", async () => {
   const { runner } = await runnerFor(
     "agentws11",
@@ -1139,6 +1257,47 @@ test("files on a message reach the agent: saved where it can open them (git igno
       readFileSync(path.join(dir, ".chat-files", ".gitignore"), "utf8"),
       "*\n",
     );
+  } finally {
+    await runner.stop();
+    await loop.catch(() => {});
+  }
+});
+
+test("the files an answer names are posted with it, and its block is not", async () => {
+  const { runner, board, dir, prompts } = await runnerFor(
+    "agentws-files",
+    "alice.pod",
+    {
+      FAKE_ACP_MODE: "say",
+      FAKE_ACP_SAY:
+        "Here it is.\n\n```files\n.chat-files/report.html\ngone.csv\n```",
+      FAKE_ACP_SAY_BY: "3",
+    },
+  );
+  mkdirSync(path.join(dir, ".chat-files"));
+  writeFileSync(path.join(dir, ".chat-files", "report.html"), "<h1>Hi</h1>");
+  await runner.start();
+  const loop = runner.loop();
+  try {
+    const m = await board.post("alice", HOME, "show me a report");
+    await waitFor(async () => (await board.run(m.id))?.labels.run === "done");
+    const [run, files, ...more] = (await board.thread(m.id)).filter(
+      (x) => x.by.actor === "gateway:user:alice+pod",
+    );
+    assert.equal(
+      run.text,
+      "Here it is.\n\n_Could not attach gone.csv: it is not there._",
+    );
+    assert.deepEqual(more, []);
+    assert.deepEqual([files.text, files.labels["run.part"]], ["", "2"]);
+    const [page] = files.attachments;
+    assert.deepEqual([page.name, page.type], ["report.html", "text/html"]);
+    const bytes = await fetch(
+      `${srv.url}/b/agentws-files/attachments/${page.id}`,
+      { headers: { authorization: "Bearer alice" } },
+    );
+    assert.equal(await bytes.text(), "<h1>Hi</h1>");
+    assert.match(prompts().at(-1).text, /```files/);
   } finally {
     await runner.stop();
     await loop.catch(() => {});

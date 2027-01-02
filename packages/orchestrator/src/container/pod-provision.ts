@@ -491,6 +491,7 @@ async function provisionPodOn(
           members.map((m) => m.manifest),
         )
       : [];
+    const addresses = Boolean(spec.gateway?.peopleMayAllow);
     const connectBearers = new Set(connect.map((x) => x.bearer));
     // Any OTHER secret every member lists only under `env.optionalSecrets` that
     // the provider does not hold is DROPPED from the proxy (no file source, no
@@ -546,6 +547,7 @@ async function provisionPodOn(
       ),
       managementEnv: renderManagementEnvFile(managementKey!),
       connect,
+      addresses,
       fallbacks: Object.fromEntries(
         connect.flatMap(({ bearer }) => {
           const v = secrets[bearer];
@@ -717,7 +719,7 @@ async function provisionPodOn(
             managementPort: EGRESS_MANAGEMENT_PORT,
             managementKey,
             // The capability only where net has something to read with it.
-            broker: connect.length ? broker : undefined,
+            broker: connect.length || addresses ? broker : undefined,
           }
         : undefined,
       jumpTargets,

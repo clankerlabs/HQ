@@ -37,10 +37,6 @@ const listSpans = (() => {
 const ITEMS: { name: string; tokens: string[] }[] = [
   { name: "several hosts", tokens: ["hosts", "place"] },
   { name: "gateway.remote", tokens: ["gateway.remote"] },
-  {
-    name: "gateway peers",
-    tokens: ["gateway.identity", "gateway.peers", "gateway.boardPeers"],
-  },
   { name: "pod.isolated", tokens: ["pod.isolated"] },
   { name: "the S3 state backend", tokens: ["backend: s3"] },
   { name: "aws-secrets-manager", tokens: ["aws-secrets-manager"] },

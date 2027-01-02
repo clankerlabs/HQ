@@ -67,6 +67,8 @@ export interface PodEgressFiles {
   managementEnv: string;
   /** The connect-capable servers (`podEgressConnect`); empty for most pods. */
   connect: EgressConnectServer[];
+  /** A person may allow one more address for an hour (`gateway.peopleMayAllow`): `net` keeps those live too. */
+  addresses: boolean;
   /** bearer → the host store's value (`NAME__<LOGIN>`), only where the store holds one. */
   fallbacks: Record<string, string>;
 }
@@ -235,7 +237,7 @@ mkdir -p ${q(paths.routesDir)} ${c.members.map((m) => q(m.paths.dir)).join(" ")}
     // under the flock; each real secret is its own 0400 file, written
     // byte-exact (iron-proxy's `file` source does not trim) and never on argv.
     parts.push(
-      `mkdir -p ${q(paths.egress.secretsDir)} ${q(paths.egress.fallbackDir)}\n`,
+      `mkdir -p ${q(paths.egress.liveDir)} ${q(paths.egress.secretsDir)} ${q(paths.egress.fallbackDir)}\n`,
     );
     parts.push(generateCaScript(paths.egress, project, q));
     parts.push(heredoc(`${paths.egress.config}.tmp`, c.egress.config, "0400"));
@@ -249,7 +251,7 @@ mkdir -p ${q(paths.routesDir)} ${c.members.map((m) => q(m.paths.dir)).join(" ")}
     parts.push(
       heredoc(
         `${paths.egress.connectMap}.tmp`,
-        renderConnectMap(c.egress.connect),
+        renderConnectMap(c.egress.connect, c.egress.addresses),
         "0600",
       ),
     );
@@ -369,6 +371,12 @@ if [ "$M" = 1 ] && ID=$(docker container inspect -f '{{.Id}}' ${q(m.container)} 
 # a reload — never a restart) and is kept here.
 E=0
 install_mv ${q(paths.egress.config)} && E=1
+# What the proxy reads is a copy, in a folder of its own. Where a person may allow addresses it is net's
+# (factory-pod-connections adds them): only a changed config starts it again.
+if ${c.egress.addresses ? `[ "$E" = 1 ] || [ ! -f ${q(paths.egress.live)} ]` : `! cmp -s ${q(paths.egress.config)} ${q(paths.egress.live)}`}; then
+  cp -p ${q(paths.egress.config)} ${q(`${paths.egress.live}.tmp`)} && mv -f ${q(`${paths.egress.live}.tmp`)} ${q(paths.egress.live)}
+  E=1
+fi
 install_mv ${q(paths.egress.managementEnv)} && E=1
 ${names.map((n) => `install_mv ${q(paths.egress.secret(n))} && E=1`).join("\n")}
 for f in ${q(paths.egress.secretsDir)}/*; do
@@ -494,7 +502,7 @@ fi
     // The proxy is off: its CA key and secrets are not left on the host (the
     // up above removed the container as an orphan).
     parts.push(`rm -rf ${q(paths.egress.dir)}\n`);
-  else if (c.egress.connect.length) {
+  else if (c.egress.connect.length || c.egress.addresses) {
     // The connected values: ONE code path, net's own (the loop it runs for
     // the life of the pod does the same thing on every change). It reads the
     // developer's connections with the pod's broker capability, writes each

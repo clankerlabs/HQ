@@ -1,9 +1,18 @@
 // src/chat/files.tsx -- the files on a message (the board's attachments):
-// images shown in place, sound played in place, anything else as a download.
+// images shown in place, sound played in place, a page (HTML) opened over the
+// conversation, anything else as a download.
 
-import { Download, FileText, Mic } from "lucide-react";
+import { useState } from "react";
+import { AppWindow, Download, FileText, Mic, X } from "lucide-react";
 
-import { cn } from "@clankerlabs/common/ui";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  cn,
+} from "@clankerlabs/common/ui";
 import { CHAT } from "@/copy/index.ts";
 import { useChat } from "./chat-provider.tsx";
 import type { Attachment } from "@/api/answers.ts";
@@ -34,12 +43,84 @@ export function checkUpload(
     );
 }
 
-const kindOf = (f: { type: string }): "image" | "audio" | "file" =>
+const kindOf = (f: { type: string }): "image" | "audio" | "page" | "file" =>
   String(f.type).startsWith("image/")
     ? "image"
     : String(f.type).startsWith("audio/")
       ? "audio"
-      : "file";
+      : f.type === "text/html"
+        ? "page"
+        : "file";
+
+/**
+ * A page, opened over the conversation: the whole screen on a phone. It runs in a frame with no origin (here
+ * and by the headers it is served with: pages/_worker.ts), so nothing in it reaches the app or another site.
+ */
+function PageFile({ file, url }: { file: Attachment; url: string }) {
+  const [open, setOpen] = useState(false);
+  const title = file.name.replace(/\.html?$/i, "");
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex min-h-11 w-full max-w-sm items-center gap-2.5 rounded-(--radius-control) border border-border px-3 py-2 text-left hover:bg-accent"
+        data-testid={`file-${file.name}`}
+      >
+        <AppWindow className="size-4 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {CHAT.openPage}
+        </span>
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          showCloseButton={false}
+          className="top-[var(--app-top,0px)] left-0 flex h-[var(--app-height,100dvh)] max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:top-[50%] sm:left-[50%] sm:h-[90dvh] sm:max-w-[min(72rem,calc(100%-3rem))] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:rounded-(--radius-panel) sm:border"
+          data-testid="page-view"
+        >
+          <header className="flex shrink-0 items-center gap-1 border-b border-border px-2 pt-[env(safe-area-inset-top)]">
+            <div className="min-w-0 flex-1 px-2 py-2">
+              <DialogTitle className="truncate">{title}</DialogTitle>
+              <DialogDescription className="text-xs">
+                {CHAT.pageNote}
+              </DialogDescription>
+            </div>
+            <Button asChild variant="ghost" size="icon" className="size-11">
+              <a
+                href={url}
+                download={file.name}
+                title={CHAT.download}
+                aria-label={CHAT.download}
+                data-testid="page-download"
+              >
+                <Download />
+              </a>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11"
+              title={CHAT.close}
+              aria-label={CHAT.close}
+              onClick={() => setOpen(false)}
+              data-testid="page-close"
+            >
+              <X />
+            </Button>
+          </header>
+          <iframe
+            src={`${url}?view=page`}
+            title={title}
+            sandbox="allow-scripts"
+            className="min-h-0 w-full flex-1 bg-white"
+            data-testid="page-frame"
+          />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 interface Props {
   files: Attachment[] | null | undefined;
@@ -98,6 +179,8 @@ export function Files({ files, testID = "msg-files" }: Props) {
               className="h-9 w-full"
             />
           </div>
+        ) : kindOf(f) === "page" ? (
+          <PageFile key={f.id} file={f} url={actions.fileUrl(f.id)} />
         ) : (
           <a
             key={f.id}

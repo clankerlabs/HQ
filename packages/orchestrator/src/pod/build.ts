@@ -45,6 +45,7 @@ import type {
 import {
   EGRESS_CA_CERT_MOUNT,
   EGRESS_CA_KEY_MOUNT,
+  EGRESS_CONFIG_DIR_MOUNT,
   EGRESS_CONFIG_MOUNT,
   EGRESS_MANAGEMENT_KEY_ENV,
   EGRESS_MEMBER_CA_PATH,
@@ -895,7 +896,7 @@ export function podLockMountPath(project: string): string {
  */
 function egressProxyMounts(paths: PodEgressPaths): PodMount[] {
   return [
-    hostMount(paths.config, EGRESS_CONFIG_MOUNT, true),
+    hostMount(paths.liveDir, EGRESS_CONFIG_DIR_MOUNT, true),
     hostMount(paths.caCert, EGRESS_CA_CERT_MOUNT, true),
     hostMount(paths.caKey, EGRESS_CA_KEY_MOUNT, true),
     hostMount(paths.secretsDir, EGRESS_SECRETS_MOUNT, true),

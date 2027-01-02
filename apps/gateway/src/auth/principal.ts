@@ -1,5 +1,5 @@
 // Who is behind a request: the holder of a gateway token, or of a socket's ticket.
-import { guestAccessFor, type PeerVia } from "../board/guests.ts";
+import { guestAccess } from "../board/guests.ts";
 import type { Env } from "../shared/env.ts";
 import { bearer } from "../shared/http.ts";
 import { accessStillOk } from "./access.ts";
@@ -14,10 +14,8 @@ export interface Principal extends Person {
   readonly agent: string;
   /** Null for a socket's ticket: there is no token to end. */
   readonly token_id: string | null;
-  /** A guest of a board (GATEWAY_BOARD_GUESTS, or a peer's team), not a member. */
+  /** A guest of a board (GATEWAY_BOARD_GUESTS), not a member. */
   readonly guest?: true;
-  /** The peer whose team gives a guest the board they asked for. */
-  readonly via?: PeerVia;
 }
 
 /** Is this a person's own token, not one of their agents'? */
@@ -113,18 +111,9 @@ export async function authenticate(
   // A guest's token is the gates' to ask NOTHING: every gate refused the person, and the setting that names them is what
   // admits them, read now. It opens the declared routes (src/board/guests.ts) and no other, so a route that calls
   // `authenticate` is closed to a guest unless its group is declared open to one.
-  const access = await guestAccessFor(
-    env,
-    row.login,
-    request.method,
-    url.pathname,
-  );
+  const access = guestAccess(env, row.login, request.method, url.pathname);
   if (!access.ok) throw new AuthError(403, access.code, access.detail);
-  return {
-    ...principal,
-    guest: true,
-    ...(access.via ? { via: access.via } : {}),
-  };
+  return { ...principal, guest: true };
 }
 
 /** The person behind a request, by their OWN token. `why` is what an agent's token is told. */

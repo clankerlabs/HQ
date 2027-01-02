@@ -748,7 +748,7 @@ describe("fleet/read.ts", () => {
             postCreateCommand: "npm ci",
             customizations: {
               orchestrator: {
-                image: { base: "ghcr.io/clankerlabs/factory-base:5" },
+                image: { base: "ghcr.io/clankerlabs/factory-base:6" },
               },
             },
           }),

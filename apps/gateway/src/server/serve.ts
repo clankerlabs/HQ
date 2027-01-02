@@ -19,7 +19,6 @@ import {
   checkAppDir,
   clusterProblem,
   DEFAULT_APP_PORT,
-  identityProblem,
   SECRET_SETTINGS,
   type Settings,
 } from "./settings.ts";
@@ -103,8 +102,7 @@ export function startServer({
 }: ServerOptions = {}): StartedServer {
   const problem =
     admissionProblem({ auth, github }) ??
-    clusterProblem({ cluster, github, secrets }) ??
-    identityProblem({ github, secrets });
+    clusterProblem({ cluster, github, secrets });
   if (problem) throw new Error(problem);
   if (
     authMode({ auth, github }) === "github" &&

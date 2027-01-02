@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import * as S from "../src/chat/chat-store.ts";
-import type { Message } from "../src/api/answers.ts";
+import { momentOf, posted } from "./messages.ts";
 import type { ChatState } from "../src/chat/chat-store.ts";
 import {
   checkDraft,
@@ -14,35 +14,16 @@ import {
 } from "../src/review/agent-check.ts";
 
 const REVIEW = { id: "rv_1", repo: "web", revision: 2, head: "abc" };
-const T0 = Date.parse("2027-01-02T10:00:00.000Z");
-const message = (id: number, by: string, over: Partial<Message>): Message =>
-  ({
-    id: String(id),
-    channel: "agents/ada/pod",
-    text: "",
-    re: null,
-    version: id,
-    createdAt: new Date(T0 + id * 1000).toISOString(),
-    by: {
-      actor: S.actorOf(by),
-      principal: S.actorOf(by.split(".")[0] ?? by),
-      handle: S.handleOf(by),
-    },
-    labels: {},
-    attachments: [],
-    reactions: {},
-    ...over,
-  }) as Message;
 const check = (answer: string, run = "done", review = REVIEW) => {
   const s: ChatState = S.reduce(
     { ...S.initial(null), me: S.meOf("ada") },
     {
       type: "thread",
-      message: message(1, "ada", {
+      message: posted(1, "ada", {
         labels: { [S.CHECK_OF]: checkKey(REVIEW) },
       }),
       replies: [
-        message(2, "ada.pod", {
+        posted(2, "ada.pod", {
           re: "1",
           text: answer,
           labels: { run, "run.of": "1" },
@@ -50,7 +31,7 @@ const check = (answer: string, run = "done", review = REVIEW) => {
       ],
     },
   );
-  const c = checkOf(s, review, T0 + 3000);
+  const c = checkOf(s, review, momentOf(3));
   return c && [c.state, c.text, c.suggests];
 };
 const block = (json: string) => `It is fine.\n\`\`\`verdict\n${json}\n\`\`\``;

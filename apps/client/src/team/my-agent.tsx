@@ -25,11 +25,15 @@ import { nextRead, unread, type ReadSnapshot } from "@/app/read-lifecycle.ts";
 import { reposOf } from "@/team/workspace.ts";
 import { idleSwitch, nextSwitch } from "@/team/dev-switch-lifecycle.ts";
 import { singleFlight } from "@/api/single-flight.ts";
-import { CHAT, DETAILS, YOURS } from "@/copy/index.ts";
+import { nowTrying } from "@/review/trial.ts";
+import { useTry } from "@/review/trial-view.tsx";
+import { reviewPath } from "@/review/review.ts";
+import { CHAT, DETAILS, REVIEWS, YOURS } from "@/copy/index.ts";
 import { YOU } from "@/app/places.ts";
 import { useChat } from "@/chat/chat-provider.tsx";
 import { RepoStatus } from "@/team/repos.tsx";
 import { useApp } from "../app/app-context.tsx";
+import { AllowedSites } from "../connectors/address-ask.tsx";
 import { ConnectionsNotice } from "../connectors/connections.tsx";
 import { messageOf } from "@/api/failure.ts";
 import { useNow } from "../app/hooks.ts";
@@ -146,6 +150,9 @@ function AgentLog({ id }: { id: string }) {
 // heartbeat carries the new selection here.
 function DevUrl({ agent }: { agent: MineAgent }) {
   const { state, askAgent, withdrawAgent } = useChat();
+  const { navigate } = useApp();
+  const send = useTry();
+  const trying = nowTrying([agent]);
   const pod = agent.pod;
   // The switch is a lifecycle (src/team/dev-switch-lifecycle.ts): asked, waiting for the pod to show it, and after
   // 90 seconds "no change yet" with Cancel, which takes the queued request back.
@@ -200,6 +207,29 @@ function DevUrl({ agent }: { agent: MineAgent }) {
           </a>
         ) : null}
       </div>
+      {trying ? (
+        <div
+          className="flex flex-wrap items-center gap-2 text-sm"
+          data-testid="pod-trying"
+        >
+          <span>{DETAILS.trying}</span>
+          <button
+            type="button"
+            className="link-action tap-row"
+            onClick={() => navigate(reviewPath(trying.review))}
+          >
+            {DETAILS.tryingSee}
+          </button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => send(agent.id, null)}
+            data-testid="pod-trying-stop"
+          >
+            {REVIEWS.tryStop}
+          </Button>
+        </div>
+      ) : null}
       {pod.members.length > 1 ? (
         <Segmented
           grid
@@ -413,6 +443,7 @@ export function MyAgent() {
             )}
           />
         ))}
+        <AllowedSites />
         <ConnectionsNotice />
         {repos.length ? (
           <Folded title={DETAILS.repos} testID="repos-details">

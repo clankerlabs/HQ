@@ -18,7 +18,7 @@
 #                 build any subset of them onto slim, so one definition serves both.
 #
 # NOTHING about a particular repo is here: no node_modules, no server_dist, no Procfile, no
-# container.json. An adopter builds `FROM <imageNamespace>/factory-base:5` for its own layer and
+# container.json. An adopter builds `FROM <imageNamespace>/factory-base:6` for its own layer and
 # inherits the ENTRYPOINT; the manifest says the rest.
 #
 # The Debian release is PINNED: the Features' tailscale and docker apt sources
@@ -224,6 +224,7 @@ COPY --chmod=0755 images/bin/factory-gh            /out/usr/local/bin/factory-gh
 COPY --chmod=0755 images/bin/factory-auto-sync       /out/usr/local/bin/factory-auto-sync
 COPY --chmod=0755 images/bin/factory-restart-window  /out/usr/local/bin/factory-restart-window
 COPY --chmod=0755 images/bin/factory-watchdog        /out/usr/local/bin/factory-watchdog
+COPY --chmod=0755 images/bin/factory-try             /out/usr/local/bin/factory-try
 COPY --chmod=0755 images/bin/factory-pod-front       /out/usr/local/bin/factory-pod-front
 COPY --chmod=0755 images/bin/factory-pod-select      /out/usr/local/bin/factory-pod-select
 COPY --chmod=0755 images/bin/factory-pod-connections /out/usr/local/bin/factory-pod-connections

@@ -152,11 +152,11 @@ describe("the image it runs", () => {
 
   it("is the file's own when that is HQ's base image, or one the file says is built on it", () => {
     for (const raw of [
-      { image: "ghcr.io/acme/factory-base:5" },
+      { image: "ghcr.io/acme/factory-base:6" },
       {
         image: "ghcr.io/acme/shop:dev",
         customizations: {
-          orchestrator: { image: { base: "ghcr.io/acme/factory-base:5" } },
+          orchestrator: { image: { base: "ghcr.io/acme/factory-base:6" } },
         },
       },
     ]) {

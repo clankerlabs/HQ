@@ -295,7 +295,7 @@ describe("orchestrator init host", () => {
     assert.ok(r.next[1]!.includes("`hq host up --host local`"), r.next[1]!);
     assert.match(
       r.next[2]!,
-      /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:5.*repo\.url.*Procfile\.dev.*HTTP 200/,
+      /hq init devcontainer --dir \.\.\/<repo> --image localhost\/hq\/factory-base:6.*repo\.url.*Procfile\.dev.*HTTP 200/,
     );
     assert.ok(
       r.next[3]!.includes(

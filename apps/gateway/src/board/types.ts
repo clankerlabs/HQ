@@ -177,6 +177,8 @@ export interface MessageFilter {
   readonly mentions?: MentionFilter;
   readonly from?: string;
   readonly text?: string;
+  /** Every one of them is in the text, in any order. */
+  readonly words?: readonly string[];
   readonly labels?: readonly LabelFilter[];
 }
 export interface MentionFilter {

@@ -693,6 +693,7 @@ function startConnectServer(dataDir?: string) {
       GATEWAY_PUBLIC_ORIGIN: PUBLIC_ORIGIN,
       GATEWAY_APP_ORIGIN: APP_ORIGIN,
       GATEWAY_CONNECT_SERVERS: serversJson(issuer.url),
+      GATEWAY_PEOPLE_MAY_ALLOW: "true",
     },
     secrets: {
       GATEWAY_BROKER_SECRET: BROKER_SECRET,
@@ -777,7 +778,19 @@ test("without GATEWAY_CONNECT_KEY every /connect route is a 503, and the broker 
     assert.deepEqual(await r.text().then(JSON.parse), {
       version: 0,
       connections: [],
+      addresses: [],
     });
+    // Nor may a person allow an address where the managers did not say so.
+    const asked = await fetch(`${bare.url}/addresses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${t}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ host: "api.stripe.com" }),
+    });
+    assert.equal(asked.status, 403);
+    assert.equal((await asked.text().then(JSON.parse)).code, "managers_decide");
   } finally {
     await bare.stop();
     bare.cleanup();
@@ -1218,11 +1231,15 @@ test("the broker hands the capability's SUBJECT its own connections and nothing 
   assert.equal(r.stage, "granted");
   assert.deepEqual(
     r.data,
-    { version: 1, connections: [{ name: "clanker", value: "ck_pod_1" }] },
+    {
+      version: 1,
+      connections: [{ name: "clanker", value: "ck_pod_1" }],
+      addresses: [],
+    },
     "one connect: version 1",
   );
   r = await brokerRead("github:1002");
-  assert.deepEqual(r.data, { version: 0, connections: [] });
+  assert.deepEqual(r.data, { version: 0, connections: [], addresses: [] });
   r = await brokerRead("github:1001", {
     secret: "another secret of at least 32 chars!!",
   });
@@ -1511,7 +1528,7 @@ test("the broker long-poll: `since` equal to the version holds the read until a 
   let t = Date.now();
   let r = await brokerRead("github:1001", { query: `?since=${v0}&wait=1` });
   assert.ok(Date.now() - t >= 900, `held about a second: ${Date.now() - t} ms`);
-  assert.deepEqual(r.data, { version: v0, connections: [] });
+  assert.deepEqual(r.data, { version: v0, connections: [], addresses: [] });
 
   // A version the pod does not hold (older, or one a reset store never reached) answers now, however long the wait.
   for (const since of [v0 - 1, 0, v0 + 5]) {
@@ -2363,6 +2380,8 @@ test("a store written by the previous release: the summary column is added, an o
   db.exec("ALTER TABLE connections DROP COLUMN generation"); // and from before the generation and the revoke outbox
   db.exec("DROP TABLE revocations");
   db.exec("ALTER TABLE connections ADD COLUMN workspace TEXT");
+  db.exec("DROP TABLE shares"); // and from before a channel could be shared
+  db.exec("DROP TABLE allowed_addresses"); // and from before a person could allow an address
   db.exec("DROP TABLE _sql_schema_migrations");
   for (const col of [
     "access_unknown_since",
@@ -3167,4 +3186,52 @@ test("an issuer that takes registrations instead of client documents: every star
       .code,
     "discovery",
   );
+});
+
+test("an address a person allows: their own pod's read has it for an hour, the waiting read hears of it at once, and nobody else's has it", async () => {
+  const before = (await brokerRead("github:1002")).data;
+  assert.deepEqual(before.addresses, []);
+  const waiting = brokerRead("github:1002", {
+    query: `?since=${before.version}&wait=20`,
+  });
+  const allowed = await api("POST", "/addresses", {
+    token: hubot,
+    body: { host: "API.Stripe.com" },
+  });
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.data.may, true);
+  const [address] = allowed.data.addresses;
+  assert.equal(address.host, "api.stripe.com");
+  const left = address.until - Date.now();
+  assert.ok(left > 59 * 60_000 && left <= 60 * 60_000, String(left));
+  assert.deepEqual((await waiting).data.addresses, [address]);
+  assert.deepEqual((await brokerRead("github:1001")).data.addresses, []);
+
+  for (const host of [
+    "*.stripe.com",
+    "stripe",
+    "10.0.0.1",
+    "api.stripe.com:443",
+    "https://api.stripe.com",
+    "",
+  ]) {
+    const r = await api("POST", "/addresses", { token: hubot, body: { host } });
+    assert.equal(r.data.code, "bad_host", host);
+  }
+  assert.deepEqual(
+    (await api("DELETE", "/addresses/api.stripe.com", { token: hubot })).data
+      .addresses,
+    [],
+  );
+  assert.deepEqual((await brokerRead("github:1002")).data.addresses, []);
+});
+
+test("an agent's token cannot allow an address, its owner's own pod included", async () => {
+  const agent = (await signIn("ghp_hubot", "pod")).token;
+  const r = await api("POST", "/addresses", {
+    token: agent,
+    body: { host: "api.stripe.com" },
+  });
+  assert.equal(r.status, 403);
+  assert.equal(r.data.code, "person_only");
 });

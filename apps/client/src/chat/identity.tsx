@@ -56,7 +56,8 @@ interface WhoProps {
   className?: string;
 }
 
-export function Who({ id, size = "size-9", status, className }: WhoProps) {
+export function Who({ id: who, size = "size-9", status, className }: WhoProps) {
+  const id = store.guestOf(who)?.login ?? who;
   const agent = store.isAgent(id);
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
@@ -105,8 +106,17 @@ export function NameOf({
   className?: string;
 }) {
   const { state } = useChat();
-  if (!store.isAgent(id))
-    return <span className={cn("font-semibold", className)}>{id}</span>;
+  if (!store.isAgent(id)) {
+    const { login, company } = store.personOf(state, id);
+    return (
+      <span className={cn("font-semibold", className)}>
+        {login}
+        {company ? (
+          <span className="font-normal text-muted-foreground">{` · ${company}`}</span>
+        ) : null}
+      </span>
+    );
+  }
   return (
     <span className={cn("font-semibold", className)} title={store.handleOf(id)}>
       {store.nameOf(state, id)}

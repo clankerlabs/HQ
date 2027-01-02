@@ -7,7 +7,8 @@
 # path for the values either way.
 #
 # Inputs, all written by the engine:
-#   $FACTORY_EGRESS_DIR/connect.json   {"servers":[{"name":"clanker","bearer":"CLANKER_API_KEY"}]}
+#   $FACTORY_EGRESS_DIR/connect.json   {"servers":[{"name":"clanker","bearer":"CLANKER_API_KEY"}],"addresses":true}
+#   $FACTORY_EGRESS_DIR/proxy.yaml     the proxy's config as the engine rendered it (JSON, which is YAML)
 #   $FACTORY_EGRESS_DIR/fallback/<B>   the host store's NAME__<LOGIN> value for bearer B, if any (0400)
 #   net.env (this process's environment): the pod's broker capability
 #     (FACTORY_BROKER_URL/SUBJECT/REPOS/SECRET, the optional Access pair) and
@@ -19,6 +20,14 @@
 # any file changed, `POST /v1/reload` on the proxy's management API rebuilds
 # its pipeline from disk: the new value in, a removed one OUT (the proxy
 # caches a read value for good, so a disconnect needs the reload).
+#
+# THE ADDRESSES A PERSON ALLOWED (connect.json's `addresses`). The answer's
+# `addresses` ([{host, until}], until in ms) are kept in
+# $FACTORY_EGRESS_DIR/.state/addresses.json, and every pass writes what the proxy
+# reads, $FACTORY_EGRESS_DIR/config/proxy.yaml: the engine's config with the ones
+# whose time is not over added to its allowlist. So an hour ends on time with the
+# gateway away too, and the gateway's refusal ends all of them. A change
+# is a reload like a credential's: one line, `connections: addresses <hosts>|none`.
 #
 # `--watch` long-polls `GET /broker/connections?since=<version>&wait=25`
 # (the gateway answers when the developer's connections move, or after the
@@ -84,26 +93,13 @@
 # did not take the reload.
 set -uo pipefail
 
-# FACTORY_SUDO=narrow (images/entrypoint.sh): the egress lockdown of `net`
-# exempts only root WITH the infra group, so the connection keeper -- started by
-# the entrypoint or by the engine's `docker exec` -- runs under that group. The
-# probe makes this a no-op wherever setpriv cannot do it (the lockdown then
-# keeps exempting every root, see factory_infra_decide).
-_infra_gid="${FACTORY_INFRA_GID:-1900}"
-if [ "${FACTORY_SUDO:-}" = narrow ] && [ "${FACTORY_INFRA_REEXEC:-}" != 1 ] \
-  && [ "$(id -g)" != "$_infra_gid" ] && command -v setpriv >/dev/null 2>&1 \
-  && setpriv --regid "$_infra_gid" --keep-groups true >/dev/null 2>&1; then
-  export FACTORY_INFRA_REEXEC=1
-  exec setpriv --regid "$_infra_gid" --keep-groups "$0" "$@"
-fi
-unset _infra_gid
-
 EGRESS_DIR="${FACTORY_EGRESS_DIR:-${FACTORY_POD_HOST_DIR:-/opt/factory/pod/host}/_egress}"
 MAP="$EGRESS_DIR/connect.json"
 SECRETS="$EGRESS_DIR/secrets"
 FALLBACK="$EGRESS_DIR/fallback"
 LOCK="$EGRESS_DIR/.connections.lock"
 STATEDIR="$EGRESS_DIR/.state"
+ALLOWED="$STATEDIR/addresses.json"
 # How long a gateway value outlives the gateway's silence (seconds).
 TTL="${FACTORY_CONNECTIONS_TTL:-86400}"
 WAIT="${FACTORY_CONNECTIONS_WAIT:-25}"
@@ -229,6 +225,10 @@ servers() {
       printf '%s\t%s\n' "$name" "$bearer"
     done
 }
+
+# wanted -- whether there is anything to keep live: a server, or the addresses.
+may_allow() { jq -e '.addresses == true' "$MAP" >/dev/null 2>&1; }
+wanted() { [ -n "$(servers)" ] || may_allow; }
 
 have_broker() {
   [ -n "${FACTORY_BROKER_URL:-}" ] && [ -n "${FACTORY_BROKER_SECRET:-}" ] && [ -n "${FACTORY_BROKER_REPOS:-}" ] || return 1
@@ -424,6 +424,44 @@ apply_bearer() {
   return 0
 }
 
+# apply_addresses MODE NOW -- the proxy's own config: the engine's, with the
+# addresses allowed at NOW (see the header).
+apply_addresses() {
+  local mode="$1" now="$2" live="$EGRESS_DIR/config/proxy.yaml" hosts="[]" tmp
+  # Without the switch the config is the provision's alone.
+  if ! may_allow || [ ! -f "$EGRESS_DIR/proxy.yaml" ]; then return 0; fi
+  if [ "$mode" = ok ]; then
+    printf '%s' "$BODY" | jq -c '.addresses // []' >"$ALLOWED.tmp.$$" && mv -f "$ALLOWED.tmp.$$" "$ALLOWED"
+  elif [ "$mode" != failed ]; then
+    rm -f "$ALLOWED"
+  fi
+  if [ -f "$ALLOWED" ]; then
+    hosts="$(jq -c --argjson now "$now" \
+      '[.[] | select((.host | type) == "string" and (.host | test("^[a-z0-9.-]+$")) and .until > $now * 1000) | .host]' "$ALLOWED" 2>/dev/null)" \
+      || hosts="[]"
+  fi
+  tmp="$live.tmp.$$"
+  mkdir -p "$EGRESS_DIR/config"
+  (
+    umask 077
+    jq --argjson hosts "$hosts" \
+      '(.transforms[] | select(.name == "allowlist") | .config.domains) |= (. + ($hosts - .))' \
+      "$EGRESS_DIR/proxy.yaml" >"$tmp"
+  ) || {
+    rm -f "$tmp"
+    warn "could not write the proxy's config"
+    return 0
+  }
+  if cmp -s "$tmp" "$live"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  reload_move changed
+  chmod 0400 "$tmp"
+  mv -f "$tmp" "$live"
+  say "addresses $(jq -rn --argjson hosts "$hosts" 'if $hosts == [] then "none" else $hosts | join(" ") end')"
+}
+
 # apply MODE -- MODE is `ok` ($BODY holds the connections: a listed value is
 # the event `value`, a missing one `absent`), `none` (no capability: `absent`),
 # `refused` (the gateway's own refusal) or `failed` (it could not be asked:
@@ -452,6 +490,7 @@ apply() {
     [ -n "$bearer" ] || continue
     apply_bearer "$mode" "$name" "$bearer" "$now"
   done < <(servers)
+  apply_addresses "$mode" "$now"
   flock -u 8
   exec 8>&-
   return 0
@@ -459,7 +498,7 @@ apply() {
 
 once() {
   local rc=0
-  [ -n "$(servers)" ] || return 0
+  wanted || return 0
   if ! have_broker; then
     apply none || return 1
   elif fetch ""; then
@@ -479,8 +518,8 @@ once() {
 watch() {
   local since="" delay=1 failing=0 v t0 prev
   while :; do
-    if [ -z "$(servers)" ] || ! have_broker; then
-      # Nothing to keep live (a map without servers, no capability): wait for
+    if ! wanted || ! have_broker; then
+      # Nothing to keep live (an empty map, no capability): wait for
       # the next provision, which restarts net with what it needs.
       sleep "$IDLE"
       continue
@@ -523,6 +562,21 @@ watch() {
 }
 
 [ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
+
+# Unless FACTORY_SUDO=full (images/entrypoint.sh, `factory_infra_decide`), the egress lockdown
+# of `net` exempts only root WITH the infra group, so the connection keeper -- started by
+# the entrypoint or by the engine's `docker exec` -- runs under that group. The
+# probe makes this a no-op wherever setpriv cannot do it (the lockdown then
+# keeps exempting every root, see factory_infra_decide).
+_infra_gid="${FACTORY_INFRA_GID:-1900}"
+if [ "${FACTORY_SUDO:-}" != full ] && [ "${FACTORY_INFRA_REEXEC:-}" != 1 ] \
+  && [ "$(id -g)" != "$_infra_gid" ] && command -v setpriv >/dev/null 2>&1 \
+  && setpriv --regid "$_infra_gid" --keep-groups true >/dev/null 2>&1; then
+  export FACTORY_INFRA_REEXEC=1
+  exec setpriv --regid "$_infra_gid" --keep-groups "$0" "$@"
+fi
+unset _infra_gid
+
 case "${1:-}" in
   --once)
     once

@@ -221,6 +221,39 @@ sync_repo() {
   echo "synced: $(git rev-parse --short "$before") -> $(git rev-parse --short HEAD)"
 }
 
+# run_hooks LIST DIR ENV -- the manifest's hooks of LIST, in order, in DIR, with what a terminal here sets and
+# the env file ENV: what a provision does, as the developer. Returns 1 at the first fatal one that fails.
+run_hooks() {
+  local shell_env hook run name fatal n i
+  shell_env="$(mktemp)"
+  (cd "$2" && timeout -k 5 30 bash -lic 'export -p > "$1"' _ "$shell_env") </dev/null >/dev/null 2>&1 \
+    || echo "WARNING: this user's shell did not start in 30 seconds or failed: the hooks run without what it sets" >&2
+  n="$(jq -r "$1 // [] | length" "$M")"
+  for ((i = 0; i < n; i++)); do
+    hook="$(jq -c "$1[$i]" "$M")"
+    run="$(jq -r 'if type == "string" then . else .run end' <<<"$hook")"
+    name="$(jq -r 'if type == "string" then . else (.name // .run) end' <<<"$hook")"
+    fatal="$(jq -r 'if type == "string" then "true" else ((if .fatal == null then true else .fatal end) | tostring) end' <<<"$hook")"
+    echo "hook: $name"
+    # shellcheck disable=SC1090 # files made here or named by the manifest
+    if ! (
+      . "$shell_env"
+      set -a
+      [ -f "$3" ] && . "$3"
+      set +a
+      cd "$2" && eval "$run"
+    ); then
+      if [ "$fatal" = "true" ]; then
+        echo "hook '$name' failed" >&2
+        rm -f "$shell_env"
+        return 1
+      fi
+      echo "WARNING: hook '$name' failed (non-fatal)" >&2
+    fi
+  done
+  rm -f "$shell_env"
+}
+
 [ -n "${FACTORY_ENTRYPOINT_SOURCED:-}" ] && return 0
 
 synced=1
@@ -233,36 +266,7 @@ if [ "$synced" = 0 ] && sync_owed; then
 fi
 
 if [ "$owed" = 1 ]; then
-  # hooks.sync, in order, with what a terminal here sets and the env file -- same as a provision hook.
-  shell_env="$(mktemp)"
-  (cd "$REPO_DIR" && timeout -k 5 30 bash -lic 'export -p > "$1"' _ "$shell_env") </dev/null >/dev/null 2>&1 \
-    || echo "WARNING: this user's shell did not start in 30 seconds or failed: the hooks run without what it sets" >&2
-  run_hook() { # CMD
-    # shellcheck disable=SC1090 # files made here or named by the manifest
-    (
-      . "$shell_env"
-      set -a
-      [ -f "$ENV_PATH" ] && . "$ENV_PATH"
-      set +a
-      cd "$REPO_DIR" && eval "$1"
-    )
-  }
-  n="$(jq -r '.hooks.sync | length' "$M")"
-  for ((i = 0; i < n; i++)); do
-    hook="$(jq -c ".hooks.sync[$i]" "$M")"
-    run="$(jq -r 'if type == "string" then . else .run end' <<<"$hook")"
-    name="$(jq -r 'if type == "string" then . else (.name // .run) end' <<<"$hook")"
-    fatal="$(jq -r 'if type == "string" then "true" else ((if .fatal == null then true else .fatal end) | tostring) end' <<<"$hook")"
-    echo "hook: $name"
-    if ! run_hook "$run"; then
-      if [ "$fatal" = "true" ]; then
-        echo "hook '$name' failed" >&2
-        exit 1
-      fi
-      echo "WARNING: hook '$name' failed (non-fatal)" >&2
-    fi
-  done
-  rm -f "$shell_env"
+  run_hooks .hooks.sync "$REPO_DIR" "$ENV_PATH" || exit 1
   # Every hook ran (a fatal one ended the sync above, the debt kept).
   sync_clear_owed
 fi

@@ -34,6 +34,7 @@ const maybe = haveTools ? describe : describe.skip;
 interface BrokerState {
   version: number;
   connections: { name: string; value: string }[];
+  addresses?: { host: string; until: number }[];
   status: number;
   /** A 401/403 that did NOT come from the gateway (an edge page): no broker stage header. */
   edge?: boolean;
@@ -75,6 +76,7 @@ function answer(res: http.ServerResponse): void {
     JSON.stringify({
       version: state.version,
       connections: state.connections,
+      addresses: state.addresses,
     }),
   );
 }
@@ -728,3 +730,79 @@ maybe(
     });
   },
 );
+
+maybe("factory-pod-connections: the addresses a person allowed", () => {
+  const live = () =>
+    JSON.parse(
+      fs.readFileSync(path.join(egress, "config", "proxy.yaml"), "utf8"),
+    ).transforms[0].config.domains as string[];
+  const HOUR = 60 * 60 * 1000;
+
+  beforeEach(() => {
+    fs.writeFileSync(
+      path.join(egress, "connect.json"),
+      JSON.stringify({ servers: [], addresses: true }),
+    );
+    fs.writeFileSync(
+      path.join(egress, "proxy.yaml"),
+      `${JSON.stringify(
+        {
+          transforms: [
+            { name: "allowlist", config: { domains: ["github.com"] } },
+            { name: "secrets", config: { secrets: [] } },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  });
+
+  it("one allowed is on the proxy's list after one reload, and off it once stopped", async () => {
+    state.addresses = [{ host: "api.stripe.com", until: Date.now() + HOUR }];
+    const on = await run(["--once"]);
+    assert.equal(on.code, 0, on.err);
+    assert.match(on.out, /^connections: addresses api\.stripe\.com$/m);
+    assert.deepEqual(live(), ["github.com", "api.stripe.com"]);
+    assert.equal(reloads.length, 1);
+    assert.equal((await run(["--once"])).out, "");
+    assert.equal(reloads.length, 1, "nothing changed, no reload");
+    state.addresses = [];
+    assert.match((await run(["--once"])).out, /addresses none/);
+    assert.deepEqual(live(), ["github.com"]);
+    assert.equal(reloads.length, 2);
+    expectNoLeak(on.out, on.err);
+  });
+
+  it("the hour ends with the gateway away; until then it stays", async () => {
+    state.addresses = [{ host: "api.stripe.com", until: Date.now() + 2500 }];
+    await run(["--once"]);
+    setState({ status: 503 });
+    assert.equal((await run(["--once"])).code, 1);
+    assert.deepEqual(live(), ["github.com", "api.stripe.com"]);
+    const w = watch();
+    try {
+      await waitFor(() => live().length === 1);
+      await waitFor(() => reloads.length === 2);
+    } finally {
+      await w.stop();
+    }
+  });
+
+  it("the gateway's refusal ends them at once", async () => {
+    state.addresses = [{ host: "api.stripe.com", until: Date.now() + HOUR }];
+    await run(["--once"]);
+    setState({ status: 403 });
+    await run(["--once"]);
+    assert.deepEqual(live(), ["github.com"]);
+  });
+
+  it("what is no host name never reaches the proxy's list", async () => {
+    state.addresses = [
+      { host: "*.com", until: Date.now() + HOUR },
+      { host: 'a"b', until: Date.now() + HOUR },
+    ];
+    await run(["--once"]);
+    assert.deepEqual(live(), ["github.com"]);
+  });
+});

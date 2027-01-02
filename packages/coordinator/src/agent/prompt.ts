@@ -12,9 +12,12 @@ import type {
 import type { PromptCapabilities } from "./acp.ts";
 import { messagesOf } from "./board-posts.ts";
 import type { PromptBlock } from "./session.ts";
+import { teamBlock, type TeamBrief } from "./team.ts";
 import { WORKING, cardText, clip } from "./text.ts";
 import { repositoriesIn, type Place, type Workspace } from "./workspace.ts";
 
+/** The folder of a conversation's files, in the working directory: git ignores it. */
+const CHAT_FILES = ".chat-files";
 const HISTORY_MESSAGES = 20;
 const HISTORY_MESSAGE_CHARS = 500;
 const HISTORY_TOTAL_CHARS = 6000;
@@ -91,6 +94,14 @@ export function contextText(
     'When they ask for something to be done again and again at a time of day ("every weekday at 9"), do not schedule it yourself. Say in one sentence what will happen, then end your answer with a block they can turn on: a line ```automation, then one line of JSON like {"text": "Tell me what broke in the last day.", "days": [1, 2, 3, 4, 5], "time": "09:00"}, then a line ```. `text` is what they will ask you then, complete by itself and without the times; `days` count from 1 for Monday to 7 for Sunday; `time` is on their own clock.',
     // The same for a goal split into tasks (apps/client/src/team/split.ts): sharing it is theirs to do.
     'When they ask you to split a goal into tasks for their team, look at the code first, make no task yourself and start none of the work. Say in one or two sentences how you split it, then end your answer with a block they can change and share: a line ```tasks, then one line of JSON like {"goal": "Customers can pay by card", "tasks": ["Add the card form to the checkout page, with its tests.", "Store the payment and its state, with its tests."]}, then a line ```. Give 2 to 8 tasks; each is complete by itself, for one person and their agent, names where in the code it is, and changes other files than the rest as far as that goes. `goal` is one line of at most 200 characters.',
+    // The runner takes this block out and posts the files with the answer (agent/answer-files.ts); HQ's app opens a page in place.
+    `When a report, a chart, a comparison or a mock-up is clearer to look at than to read, or they ask for a page, write it as one HTML file in ${CHAT_FILES}/ of your working directory, with its styles, scripts and data inside it: it opens on a phone too, and it can load nothing from elsewhere. To hand over that page, or any other file you made, end your answer with a block that names it: a line \`\`\`files, then one path on each line, then a line \`\`\`. A file is at most 4 MB and has no secret in it.`,
+    // And for a site outside the pod's list (apps/client/src/connectors/address.ts): opening it is theirs to do.
+    ...(pod
+      ? [
+          'This pod reaches only the sites on its team\'s list: its proxy answers any other with 403. When the work needs one it refuses, do not look for a way around it. Finish what you can without it, say what is left, then end your answer with a block they can decide on: a line ```address, then one line of JSON like {"host": "api.example.com", "why": "To read the currency rates the new test compares with."}, then a line ```. `host` is one whole name, without https:// or a path.',
+        ]
+      : []),
     "Coordination with other agents (the board's threads and tasks, repository heads) goes through the `hq` CLI and its `gateway` MCP server. Nothing else coordinates this workspace.",
   ].join("\n");
 }
@@ -99,6 +110,16 @@ const fileSize = (bytes: number): string =>
   bytes >= 1024 * 1024
     ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
     : `${Math.ceil(bytes / 1024)} KB`;
+
+/** The folder for a conversation's files in `cwd`, made when it is not there. */
+export function chatFolder(cwd: string): string {
+  const folder = path.join(cwd, CHAT_FILES);
+  mkdirSync(folder, { recursive: true });
+  // Nothing in here is anyone's change: a .gitignore that ignores itself too.
+  const ignore = path.join(folder, ".gitignore");
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
+  return folder;
+}
 
 /** Saves an attachment. -> where */
 function saveFile(folder: string, { id, name }: Attachment, bytes: Buffer) {
@@ -139,11 +160,7 @@ export async function filesOf(
   },
 ): Promise<PromptFiles> {
   if (!files.length) return { lines: [], images: [] };
-  const folder = path.join(cwd, ".chat-files");
-  mkdirSync(folder, { recursive: true });
-  // Nothing in here is anyone's change: a .gitignore that ignores itself too.
-  const ignore = path.join(folder, ".gitignore");
-  if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
+  const folder = chatFolder(cwd);
   const images: PromptBlock[] = [];
   const lines = [
     `${asker} attached ${files.length} file${files.length === 1 ? "" : "s"}:`,
@@ -203,6 +220,7 @@ export function promptText({
   asked,
   files,
   context,
+  team,
   earlier,
 }: {
   asker: string;
@@ -213,10 +231,14 @@ export function promptText({
   files: string[];
   /** What a new session is told of itself; null when it knows. */
   context: string | null;
+  /** What a new session is told of the team; null when it knows. */
+  team: TeamBrief | null;
   earlier: EarlierMessage[];
 }): string {
   return [
-    ...(context === null ? [] : [context, ""]),
+    ...(context === null ? [] : [context]),
+    ...(team === null ? [] : teamBlock(team)),
+    ...(context === null ? [] : [""]),
     `[board] ${asker} wrote to you in ${where}:`,
     "",
     ...(asked ? [asked] : []),

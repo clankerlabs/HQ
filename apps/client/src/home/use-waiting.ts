@@ -34,6 +34,8 @@ export function useWaiting(): {
       state.agents,
       state.since,
       state.threadsSeen,
+      state.channels,
+      state.seen,
       needsReview,
       now,
     ],

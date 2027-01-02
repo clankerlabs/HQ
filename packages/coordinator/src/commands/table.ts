@@ -94,11 +94,10 @@ export const VERBS: Readonly<Record<string, Verb>> = {
   "board list": {
     group: "Board",
     summary:
-      "the boards of this gateway; --all: of every gateway you are signed in to; --gateway: this gateway's and its peers'",
+      "the boards of this gateway; --all: of every gateway you are signed in to",
     options: {
       ...BOARD,
       all: { type: "boolean" },
-      gateway: { type: "boolean" },
     },
   },
   "board create": {

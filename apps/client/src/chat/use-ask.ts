@@ -65,7 +65,7 @@ export function useFollow(): (
   sent: Promise<Message | null>,
 ) => void {
   const { navigate } = useApp();
-  const { defaultBoard: board } = useChat();
+  const { board } = useChat();
   return useCallback(
     (channel, sent) => {
       if (!board) return;
@@ -85,13 +85,7 @@ export function useFollow(): (
 
 export function useAsk(): Ask {
   const { navigate } = useApp();
-  const {
-    me,
-    defaultBoard: board,
-    setCompose,
-    actions,
-    agentsHere,
-  } = useChat();
+  const { me, board, setCompose, actions } = useChat();
   const { agent: last, all, choiceOf } = useMyAgent();
   const first = last?.id;
   const modelLabels = (agent?: string): Labels => {
@@ -118,7 +112,7 @@ export function useAsk(): Ask {
   );
   const tell = (text: string, agent?: string) => {
     const to = agent || first;
-    if (!board || !agentsHere || !actions || !mine(to)) return;
+    if (!board || !actions || !mine(to)) return;
     const channel = store.agentChannel(to);
     follow(channel, actions.send({ channel, text, labels: modelLabels(to) }));
   };

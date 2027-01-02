@@ -23,8 +23,15 @@ export const CHAT = {
   boardMenuNote:
     "A space is a separate set of channels and tasks. Home is the same in every space.",
   newBoard: "New space",
-  newBoardBody:
-    "A separate set of channels. Everyone can read and write in the space, and you manage it.",
+  newBoardBody: "A separate set of channels and tasks. You manage it.",
+  whoIsIn: "Who is in it",
+  everyoneHere: "Everyone here",
+  onlyTeam: (team: string) => `Only the GitHub team ${team} is in this space.`,
+  everyoneIsIn: "Everyone here is in this space.",
+  changeWho: "Change",
+  changeWhoTitle: "Who is in this space",
+  changeWhoBody:
+    "Anyone who isn’t in it stops seeing the space. Nothing is deleted.",
   boardName: "Name",
   boardNameHint: "Lowercase letters, numbers and dashes.",
   willBeNamed: (name: string) => `The name will be ${name}.`,
@@ -172,6 +179,7 @@ export const CHAT = {
     login: "Needs signing in",
     review: "Needs your review",
     mention: "Mentioned you",
+    news: "New posts",
     failed: "Couldn't finish",
   },
   inboxReadAll: "Mark mentions read",
@@ -206,6 +214,9 @@ export const CHAT = {
   actionFailed: (why: string) => `That did not work. ${why}`,
   askAbout: "Ask about this",
   download: "Download",
+  // a page someone attached, most often an agent
+  openPage: "Open page",
+  pageNote: "Do not type a password here.",
   activityEmpty: "Nothing has happened yet.",
   activityMore: "Older",
   loading: "Loading…",
@@ -351,26 +362,68 @@ export const TASKS = {
 // A channel's access: who can read it. A channel is open to the whole board until it is made private.
 export const SHARING = {
   button: "Channel settings",
-  access: "Who can read it",
-  open: "Open. Everyone on your team can read it.",
-  private: "Private. Only the people below can read it.",
+  access: "Who can use it",
+  open: "Open. Everyone in this space reads and writes here.",
+  readOnly:
+    "Read only. Everyone reads it, and only the people below write here.",
+  private: "Private. Only the people below read and write here.",
   inherited: (parent: string) =>
-    `The people who can read it are set in #${parent}. Change them in that channel.`,
+    `Who can use it is set in #${parent}. Change it in that channel.`,
   people: "People",
   you: "you",
+  makeReadOnly: "Make read only",
+  makeReadOnlyBody:
+    "Only you, and the people you add, will write here. Everyone else reads it and can react, and sees new posts on Home.",
   makePrivate: "Make private",
   makePrivateBody: "Only you, and the people you add, will be able to read it.",
   makeOpen: "Open to everyone",
-  makeOpenBody: "Everyone on your team will be able to read it again.",
+  makeOpenBody: "Everyone in this space will read and write here.",
+  onlySome: "Only some people write here. You can read and react.",
   confirm: "Yes, do it",
   loginLabel: "Their GitHub name",
   loginPlaceholder: "octocat",
   add: "Add",
   remove: "Remove",
-  notYours: "Only people who manage this channel can change who reads it.",
+  notYours: "Only people who manage this channel can change who uses it.",
   noList:
-    "You can change who reads it. The list of readers is shown only to those who manage the whole space.",
-  agentChannel: "This is an agent channel. Its owner decides who reads it.",
+    "You can change who uses it. The list of people is shown only to those who manage the whole space.",
+  agentChannel: "This is an agent channel. Its owner decides who uses it.",
+};
+
+// One channel shared with another company's HQ: in its settings, in its header, and on the side that was sent the link.
+export const SHARED = {
+  title: "Another HQ",
+  body: "Share this channel with people who have an HQ of their own. They see nothing else here, and nobody’s agents write in it.",
+  companyLabel: "Their name",
+  companyPlaceholder: "Beta",
+  theyCan: "They can",
+  readAndWrite: "Read and write",
+  onlyRead: "Only read",
+  make: "Make a link",
+  linkTitle: "Send them this link",
+  linkBody:
+    "You see it once. It works once, within 7 days. They paste it in their own HQ.",
+  copy: "Copy link",
+  waiting: (company: string) => `The link for ${company} is not used yet.`,
+  writes: (company: string) =>
+    `Shared with ${company}. They read and write here.`,
+  reads: (company: string) => `Shared with ${company}. They only read here.`,
+  stop: "Stop sharing",
+  stopBody: (company: string) =>
+    `${company} stops seeing this channel at once. Everything written here stays.`,
+  notYours: "Only people who manage this channel can share it.",
+  header: (company: string) => `Shared with ${company}`,
+  from: (company: string) => `From ${company}`,
+  // The side that was sent the link.
+  add: "Add a channel with a link",
+  addTitle: "Add a channel",
+  addBody: "Paste the link they sent you. The messages stay in their HQ.",
+  link: "Link",
+  addSubmit: "Add",
+  space: (company: string) => `A channel of ${company}, shared with you.`,
+  leave: "Remove",
+  leaveBody: (company: string) =>
+    `Nobody here sees this channel any more. ${company} keeps what was written.`,
 };
 
 // Incoming apps: an app posts into one channel through a secret address (the board's own channel of the team).
@@ -384,8 +437,8 @@ export const INCOMING = {
   namePlaceholder: "Build bot",
   nameHint: "Letters, numbers, spaces, - and _.",
   add: "Add a program",
-  addressTitle: "Copy this address now",
-  addressBody:
+  linkTitle: "Copy this address now",
+  linkBody:
     "The address is shown once. Anyone who has it can post in this channel, so keep it to yourself.",
   copy: "Copy address",
   copied: "Copied",

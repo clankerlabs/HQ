@@ -21,17 +21,51 @@ export interface MadeBoard {
   readonly url: string;
   readonly creator: string | null;
   readonly createdAt: string;
+  /** The GitHub team it is for (`org/slug`, src/board/teams.ts), or null: everyone here. */
+  readonly team: string | null;
+  /** It is one channel of another company's HQ (src/shares/remote.ts), and whether people here may write in it. */
+  readonly from?: {
+    readonly hq: string;
+    readonly channel: string;
+    readonly write: boolean;
+  };
 }
+/** Where a board that is another HQ's channel lives, and the key that opens it there. */
+export interface RemoteBoard {
+  readonly origin: string;
+  readonly key: string;
+  readonly hq: string;
+  readonly channel: string;
+  readonly write: boolean;
+}
+type RemoteRow = {
+  name: string;
+  origin: string;
+  key: string;
+  hq: string;
+  channel: string;
+  can_write: number;
+  creator: string;
+  created_at: string;
+  team: string | null;
+};
 export type Made =
   | { readonly board: MadeBoard; readonly created: boolean }
-  | { readonly refused: "invalid_board_name" | "board_unfinished" };
+  | {
+      readonly refused:
+        | "invalid_board_name"
+        | "name_taken"
+        | "board_unfinished";
+    };
 
 type BoardRow = {
   name: string;
   creator: string | null;
   created_at: string;
   state: "creating" | "ready";
+  team: string | null;
 };
+const COLUMNS = "name, creator, created_at, state, team";
 
 const MIGRATIONS: readonly Migration[] = [
   (sql) => {
@@ -41,6 +75,14 @@ const MIGRATIONS: readonly Migration[] = [
     // What the registry itself has done once (the default board's narrowing), apart from the boards it lists.
     sql.exec(
       "CREATE TABLE IF NOT EXISTS registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    );
+  },
+  (sql) => {
+    sql.exec("ALTER TABLE boards ADD COLUMN team TEXT");
+  },
+  (sql) => {
+    sql.exec(
+      "CREATE TABLE remote_boards (name TEXT PRIMARY KEY, origin TEXT NOT NULL, key TEXT NOT NULL, hq TEXT NOT NULL, channel TEXT NOT NULL, can_write INTEGER NOT NULL, creator TEXT NOT NULL, created_at TEXT NOT NULL, team TEXT)",
     );
   },
 ];
@@ -58,18 +100,126 @@ export class BoardRegistry extends DurableObject<Env> {
     return this.#find(name)?.state === "ready";
   }
 
-  async list(origin: string): Promise<MadeBoard[]> {
-    await this.settle(origin);
-    return this.#rows("ready").map((r) => viewOf(r, origin));
+  /** The GitHub team a board is for. Asked on every call to a board, like `has`. */
+  teamOf(name: string): string | null {
+    return (this.#find(name) ?? this.#findRemote(name))?.team ?? null;
   }
 
-  /** Makes a board: registered first (its creator named, `creating`), then its grants, then `ready`. */
-  async create(name: string, creator: string, origin: string): Promise<Made> {
+  /** Says who a board is for from now on. Only the person who made it may: false for anyone else, and for no such board. */
+  setTeam(name: string, login: string, team: string | null): boolean {
+    const made = this.#find(name);
+    if ((made ?? this.#findRemote(name))?.creator !== login) return false;
+    rows(
+      this.ctx.storage.sql,
+      `UPDATE ${made ? "boards" : "remote_boards"} SET team = ? WHERE name = ?`,
+      team,
+      name,
+    );
+    return true;
+  }
+
+  async list(origin: string): Promise<MadeBoard[]> {
+    await this.settle(origin);
+    return [
+      ...this.#rows("ready").map((r) => viewOf(r, origin)),
+      ...rows<RemoteRow>(
+        this.ctx.storage.sql,
+        "SELECT * FROM remote_boards ORDER BY name",
+      ).map((r) => remoteViewOf(r, origin)),
+    ];
+  }
+
+  // ---- channels of other HQs, each used here as a board ----
+
+  /** Where a board lives when it is another HQ's channel, or null. Asked on every call to a board. */
+  remoteOf(name: string): RemoteBoard | null {
+    const found = this.#findRemote(name);
+    return (
+      found && {
+        origin: found.origin,
+        key: found.key,
+        hq: found.hq,
+        channel: found.channel,
+        write: found.can_write === 1,
+      }
+    );
+  }
+
+  /** Lists another HQ's channel under a name of its own: `acme-support`, or `acme-support-2` when that is taken. */
+  addRemote(
+    remote: RemoteBoard,
+    {
+      creator,
+      team,
+    }: { readonly creator: string; readonly team: string | null },
+    origin: string,
+  ): MadeBoard {
+    const wanted = `${remote.hq}-${remote.channel}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-/, "")
+      .slice(0, 55)
+      .replace(/-$/, "");
+    let name = wanted;
+    for (let n = 2; !mayBeNamed(name) || this.#taken(name); n++)
+      name = `${wanted}-${n}`;
+    const board: RemoteRow = {
+      name,
+      origin: remote.origin,
+      key: remote.key,
+      hq: remote.hq,
+      channel: remote.channel,
+      can_write: remote.write ? 1 : 0,
+      creator,
+      created_at: new Date().toISOString(),
+      team,
+    };
+    rows(
+      this.ctx.storage.sql,
+      "INSERT INTO remote_boards (name, origin, key, hq, channel, can_write, creator, created_at, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      name,
+      board.origin,
+      board.key,
+      board.hq,
+      board.channel,
+      board.can_write,
+      creator,
+      board.created_at,
+      team,
+    );
+    return remoteViewOf(board, origin);
+  }
+
+  /** Who added another HQ's channel here. */
+  addedBy(name: string): string | null {
+    return this.#findRemote(name)?.creator ?? null;
+  }
+
+  /** Forgets another HQ's channel, as long as it is still the one that opens with `key`. */
+  removeRemote(name: string, key: string): void {
+    rows(
+      this.ctx.storage.sql,
+      "DELETE FROM remote_boards WHERE name = ? AND key = ?",
+      name,
+      key,
+    );
+  }
+
+  /** Makes a board: registered first (its creator and its team named, `creating`), then its grants, then `ready`. */
+  async create(
+    name: string,
+    creator: string,
+    origin: string,
+    team: string | null,
+  ): Promise<Made> {
     if (!mayBeNamed(name)) return { refused: "invalid_board_name" };
+    if (this.#findRemote(name)) return { refused: "name_taken" };
     await this.settle(origin);
     const step = transition(boardLifecycle, this.#stateOf(name), "create");
     const created = step.ok && step.effects.includes("register");
-    const board = created ? this.#register(name, creator) : this.#find(name);
+    const board = created
+      ? this.#register(name, creator, team)
+      : this.#find(name);
     if (!board) throw new Error(`the board ${name} was not registered`);
     if (step.ok) {
       try {
@@ -115,7 +265,7 @@ export class BoardRegistry extends DurableObject<Env> {
         `[board] the default board ${name} is made with nobody to manage it: name logins in GATEWAY_DEFAULT_MANAGERS (gateway.defaultManagers) to change who may change its grants`,
       );
     }
-    await this.#finish(this.#register(name, null), origin);
+    await this.#finish(this.#register(name, null, null), origin);
     this.#keep(DEFAULT_START, "new");
   }
 
@@ -175,7 +325,7 @@ export class BoardRegistry extends DurableObject<Env> {
   #rows(state: BoardRow["state"]): BoardRow[] {
     return rows<BoardRow>(
       this.ctx.storage.sql,
-      "SELECT name, creator, created_at, state FROM boards WHERE state = ? ORDER BY name",
+      `SELECT ${COLUMNS} FROM boards WHERE state = ? ORDER BY name`,
       state,
     );
   }
@@ -183,28 +333,46 @@ export class BoardRegistry extends DurableObject<Env> {
     return (
       rows<BoardRow>(
         this.ctx.storage.sql,
-        "SELECT name, creator, created_at, state FROM boards WHERE name = ?",
+        `SELECT ${COLUMNS} FROM boards WHERE name = ?`,
         name,
       )[0] ?? null
     );
   }
+  #findRemote(name: string): RemoteRow | null {
+    return (
+      rows<RemoteRow>(
+        this.ctx.storage.sql,
+        "SELECT * FROM remote_boards WHERE name = ?",
+        name,
+      )[0] ?? null
+    );
+  }
+  #taken(name: string): boolean {
+    return !!(this.#find(name) ?? this.#findRemote(name));
+  }
   #stateOf(name: string): "absent" | BoardRow["state"] {
     return this.#find(name)?.state ?? "absent";
   }
-  #register(name: string, creator: string | null): BoardRow {
+  #register(
+    name: string,
+    creator: string | null,
+    team: string | null,
+  ): BoardRow {
     const board: BoardRow = {
       name,
       creator,
       created_at: new Date().toISOString(),
       state: "creating",
+      team,
     };
     rows(
       this.ctx.storage.sql,
-      "INSERT INTO boards (name, creator, created_at, state) VALUES (?, ?, ?, ?)",
+      `INSERT INTO boards (${COLUMNS}) VALUES (?, ?, ?, ?, ?)`,
       name,
       creator,
       board.created_at,
       board.state,
+      team,
     );
     return board;
   }
@@ -226,11 +394,24 @@ export class BoardRegistry extends DurableObject<Env> {
 }
 
 const viewOf = (
-  { name, creator, created_at }: BoardRow,
+  { name, creator, created_at, team }: BoardRow,
   origin: string,
 ): MadeBoard => ({
   name,
   url: `${origin}/b/${name}`,
   creator,
   createdAt: created_at,
+  team,
+});
+
+const remoteViewOf = (
+  { name, creator, created_at, team, hq, channel, can_write }: RemoteRow,
+  origin: string,
+): MadeBoard => ({
+  name,
+  url: `${origin}/b/${name}`,
+  creator,
+  createdAt: created_at,
+  team,
+  from: { hq, channel, write: can_write === 1 },
 });

@@ -148,6 +148,44 @@ test("tasks: one that someone else took first says so, and offers nothing", asyn
   await b.context.close();
 });
 
+test("a read-only channel: others read, react and hear of it on Home, and only the people added write", async () => {
+  await ada().post("announcements", "Office closed on Monday");
+  const a = await signIn("ada");
+  await a.page.goto(`${h.appUrl}/boards/e2e/access?of=announcements`);
+  await a.page.locator(id("access-read-only")).click();
+  await a.page.locator(id("access-read-only-yes")).click();
+  await a.page
+    .locator(id("access-state"), { hasText: /^Read only\./ })
+    .waitFor();
+
+  const b = await signIn("bob");
+  await b.page.goto(`${h.appUrl}/boards/e2e/c/announcements`);
+  await b.page.getByText("Office closed on Monday").waitFor();
+  await b.page.locator(id("only-some")).waitFor();
+  assert.equal(await b.page.locator(id("composer")).count(), 0);
+
+  // the next post waits on bob's Home until he opens the channel
+  await b.page.goto(h.appUrl);
+  await ada().post("announcements", "Open again on Tuesday");
+  const news = b.page.locator(id("need-news:announcements"));
+  await news.waitFor();
+  assert.match(await news.innerText(), /1 new post/);
+  await news.click();
+  await b.page.getByText("Open again on Tuesday").waitFor();
+  await b.page.goto(h.appUrl);
+  await b.page.locator(id("home")).waitFor();
+  await until(async () => (await news.count()) === 0, "the line to leave Home");
+
+  // added, he writes there
+  await a.page.locator(id("access-login")).fill("bob");
+  await a.page.locator(id("access-add-submit")).click();
+  await a.page.locator(id("reader-bob")).waitFor();
+  await b.page.goto(`${h.appUrl}/boards/e2e/c/announcements`);
+  await b.page.locator(id("composer")).waitFor();
+  await a.context.close();
+  await b.context.close();
+});
+
 test("a channel can be made private, a person added and taken away, and it can be opened again", async () => {
   await ada().post("secret", "the plan");
   const a = await signIn("ada");

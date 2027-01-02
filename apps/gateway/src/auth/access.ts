@@ -1,11 +1,12 @@
-// Is this person STILL let in: by every gate, by a GitHub team a board is tied to, by a peer's team? Each question has a
+// Is this person STILL let in: by every gate, by a GitHub team a board is tied to? Each question has a
 // stored answer that stands for GATEWAY_ACCESS_RECHECK_S; past that GitHub (or the peer) is asked again and the answer
 // recorded. When it cannot be asked the last answer stands, asked again only after a backoff, and not past
 // GATEWAY_ACCESS_UNKNOWN_MS (24 h): then the person is refused until somebody answers. One lifecycle
 // (src/auth/admission-lifecycle.ts) for all three; the rows are `PeopleStore`'s (src/auth/people.ts).
 import { transition } from "@clankerlabs/common/core/lifecycle";
 import type { Env, Settings } from "../shared/env.ts";
-import { type BoardTeam, gateMode } from "../shared/gate.ts";
+import type { Team } from "../board/teams.ts";
+import { gateMode } from "../shared/gate.ts";
 import {
   admissionLifecycle,
   type AdmissionColumns,
@@ -264,7 +265,7 @@ export async function teamStillOk(
   env: Env,
   github: GithubSettings,
   person: string,
-  team: BoardTeam,
+  team: Team,
   now = Date.now(),
 ): Promise<Access> {
   const login = person.toLowerCase();
@@ -294,37 +295,6 @@ export async function teamStillOk(
           detail: membership.detail,
         };
       },
-    },
-    now,
-  );
-}
-
-/**
- * Is `login` in the team `team` (`org/slug`, as the PEER knows it) right now, on the peer's word? A person who leaves the
- * team loses what it gave within the recheck period, and a peer that cannot be asked is believed for the last answer
- * until the ceiling.
- */
-export async function peerStillOk(
-  env: Env,
-  github: GithubSettings,
-  { peer, team }: { peer: string; team: string },
-  person: string,
-  ask: () => Promise<GateAnswer>,
-  now = Date.now(),
-): Promise<Access> {
-  const login = person.toLowerCase();
-  const { people } = authStore(env);
-  return membershipStillOk(
-    github,
-    {
-      key: `peer:${peer}:${team}:${login}`,
-      login,
-      confirm: `${login} is in the ${team} team of ${peer}`,
-      refusal: `${login} is not in the ${team} team of ${peer}`,
-      last: () => people.peerAnswer(peer, team, login),
-      first: (answer) => people.firstPeerAnswer(peer, team, login, answer),
-      record: (finding) => people.recordPeer(peer, team, login, finding),
-      ask,
     },
     now,
   );

@@ -113,3 +113,14 @@ export type RunActivity = {
       error?: string | null;
     }
 );
+
+/**
+ * A run of another space than the workspace's own, for the same feed: that it ran and what it used, and nothing of what
+ * it was about. Its id is its board's, so the board is named with it.
+ */
+export function inSpace(a: RunActivity, board: string): RunActivity {
+  const run = `${a.run}@${board}`;
+  return a.kind === "run.started"
+    ? { ...a, run }
+    : { ...a, run, steps: [], files: [], error: null };
+}

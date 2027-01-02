@@ -149,7 +149,7 @@ hq container shell --host local --user <your login> --repo ../<repo>/.devcontain
 ```
 
 Without `--gateway` the host file has no sign-in, so nobody signs in and the container clones only a public
-repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:5`, and under
+repository. The dev-container file names the image `host images` builds, `localhost/hq/factory-base:6`, and under
 `customizations.orchestrator.repo` the repository's `url` (and its `defaultBranch` when that is not `main`). The
 container clones that branch and runs what its `Procfile.dev` lists, and the default port's health path must answer
 HTTP 200, or the provision fails. When the branch has no `Procfile.dev`, the dev-container file writes one into the
@@ -174,7 +174,7 @@ block is published at
 
 ```jsonc
 {
-  "image": "ghcr.io/acme/factory-base:5", // your HQ's own image
+  "image": "ghcr.io/acme/factory-base:6", // your HQ's own image
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "web" } },
   "postCreateCommand": "pnpm install --frozen-lockfile",
@@ -357,7 +357,7 @@ them in your own registry. A host that comes up before they exist has nothing to
 2. Run the **Images** workflow once, from the default branch. It checks the engine out at that commit, builds both
    images for linux/amd64 and linux/arm64 (each on a runner of its own architecture, `ubuntu-24.04` and
    `ubuntu-24.04-arm`) and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no
-   secret to add. Each image is one multi-arch image under the exact tag of the release (`v5.3.1`), signed keyless
+   secret to add. Each image is one multi-arch image under the exact tag of the release (`v6.0.2`), signed keyless
    with cosign by the workflow's own identity, and `factory-base` also gets the tag of its major version (`5`), which moves to each new release.
    If another repository of the same owner already builds these images, the run stops with `403 Forbidden`: a package
    belongs to the repository that made it. Give this one a namespace of its own first: the repository variable
@@ -370,7 +370,7 @@ them in your own registry. A host that comes up before they exist has nothing to
    (`image.pull.tokenFrom`, a token with `read:packages`; `hq init host --private-images` adds the block). Making a
    package public is your decision, in the package's own settings.
 4. For a repository that builds its own container `FROM` the base image, name the same namespace there
-   (`FROM ghcr.io/acme/factory-base:5`); `hq init devcontainer --image-namespace ghcr.io/acme` writes the
+   (`FROM ghcr.io/acme/factory-base:6`); `hq init devcontainer --image-namespace ghcr.io/acme` writes the
    `image` of a dev-container file that uses the base image as it is.
 
 Later releases are one commit: `hq fleet bump` moves the pin, the same workflow runs on that push and pushes the

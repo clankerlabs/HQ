@@ -435,6 +435,9 @@ export class FakeBoard {
         type: "",
         bytes: Buffer.alloc(0),
       }),
+      uploadFile: async () => {
+        throw new GatewayError(404, { error: { code: "not_found" } });
+      },
       api: async (method: string, p: string, body?: Json) => {
         if (c.dead) return gone();
         return this.gateway(method, p, body);

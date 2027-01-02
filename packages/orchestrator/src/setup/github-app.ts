@@ -139,10 +139,8 @@ export function signInPermissions(
     issues: "write",
     // Who an account is, what a login may do on a repository.
     metadata: "read",
-    // Only a host that admits by organisation membership, or ties a board to a team, reads it.
-    ...(spec.gateway?.githubOrg || spec.gateway?.boardTeams
-      ? { members: "read" as const }
-      : {}),
+    // Only a host that admits by organisation membership reads it: sign-in, and a space for one team.
+    ...(spec.gateway?.githubOrg ? { members: "read" as const } : {}),
   };
 }
 

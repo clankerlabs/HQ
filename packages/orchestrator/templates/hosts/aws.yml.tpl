@@ -65,6 +65,9 @@ state:
 %%?gateway%%  imageTag: %%gatewayTag%%
 %%?managers%%  # Who may connect apps for the team, and change who may do what on the board.
 %%?managers%%  defaultManagers: [%%managers%%]
+%%?gateway%%  # A person may let their own agents reach one more site for an hour, when an agent asks. `false`: only
+%%?gateway%%  # `egress.allow` in this file does.
+%%?gateway%%  peopleMayAllow: true
 %%?gatewayAppOnHost%%  app:
 %%?gatewayAppOnHost%%    # The host serves the web app people sign in through, out of the same image.
 %%?gatewayAppOnHost%%    serve: host

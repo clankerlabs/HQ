@@ -7,9 +7,9 @@ import { DurableObject } from "cloudflare:workers";
 import { FrontendStore } from "../board/frontend-store.ts";
 import { ConnectionStore } from "../connect/store.ts";
 import type { Env } from "../shared/env.ts";
-import { PeerStore } from "../peers/store.ts";
 import { PushStore } from "../push/store.ts";
 import { migrate } from "../shared/sql.ts";
+import { ShareStore } from "../shares/store.ts";
 import { ScheduleAsksStore } from "../tools/asks.ts";
 import { ToolsPeopleStore } from "../tools/people.ts";
 import { PeopleStore } from "./people.ts";
@@ -28,7 +28,7 @@ export class Auth extends DurableObject<Env> {
   readonly #connections: ConnectionStore;
   readonly #push: PushStore;
   readonly #frontends: FrontendStore;
-  readonly #peers: PeerStore;
+  readonly #shares: ShareStore;
   readonly #toolsPeople: ToolsPeopleStore;
   readonly #scheduleAsks: ScheduleAsksStore;
   readonly #webSignIn: WebSignIn;
@@ -48,7 +48,7 @@ export class Auth extends DurableObject<Env> {
     this.#connections = new ConnectionStore(host);
     this.#push = new PushStore(host, this.#limits);
     this.#frontends = new FrontendStore(host);
-    this.#peers = new PeerStore(host);
+    this.#shares = new ShareStore(host);
     this.#toolsPeople = new ToolsPeopleStore(host);
     this.#scheduleAsks = new ScheduleAsksStore(host, this.#push);
     this.#webSignIn = new WebSignIn(ctx, env, (what) =>
@@ -80,8 +80,8 @@ export class Auth extends DurableObject<Env> {
   get frontends(): FrontendStore {
     return this.#frontends;
   }
-  get peers(): PeerStore {
-    return this.#peers;
+  get shares(): ShareStore {
+    return this.#shares;
   }
   get toolsPeople(): ToolsPeopleStore {
     return this.#toolsPeople;
@@ -111,7 +111,7 @@ export class Auth extends DurableObject<Env> {
       this.#tokens,
       this.#frontends,
       this.#limits,
-      this.#peers,
+      this.#shares,
       this.#webSignIn,
       this.#push,
       this.#connections,

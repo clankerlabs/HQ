@@ -9,7 +9,6 @@ import {
   clusterBucketUrl,
   clusterIdentity,
   hostServesApp,
-  identityKeyRef,
 } from "../schema/gateway-config.ts";
 import {
   assessKeyExchange,
@@ -367,22 +366,6 @@ async function skewReport(
           "ok",
           `gateway ${host.gateway.host}: a node of a cluster on ${clusterBucketUrl(cluster)} (key \`${cluster.keyRef}\`, port ${host.gateway.cluster?.port}, reached on the tailnet as ${host.gateway.cluster?.advertise ?? host.id}); every host of this gateway must name the same bucket, prefix and key`,
         );
-      if (host.gateway.identity) {
-        const peers = host.gateway.peers ?? [];
-        const boards = Object.keys(host.gateway.boardPeers ?? {});
-        add(
-          "gateway",
-          "ok",
-          `gateway ${host.gateway.host}: signs as \`${host.gateway.identity.id}\` among other gateways (key \`${identityKeyRef(host)}\`, experimental); ${peers.length} peer(s) pinned${peers.length ? ` (${peers.map((p) => p.id).join(", ")})` : ""}, ${boards.length} board(s) open to a peer's team; every host of this gateway must name the same identity and key`,
-        );
-        for (const p of peers)
-          if (!p.origin.startsWith("https://"))
-            add(
-              "gateway",
-              "warn",
-              `gateway ${host.gateway.host}: the peer ${p.id} has the origin ${p.origin}, which is not https`,
-            );
-      }
       const tunnelLine = gatewayTunnelDoctorLine(host);
       if (tunnelLine) add("gateway", "ok", tunnelLine);
     } else add("gateway", "ok", `host ${host.id} runs no gateway`);

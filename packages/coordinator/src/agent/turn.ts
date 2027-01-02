@@ -13,8 +13,10 @@ import {
 } from "./acp.ts";
 import { SPOKEN, withoutMention } from "./addressing.ts";
 import { Answer } from "./answer.ts";
+import { messagesOf } from "./board-posts.ts";
 import { MAX_HOPS, hopsOf } from "./hops.ts";
 import { interruptRun } from "./leftovers.ts";
+import { choiceIn, type ModelChoice } from "./models.ts";
 import {
   chooseOption,
   optionList,
@@ -336,6 +338,8 @@ export class Turn implements SessionListener {
       accepts: session.accepts,
       workPlace: thread.workPlace,
     });
+    const choice = await this.modelChoice(isFresh);
+    if (choice) await session.choose(choice);
     // Read where nothing but a move comes between it and the prompt: between turns, or while the files and the prompt
     // were made, the session may have left the mode it is run in. It is moved back, and not run when it cannot be.
     await session.ensureMode();
@@ -351,6 +355,21 @@ export class Turn implements SessionListener {
       result: "failed",
       why: `the agent stopped: ${result.stopReason}`,
     };
+  }
+
+  /** The model the message asks for. A session just opened is put on the one its conversation last asked for. */
+  private async modelChoice(isFresh: boolean): Promise<ModelChoice | null> {
+    const { runner, message: m } = this;
+    const thread =
+      isFresh && m.re ? messagesOf(await runner.posts.thread(m.re)) : [];
+    const earlier = thread.slice(
+      0,
+      Math.max(
+        0,
+        thread.findIndex((x) => x.id === m.id),
+      ),
+    );
+    return choiceIn([...earlier, m], runner.self.principal);
   }
 
   /**

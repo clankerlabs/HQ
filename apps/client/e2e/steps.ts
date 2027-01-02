@@ -40,3 +40,14 @@ export const until = <T>(
   what: string,
   timeoutMs = 15000,
 ) => waitFor(ask, { what, timeoutMs, every: 100 });
+
+/** Picks one of my agents in the message box, on the model it was last on. */
+export async function pickAgent(
+  page: Page,
+  harness: "claude" | "codex" | "antigravity",
+): Promise<void> {
+  await page.locator(id("agent-pick")).click();
+  await page.locator(id(`agent-pick-agents-${harness}`)).click();
+  await page.keyboard.press("Escape");
+  await page.locator(id("agent-pick-list")).waitFor({ state: "detached" });
+}

@@ -26,7 +26,6 @@ import {
   AudioLines,
   Bot,
   Check,
-  ChevronDown,
   FileText,
   ImagePlus,
   LoaderCircle,
@@ -68,6 +67,15 @@ import {
 } from "@/composer/chips.ts";
 import { composeExpiresIn, composeFor } from "@/composer/compose.ts";
 import { CHAT, HOME } from "@/copy/index.ts";
+import { AgentPick } from "@/composer/agent-pick.tsx";
+import { Choice } from "@/composer/choice.tsx";
+import {
+  choiceIn,
+  choiceLabels,
+  offeredChoice,
+  type ModelChoice,
+} from "@/chat/models.ts";
+import { useMyAgent } from "@/chat/use-ask.ts";
 import { friendly } from "@/app/errors.ts";
 import { clearDraft, getDraft, setDraft } from "@/composer/drafts.ts";
 import { youPath } from "@/app/places.ts";
@@ -163,11 +171,8 @@ interface Props {
   tag?: Message | null;
   /** After a message was sent from here, with the board's copy of it once it is there: where it is shown is somewhere else. */
   onSent?: (sent: Promise<Message | null>) => void;
-  /** Where a conversation begins and there are several agents to choose from: a button in the box says which one it is with, and changes it. */
-  pick?: {
-    agents: readonly { id: string }[];
-    choose: (id: string) => void;
-  } | null;
+  /** Where a conversation begins: another of my agents was chosen for it. */
+  onAgent?: (agent: string) => void;
 }
 
 /** A file to upload for the chip of `key`. */
@@ -175,47 +180,6 @@ interface ChipUpload {
   key: string;
   name: string;
   blob: Blob;
-}
-
-/** One quiet choice inside the box: its value, and the device's own list over the whole button. */
-function Choice({
-  value,
-  options,
-  label,
-  testID,
-  disabled,
-  onChoose,
-}: {
-  value: string;
-  options: readonly { id: string; name: string }[];
-  label: string;
-  testID: string;
-  disabled?: boolean;
-  onChoose: (id: string) => void;
-}) {
-  return (
-    <label className="relative flex min-h-11 min-w-0 items-center gap-1 pr-2 pl-3 text-xs text-muted-foreground hover:text-foreground sm:min-h-9">
-      <span className="truncate">
-        {options.find((o) => o.id === value)?.name}
-      </span>
-      <ChevronDown aria-hidden className="size-3.5 shrink-0" />
-      {/* 16px, or a phone zooms in on it. */}
-      <select
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChoose(e.target.value)}
-        aria-label={label}
-        data-testid={testID}
-        className="absolute inset-0 w-full cursor-pointer appearance-none text-base opacity-0"
-      >
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
 }
 
 export function Composer({
@@ -226,7 +190,7 @@ export function Composer({
   testID = "composer",
   tag = null,
   onSent,
-  pick: agents = null,
+  onAgent,
 }: Props) {
   const { actions, me, board, agentsHere, state, compose, setCompose } =
     useChat();
@@ -300,12 +264,11 @@ export function Composer({
     store.ownerOf(owner).toLowerCase() === String(me || "").toLowerCase()
       ? owner
       : null;
-  // Who the box is to, where that can be changed.
-  const to =
-    agents && agents.agents.length > 1
-      ? (agents.agents.find((g) => store.agentChannel(g.id) === channel)?.id ??
-        null)
-      : null;
+  const mine = useMyAgent();
+  // Which of my agents the box is to. A conversation stays with the one it began with.
+  const to = mine.all.find((g) => store.agentChannel(g.id) === channel);
+  // The model chosen here for a conversation that goes on: it goes with the next message.
+  const [switched, setSwitched] = useState<ModelChoice | null>(null);
   const copies =
     !re && myAgent ? (store.agentOf(state, myAgent)?.copies ?? null) : null;
   const at = sel >= 0 ? mentionAt(text, sel) : null;
@@ -501,14 +464,28 @@ export function Composer({
     if (typeof cursor === "number") setSel(cursor);
   };
 
-  // What is written so far goes with the choice.
-  const pickAgent = (id: string) => {
+  const chooseAgent = (id: string, choice: ModelChoice | null) => {
+    if (re) {
+      setSwitched(choice);
+      return;
+    }
+    mine.choose(id, choice);
+    if (id === to?.id) return;
+    // What is written so far goes with the choice.
     const next = keyIn(store.agentChannel(id));
     setDraft(next, text);
     clearDraft(key);
     moveChips(key, next);
-    agents?.choose(id);
+    onAgent?.(id);
   };
+  const choiceHere = (agent: store.AgentRow) =>
+    re
+      ? offeredChoice(
+          agent.models,
+          switched ??
+            choiceIn(store.thread(state, re), (m) => store.isMine(state, m)),
+        )
+      : mine.choiceOf(agent);
 
   const clear = () => {
     clearDraft(key);
@@ -588,8 +565,12 @@ export function Composer({
       re,
       text: body,
       files,
-      ...(copies && ownCopy ? { labels: { copy: "new" } } : {}),
+      labels: {
+        ...(copies && ownCopy ? { copy: "new" } : {}),
+        ...choiceLabels(re || !to ? switched : mine.choiceOf(to)),
+      },
     });
+    setSwitched(null);
     setOwnCopy(false);
     onSent?.(sent);
     return undefined;
@@ -880,21 +861,15 @@ export function Composer({
                 enterKeyHint={coarse ? "enter" : "send"}
                 className="max-h-[max(168px,40dvh)] min-h-11 w-full min-w-0 resize-none bg-transparent px-3 py-2.5 text-base leading-6 outline-none placeholder:text-dim md:text-[15px]"
               />
-              {(to && agents) || (copies && myAgent) ? (
+              {to ? (
                 <div className="flex max-w-full self-start">
-                  {to && agents ? (
-                    <Choice
-                      value={to}
-                      disabled={uploading}
-                      label={HOME.pick}
-                      testID="agent-pick"
-                      onChoose={pickAgent}
-                      options={agents.agents.map((g) => ({
-                        id: g.id,
-                        name: store.nameOf(state, g.id),
-                      }))}
-                    />
-                  ) : null}
+                  <AgentPick
+                    agents={re ? [to] : mine.all}
+                    agent={to}
+                    choiceOf={choiceHere}
+                    onChoose={chooseAgent}
+                    disabled={uploading}
+                  />
                   {copies && myAgent ? (
                     <Choice
                       value={ownCopy ? "new" : "agent"}

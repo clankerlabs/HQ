@@ -228,6 +228,9 @@ export interface AgentPrompt {
   sessionId: string;
   text: string;
   images: unknown[];
+  /** What it was on; absent for an agent that offers no model. */
+  model?: string;
+  effort?: string | null;
 }
 
 export interface AgentHandle {

@@ -66,7 +66,7 @@ export const ROUTES: readonly string[] = [
   "DELETE /w/:ws/repos/:name           remove a repo (a person who manages the workspace's board)",
   "POST   /w/:ws/repos/:name/head      {sha, agent?, message?, expect?, force?, provenance?}  publish a new head (409 head_moved if `expect` is not the head; 409 head_regressed for a commit it was already at, unless `force`)",
   "GET    /w/:ws/agents                list agents and their local state",
-  "POST   /w/:ws/agents/:id/heartbeat  {info?: {harness, working, task, auth, pod?: {project, hostname, selected, members}}, repos?: {name: {head, branch, dirty, status, detail}}, log?}",
+  "POST   /w/:ws/agents/:id/heartbeat  {info?: {harness, working, task, auth, models?, pod?: {project, hostname, selected, members}}, repos?: {name: {head, branch, dirty, status, detail}}, log?}",
   "DELETE /w/:ws/agents/:id            remove an agent",
   "GET    /w/:ws/agents/:id/log?after= its own log lines (sent with its heartbeats), for the agent and its owner only",
   "POST   /w/:ws/agents/:id/activity   {kind: run.started|run.finished, where, steps, files, state, duration_ms} (the agent or its owner)",

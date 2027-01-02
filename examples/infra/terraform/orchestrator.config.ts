@@ -12,7 +12,7 @@ import { orchestrator } from "@clankerlabs/orchestrator";
 
 export default orchestrator.app({
   name: "acme-shop",
-  engine: ">=5.2.0 <6.0.0",
+  engine: ">=5.3.0 <6.0.0",
   // The account that holds the stored values and the published outputs: replace it with yours.
   state: { accountId: "0123456789abcdef0123456789abcdef" },
   stages: { staging: {}, production: {} },

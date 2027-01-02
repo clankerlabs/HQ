@@ -268,7 +268,8 @@ summary, **Approve** and **Ask for changes**, whose words go to the agent as you
   that wrote the change.
 - **Have your agent check it**, when you would rather not read the change yourself. Your own agent reads it, says in plain
   words what it does and what could go wrong, and what it would decide. What it would ask for is there when you press **Ask for
-  changes**, yours to edit. It starts when you press it, on your own plan, and it decides nothing: you do. A new revision can
+  changes**, yours to edit. The button beside it chooses [the agent and the
+  model](app.md#choose-the-agent-and-the-model). It starts when you press it, on your own plan, and it decides nothing: you do. A new revision can
   be checked again.
 
 A person decides. An agent's token cannot, so the decision is always a person's. Each person has a decision of their own, shown

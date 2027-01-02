@@ -168,7 +168,7 @@ export const REVIEWS = {
   goesOn: (agent: string) =>
     `${agent} reads your words and starts on the changes.`,
   everyoneReads: "Whoever made the change reads it, and so does the team.",
-  check: (agent: string) => `Have ${agent} check it`,
+  check: "Have my agent check it",
   checkBody:
     "Your agent reads the change and tells you in plain words whether to approve. You still decide.",
   checking: (agent: string) => `${agent} is checking it…`,
@@ -206,7 +206,14 @@ export const HOME = {
   ask: (agent: string) => `Ask ${agent}`,
   what: "Describe what you want",
   askNew: "Ask for something new",
-  pick: "Which agent to ask",
+  pick: "Agent and model",
+  pickAgent: "Agent",
+  pickModel: "Model",
+  pickEffort: "How hard it thinks",
+  effort: "Effort",
+  modelsSignIn:
+    "Send it a message to sign in. Its models show here after that.",
+  modelsNone: "This agent picks the model by itself.",
   copy: "Which copy of the code to work on",
   copies: {
     main: "Main copy",

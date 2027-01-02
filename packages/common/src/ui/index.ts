@@ -13,6 +13,7 @@ export * from "./drawer.tsx";
 export * from "./dropdown-menu.tsx";
 export * from "./input.tsx";
 export * from "./label.tsx";
+export * from "./popover.tsx";
 export * from "./segmented.tsx";
 export * from "./sonner.tsx";
 export * from "./state-panel.tsx";

@@ -1,6 +1,7 @@
 // src/chat/board-state.ts -- a board as the app holds it (src/chat/chat-store.ts changes it), as types.
 
 import type {
+  AgentModels,
   ActorInfo,
   Attachment,
   Board,
@@ -32,6 +33,8 @@ export interface AgentRow {
   harness: string | null;
   /** The code a conversation with it works on unless it asks for a new copy: the main one or the agent's own; null when it can make no copy. */
   copies: "main" | "own" | null;
+  /** What it offers to choose from; null while it has not said, or has one model. */
+  models: AgentModels | null;
   task: string;
   pod: { project?: string } | null;
   card: {

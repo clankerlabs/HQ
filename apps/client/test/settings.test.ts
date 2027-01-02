@@ -38,6 +38,7 @@ test("notifications, the board and the agent last written to are stored -- never
     notifications: "on",
     board: "",
     agent: "",
+    models: "",
     firstSteps: "",
   });
   // What an earlier version or a caller may hand over besides the settings: only the settings are written.
@@ -98,7 +99,7 @@ test("what this browser remembers is per person: the next person on a shared bro
   const bob = S.scoped(st, "bob");
   assert.deepEqual(
     await S.load(bob),
-    { notifications: "on", board: "", agent: "", firstSteps: "" },
+    { notifications: "on", board: "", agent: "", models: "", firstSteps: "" },
     "bob starts from the defaults",
   );
   assert.equal(
@@ -122,6 +123,7 @@ test("before anyone is known nothing is read and nothing is kept", async () => {
     notifications: "on",
     board: "",
     agent: "",
+    models: "",
     firstSteps: "",
   });
   await S.save(nobody, { board: "leak" });

@@ -68,6 +68,7 @@ import { Heartbeat } from "./heartbeat.ts";
 import { closeLeftovers } from "./leftovers.ts";
 import { RunnerLog } from "./log.ts";
 import { loginSpec, type LoginSpec } from "./login.ts";
+import { readModels, type Models } from "./models.ts";
 import { Places } from "./places.ts";
 import {
   podRecordPath,
@@ -87,7 +88,11 @@ import { Questions } from "./questions.ts";
 import type { Run, Stopping } from "./run.ts";
 import type { Heads, RunActivity, RunWhere } from "./run-report.ts";
 import { SavedState } from "./saved-state.ts";
-import type { AgentProgram, PromptBlock } from "./session.ts";
+import {
+  AgentSession,
+  type AgentProgram,
+  type PromptBlock,
+} from "./session.ts";
 import { SignIn } from "./sign-in.ts";
 import { clip } from "./text.ts";
 import { Thread } from "./thread.ts";
@@ -110,6 +115,8 @@ const LAST_WORDS_MS = 8000;
  * supervisor starts the runner again with a fresh one.
  */
 const AUTH_TRIES = 5;
+/** How long an agent has to say which models it offers. */
+const MODELS_MS = 60_000;
 const CLOSED_ASK =
   "That question is closed: it was answered, or the agent restarted. Ask again to start over.";
 const CLOSED_RUN =
@@ -189,6 +196,10 @@ export class AgentRunner {
   readonly doing = new Map<string, string>();
   /** Where each repository under the working directory stands. */
   repos: Heads = {};
+  /** What its program offers to choose from: null when it offers nothing, undefined (the heartbeat leaves it out) until it has said. */
+  private models: Models | null | undefined;
+  /** The session that is asked for them. */
+  asking: AgentSession | null = null;
   status: StatusEmitter | null = null;
   stopped = false;
   private podInfo: Pod | null = null;
@@ -233,7 +244,11 @@ export class AgentRunner {
     this.signIn = new SignIn(
       options.login ?? loginSpec(harness, this.program),
       this,
-      () => void this.heartbeat(),
+      () => {
+        void this.heartbeat();
+        // Signed in, it offers what its owner's plan has.
+        if (this.signIn.state === "ok") void this.learnModels();
+      },
     );
     this.feed = new Feed((event) => this.handle(event), this);
     this.beats = new Heartbeat(
@@ -306,6 +321,7 @@ export class AgentRunner {
       `answering as ${me} with ${this.program.name} (${this.program.command}) in ${this.workspace.cwd}`,
     );
     await this.heartbeat(); // the owner's log starts with that line
+    void this.learnModels();
   }
 
   async loop(): Promise<void> {
@@ -366,7 +382,10 @@ export class AgentRunner {
   async stop(): Promise<void> {
     this.stopped = true;
     this.questions.stop();
-    await Promise.all([...this.threads.values()].map((t) => t.close()));
+    await Promise.all([
+      this.asking?.close(),
+      ...[...this.threads.values()].map((t) => t.close()),
+    ]);
     // The turns that ended with their agents write their last words before this returns, and a label the board refused
     // is tried once more, so a runner that is stopped does not leave a run `running` behind.
     let timer: NodeJS.Timeout | undefined;
@@ -417,9 +436,31 @@ export class AgentRunner {
         auth: this.signIn.state,
         pod: this.podInfo,
         copies: this.workspace.copiesOf(this.label),
+        models: this.models,
       },
       repos: this.repos,
     });
+  }
+
+  /** Asks the program which models it offers, in a session of its own that is sent nothing and is forgotten. */
+  private async learnModels(): Promise<void> {
+    if (this.asking || this.stopped) return;
+    const session = new AgentSession("models", this);
+    this.asking = session;
+    const late = setTimeout(() => void session.close(), MODELS_MS);
+    try {
+      await session.open(this.ownPlace);
+      this.models = await readModels(session, this.log);
+    } catch (e) {
+      this.log(`could not read the models it offers: ${messageOf(e)}`);
+    } finally {
+      clearTimeout(late);
+      await session.close();
+      session.forget();
+      this.saveState();
+      this.asking = null;
+    }
+    await this.heartbeat();
   }
 
   /** Who this agent is, for everyone who meets it. */

@@ -6,7 +6,13 @@
 import { useCallback } from "react";
 
 import * as store from "@/chat/chat-store.ts";
-import type { Message } from "@/api/answers.ts";
+import {
+  choiceLabels,
+  rememberedChoice,
+  withChoice,
+  type ModelChoice,
+} from "@/chat/models.ts";
+import type { Labels, Message } from "@/api/answers.ts";
 import { replyDraft } from "@/chat/ask.ts";
 import { checkDraft, checkKey } from "@/review/agent-check.ts";
 import type { ReviewSummary } from "@/review/review-shape.ts";
@@ -23,16 +29,20 @@ export interface Ask {
   draftReply: (m: Message, typed?: string) => void;
   /** Have my `agent` check a change for me. Its answer stands on the review (src/review/agent-check-view.tsx). */
   checkReview: (review: ReviewSummary, agent: string) => void;
+  /** The model chosen for one of my agents, as the labels of a message to it. */
+  modelLabels: (agent?: string) => Labels;
   /** Is this agent mine (its owner is the person)? */
   mine: (agent: string | null | undefined) => boolean;
   available: boolean;
 }
 
-/** Which of my agents a new conversation is with: the one chosen last, else the first. `choose` is null when there is one. */
+/** Which of my agents, and which of its models, a new conversation is with: the ones chosen last, else the first agent and its own model. */
 export function useMyAgent(): {
   agent: store.AgentRow | null;
   all: store.AgentRow[];
-  choose: ((id: string) => void) | null;
+  choiceOf: (agent: store.AgentRow) => ModelChoice | null;
+  /** `choice` null: the agent alone, on the model it had. */
+  choose: (agent: string, choice: ModelChoice | null) => void;
 } {
   const { settings, remember } = useApp();
   const all = useChat().sidebar.myAgents;
@@ -40,7 +50,12 @@ export function useMyAgent(): {
   return {
     agent,
     all,
-    choose: all.length > 1 ? (id) => void remember({ agent: id }) : null,
+    choiceOf: (row) => rememberedChoice(settings?.models, row),
+    choose: (id, choice) =>
+      void remember({
+        agent: id,
+        ...(choice ? { models: withChoice(settings?.models, id, choice) } : {}),
+      }),
   };
 }
 
@@ -77,7 +92,12 @@ export function useAsk(): Ask {
     actions,
     agentsHere,
   } = useChat();
-  const first = useMyAgent().agent?.id;
+  const { agent: last, all, choiceOf } = useMyAgent();
+  const first = last?.id;
+  const modelLabels = (agent?: string): Labels => {
+    const row = all.find((g) => g.id === agent);
+    return choiceLabels(row ? choiceOf(row) : null);
+  };
   const follow = useFollow();
   const mine = useCallback(
     (agent: string | null | undefined) =>
@@ -96,43 +116,39 @@ export function useAsk(): Ask {
     },
     [board, first, mine, navigate, setCompose],
   );
-  const tell = useCallback(
-    (text: string, agent?: string) => {
-      const to = agent || first;
-      if (!board || !agentsHere || !actions || !mine(to)) return;
-      const channel = store.agentChannel(to);
-      follow(channel, actions.send({ channel, text }));
-    },
-    [actions, agentsHere, board, first, follow, mine],
-  );
-  const draftReply = useCallback(
-    (m: Message, typed = "") => {
-      const thread = m.re ?? m.id;
-      if (first && actions)
-        void actions.send({
-          channel: store.agentChannel(first),
-          text: replyDraft(thread, m.text, store.authorOf(m), typed),
-          labels: { [store.REPLY_IN]: m.channel, [store.REPLY_TO]: thread },
-        });
-    },
-    [actions, first],
-  );
-  const checkReview = useCallback(
-    (review: ReviewSummary, agent: string) => {
-      if (actions && mine(agent))
-        void actions.send({
-          channel: store.agentChannel(agent),
-          text: checkDraft(review),
-          labels: { [store.CHECK_OF]: checkKey(review) },
-        });
-    },
-    [actions, mine],
-  );
+  const tell = (text: string, agent?: string) => {
+    const to = agent || first;
+    if (!board || !agentsHere || !actions || !mine(to)) return;
+    const channel = store.agentChannel(to);
+    follow(channel, actions.send({ channel, text, labels: modelLabels(to) }));
+  };
+  const draftReply = (m: Message, typed = "") => {
+    const thread = m.re ?? m.id;
+    if (first && actions)
+      void actions.send({
+        channel: store.agentChannel(first),
+        text: replyDraft(thread, m.text, store.authorOf(m), typed),
+        labels: {
+          [store.REPLY_IN]: m.channel,
+          [store.REPLY_TO]: thread,
+          ...modelLabels(first),
+        },
+      });
+  };
+  const checkReview = (review: ReviewSummary, agent: string) => {
+    if (actions && mine(agent))
+      void actions.send({
+        channel: store.agentChannel(agent),
+        text: checkDraft(review),
+        labels: { [store.CHECK_OF]: checkKey(review), ...modelLabels(agent) },
+      });
+  };
   return {
     ask,
     tell,
     draftReply,
     checkReview,
+    modelLabels,
     mine,
     available: !!first && !!board,
   };

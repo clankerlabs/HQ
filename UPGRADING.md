@@ -27,6 +27,11 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 5.3.0: any agent, any model
+
+- **The message box chooses the model too**, for each of your agents, and how hard it thinks ([Choose the agent and the model](docs/app.md#choose-the-agent-and-the-model)).
+  Update the gateway, then provision each pod once: the agent in it must be of this release to list its models.
+
 ## 5.2.0: a review anybody can decide on
 
 - **A review says in plain words what it does**, and its code is behind **See the code**. Agents write that summary (`--summary`, or `summary`

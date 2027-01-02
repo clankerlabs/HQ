@@ -262,7 +262,11 @@ test("a conversation that asks for a new copy works in worktrees of its own; a r
       pollWaitMs: 200,
       flushMs: 50,
     });
+    const before = readFileSync(record);
     await r.start();
+    // The session it asks for the models is not a conversation: the record leaves it out.
+    await waitFor(async () => !r.asking, { timeoutMs: 15_000 });
+    writeFileSync(record, before);
     return { r, loop: r.loop() };
   };
   const stop = async ({ r, loop }: { r: AgentRunner; loop: Promise<void> }) => {

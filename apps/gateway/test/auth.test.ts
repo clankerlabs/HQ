@@ -27,7 +27,13 @@ let srv: Awaited<ReturnType<typeof testServer>>;
 let dir: string;
 const WS = "auth-" + Date.now().toString(36);
 
+/**
+ * `cli` holds this process still for seconds, and the server hangs up on a connection that is idle for five: read that first, or
+ * the next request is written to a closed one.
+ */
+const hangUps = () => sleep(10);
 async function post(url: string, p: string, body: unknown, token?: string) {
+  await hangUps();
   const r = await fetch(url + p, {
     method: "POST",
     headers: {
@@ -39,6 +45,7 @@ async function post(url: string, p: string, body: unknown, token?: string) {
   return { status: r.status, data: await r.text().then(JSON.parse) };
 }
 async function get(url: string, p: string, token?: string) {
+  await hangUps();
   const r = await fetch(url + p, {
     headers: token ? { authorization: `Bearer ${token}` } : {},
   });

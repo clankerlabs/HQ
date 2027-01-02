@@ -149,6 +149,9 @@ function rig({
         () => null,
         (e) => e,
       );
+      // It first asks which models there are, in a session of its own: the record starts after that.
+      await waitFor(() => !runner.asking, { what: "the models to be read" });
+      writeFileSync(record, "");
       return r;
     },
     async dispose() {
@@ -886,7 +889,11 @@ test("3.5 signed out is not the session being gone: the same session is loaded a
     timeoutMs: 24_000,
     what: "the second run",
   });
-  assert.equal(r.sent("session/new").length, 1, "one session in all");
+  assert.deepEqual(
+    [...new Set(r.prompts().map((x) => x.sessionId))],
+    [saved],
+    "one conversation in all",
+  );
   const loads = r.sent("session/load").map((x) => x.params.sessionId);
   assert.ok(
     loads.length >= 2 && new Set(loads).size === 1 && loads[0] === saved,
@@ -1104,4 +1111,76 @@ test("5.5 the runner's A2A card claims no capability it does not serve: `capabil
     }).capabilities,
     {},
   );
+});
+
+// ---- the model a message asks for ------------------------------------------------------------------
+
+/** What the newest heartbeat says the agent offers. */
+const offeredBy = (r: Rig) => r.fake.heartbeats.at(-1)?.info.models;
+const answered = async (r: Rig, text: string, more = {}) => {
+  const m = r.fake.say(text, more);
+  await waitFor(
+    () =>
+      r.fake
+        .runs(m.id)
+        .some(
+          ({ labels }) => labels["run.of"] === m.id && labels.run !== "running",
+        ),
+    { timeoutMs: 24_000, what: `the answer to "${text}"` },
+  );
+  return m;
+};
+const SAYS = { FAKE_ACP_MODE: "say", FAKE_ACP_SAY: "done" };
+const askedOn = (r: Rig) =>
+  r.prompts().map(({ model, effort }) => [model, effort]);
+
+test("an agent says which models it offers and how hard each may think, before anybody writes to it; one that names none says so", async () => {
+  const r = await rig({ harness: "codex" }).start();
+  await waitFor(() => offeredBy(r), { what: "the models in the heartbeat" });
+  const { current, offered } = offeredBy(r);
+  assert.equal(current, "gpt-9-codex");
+  assert.deepEqual(
+    offered.map((m: Json) => [
+      m.id,
+      m.name,
+      m.effort,
+      m.efforts.map((e: Json) => e.id),
+    ]),
+    [
+      ["gpt-9-codex", "9 Codex", "medium", ["medium", "low", "high"]],
+      ["gpt-9-mini", "9 Mini", "medium", ["medium", "low"]],
+    ],
+  );
+  assert.equal(r.prompts().length, 0, "the agent was asked nothing");
+  assert.deepEqual(savedSessions(r), []);
+  const none = await rig({ harness: "antigravity" }).start();
+  assert.equal(offeredBy(none), null);
+});
+
+test("a message is answered by the model its labels name; the conversation stays on it, also when it is opened again; another conversation is not", async () => {
+  const r = await rig({ env: SAYS }).start();
+  const m = await answered(r, "one", {
+    labels: { model: "sonnet[1m]", effort: "high" },
+  });
+  await answered(r, "two", { re: m.id });
+  dropConnections(r);
+  await answered(r, "three", { re: m.id });
+  await answered(r, "four", { re: m.id, labels: { model: "haiku" } });
+  await answered(r, "elsewhere");
+  assert.deepEqual(askedOn(r), [
+    ["sonnet[1m]", "high"],
+    ["sonnet[1m]", "high"],
+    ["sonnet[1m]", "high"],
+    ["haiku", null],
+    ["default", "default"],
+  ]);
+});
+
+test("a model the agent does not offer is never replaced by another: the run fails and says which", async () => {
+  const r = await rig({ env: SAYS }).start();
+  const m = await answered(r, "go", { labels: { model: "gone-1" } });
+  const run = r.fake.runs(m.id)[0];
+  assert.equal(run.labels.run, "failed");
+  assert.match(run.text, /Claude Code does not offer the model "gone-1"/);
+  assert.equal(r.prompts().length, 0);
 });

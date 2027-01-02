@@ -1,5 +1,5 @@
 // src/device/settings.ts -- what the app remembers: whether notifications are on,
-// the board last open and the agent last written to.  The workspace is not a
+// the board last open, the agent last written to and its model.  The workspace is not a
 // setting: the
 // server names the one its fleet coordinates in (`/auth/config`).
 // Injected storage (platform.ts), so this file is plain TypeScript under
@@ -14,7 +14,12 @@
 // a script can read ever carries it.
 
 /** A remembered setting by name. */
-type SettingName = "notifications" | "board" | "agent" | "firstSteps";
+type SettingName =
+  | "notifications"
+  | "board"
+  | "agent"
+  | "models"
+  | "firstSteps";
 
 /** What the app remembers: every setting is a string (empty when nothing is kept). */
 type Settings = Record<SettingName, string>;
@@ -40,6 +45,7 @@ const SETTING_NAMES: readonly SettingName[] = [
   "notifications",
   "board",
   "agent",
+  "models",
   "firstSteps",
 ];
 
@@ -47,6 +53,7 @@ const KEYS: Readonly<Record<SettingName, string>> = {
   notifications: "clanker.notifications",
   board: "clanker.board",
   agent: "clanker.agent",
+  models: "clanker.models",
   firstSteps: "clanker.firstSteps",
 };
 
@@ -61,6 +68,8 @@ const DEFAULTS: Readonly<Settings> = {
   board: "",
   // Which of my agents the message box on Home writes to, when I have several.
   agent: "",
+  // The model each of my agents was last asked to use (src/chat/models.ts).
+  models: "",
   // 'done' once the first steps on Home were taken, or put away.
   firstSteps: "",
 };

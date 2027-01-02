@@ -171,6 +171,21 @@ interface StateRepo {
   head_at?: number | null;
 }
 
+/** A model an agent offers, in the agent's own words, and how hard it may think. */
+export interface AgentModel {
+  id: string;
+  name: string;
+  note: string;
+  efforts: { id: string; name: string }[];
+  /** How hard it thinks unless told. */
+  effort: string | null;
+}
+export interface AgentModels {
+  /** The one it uses unless told. */
+  current: string;
+  offered: AgentModel[];
+}
+
 /** An agent of the workspace as its feed lists it. */
 export interface WorkspaceAgent {
   id: string;
@@ -181,6 +196,7 @@ export interface WorkspaceAgent {
     harness?: string | null;
     task?: string;
     copies?: "main" | "own" | null;
+    models?: AgentModels | null;
     pod?: { project?: string } | null;
   };
   card?: {

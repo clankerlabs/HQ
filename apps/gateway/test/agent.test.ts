@@ -612,11 +612,14 @@ test("not signed in: the owner is asked on the board, hands the code to the gate
     assert.equal(runner.signIn.state, "ok");
     assert.equal(prompts().length, 1, "the same message, answered once");
     assert.equal((await agent()).info.auth, "ok");
+    // Of its sign-in alone: what it offers to choose from is told apart, whenever it has said so.
     const told = (
       await api("GET", "/events?since=0&as=alice")
     ).data.events.filter(
-      (e: { type: string; data: { agent: string } }) =>
-        e.type === "agent.updated" && e.data.agent === "alice.pod",
+      (e: { type: string; data: { agent: string; auth?: string } }) =>
+        e.type === "agent.updated" &&
+        e.data.agent === "alice.pod" &&
+        e.data.auth,
     );
     assert.deepEqual(
       told.map((e: { data: { auth: unknown } }) => e.data.auth).slice(-2),

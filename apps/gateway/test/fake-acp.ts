@@ -254,6 +254,87 @@ const opened = () => {
 };
 // session id -> its current mode
 const sessions = new Map<string, string>();
+// What each adapter offers to choose from: a model's efforts are listed while the session is on that model, and a
+// model without any lists none. The names are made up; the shapes are the adapters' own.
+const effortsOf = (...ids: string[]) =>
+  ids.map((id) => ({ value: id, name: id[0]!.toUpperCase() + id.slice(1) }));
+const MODELS = {
+  claude: [
+    {
+      value: "default",
+      name: "Default",
+      description: "Opus 9, for most work",
+      efforts: effortsOf("default", "low", "medium", "high"),
+    },
+    {
+      value: "sonnet[1m]",
+      name: "Sonnet 9",
+      description: "Quick, for everyday work",
+      efforts: effortsOf("default", "low", "high"),
+    },
+    {
+      value: "haiku",
+      name: "Haiku 9",
+      description: "The fastest answers",
+      efforts: [],
+    },
+  ],
+  codex: [
+    {
+      value: "gpt-9-codex",
+      name: "9 Codex",
+      description: "Made for code",
+      efforts: effortsOf("medium", "low", "high"),
+    },
+    {
+      value: "gpt-9-mini",
+      name: "9 Mini",
+      description: "Smaller and faster",
+      efforts: effortsOf("medium", "low"),
+    },
+  ],
+  antigravity: [],
+};
+const chosen = new Map<string, { model: string; effort: string | null }>();
+const modelOf = (sessionId: string) => {
+  const first = MODELS[harness][0]!;
+  return (
+    chosen.get(sessionId) ?? {
+      model: first.value,
+      effort: first.efforts[0]?.value ?? null,
+    }
+  );
+};
+const modelOptions = (sessionId: string) => {
+  const { model, effort } = modelOf(sessionId);
+  const { efforts = [] } = MODELS[harness].find((m) => m.value === model) ?? {};
+  return [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: model,
+      options: MODELS[harness].map(({ value, name, description }) => ({
+        value,
+        name,
+        description,
+      })),
+    },
+    ...(efforts.length
+      ? [
+          {
+            id: harness === "codex" ? "reasoning_effort" : "effort",
+            name: "Effort",
+            category: "thought_level",
+            type: "select",
+            currentValue: effort,
+            options: efforts,
+          },
+        ]
+      : []),
+  ];
+};
 const modeStateOf = (sessionId: string) => ({
   currentModeId: sessions.get(sessionId),
   availableModes: MODES[harness],
@@ -274,14 +355,7 @@ const configOf = (sessionId: string) => {
         description: m.description,
       })),
     },
-    {
-      id: "model",
-      name: "Model",
-      category: "model",
-      type: "select",
-      currentValue: "the-model",
-      options: [{ value: "the-model", name: "The model" }],
-    },
+    ...modelOptions(sessionId),
   ];
   return options;
 };
@@ -462,11 +536,27 @@ async function handle(msg: Json) {
     if (
       msg.method === "session/set_config_option" &&
       msg.params.configId !== "mode"
-    )
+    ) {
+      const option = modelOptions(sessionId).find(
+        (o) => o.id === msg.params.configId,
+      );
+      if (!option?.options.some((o) => o.value === target))
+        return send({
+          id: msg.id,
+          error: { code: -32602, message: "Invalid params" },
+        });
+      if (option.category === "model") {
+        const model = MODELS[harness].find((m) => m.value === target);
+        chosen.set(sessionId, {
+          model: target,
+          effort: model?.efforts[0]?.value ?? null,
+        });
+      } else chosen.set(sessionId, { ...modelOf(sessionId), effort: target });
       return send({
         id: msg.id,
-        error: { code: -32602, message: "Invalid params" },
+        result: { configOptions: configOf(sessionId) },
       });
+    }
     if (
       process.env.FAKE_ACP_SET_MODE === "refuse" ||
       !MODES[harness].some((m) => m.id === target)
@@ -526,7 +616,12 @@ async function handle(msg: Json) {
     if (process.env.FAKE_ACP_LOG)
       appendFileSync(
         process.env.FAKE_ACP_LOG,
-        JSON.stringify({ sessionId, text, images }) + "\n",
+        JSON.stringify({
+          sessionId,
+          text,
+          images,
+          ...(MODELS[harness].length ? modelOf(sessionId) : {}),
+        }) + "\n",
       );
     if (mode === "hang") {
       update(sessionId, {

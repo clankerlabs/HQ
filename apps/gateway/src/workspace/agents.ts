@@ -238,6 +238,12 @@ export class Agents {
       // Whether its coding agent is signed in, and which dev container its pod's public name shows, are in every sidebar.
       if (info.auth !== undefined && info.auth !== before.auth)
         log.emit("agent.updated", { agent: id, auth: info.auth });
+      // The models it offers are in every message box.
+      if (
+        info.models !== undefined &&
+        JSON.stringify(info.models) !== JSON.stringify(before.models ?? null)
+      )
+        log.emit("agent.updated", { agent: id, models: true });
       if (
         info.pod !== undefined &&
         (at(info.pod, "selected") ?? null) !==

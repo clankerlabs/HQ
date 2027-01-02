@@ -488,6 +488,7 @@ function agentRow(a: WorkspaceAgent): AgentRow {
     auth: info.auth || "unknown",
     harness: info.harness || null,
     copies: info.copies || null,
+    models: info.models?.offered?.length ? info.models : null,
     task: info.task || "",
     pod: info.pod || null,
     card: a.card || null,

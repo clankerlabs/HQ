@@ -52,13 +52,26 @@ Home opens with three things to do: ask your agent for something, connect GitHub
 notifications on). Each is ticked when it is done, wherever you did it, and the list goes after the last or when you press **Hide**.
 Somebody who cannot set GitHub up for the team sees whom to ask. A step this device or this HQ does not offer is not listed.
 
-On a phone the box at the foot of Home goes straight to your agent; on a computer, **Ask for something new** opens an empty conversation. The lines over the box and in an empty conversation are things to ask: one tap sends one. Each connector you connect brings its own. The button in the box names the agent you write to. Press it to pick Claude Code, Codex or Antigravity: what you wrote stays, and the choice is kept. A conversation stays with the agent it began with, and an agent you have not used yet asks you to sign it in at your first message.
+On a phone the box at the foot of Home goes straight to your agent; on a computer, **Ask for something new** opens an empty conversation. The lines over the box and in an empty conversation are things to ask: one tap sends one. Each connector you connect brings its own. The button in the box names the agent and the model you write to, and changes both ([Choose the agent and the model](#choose-the-agent-and-the-model)).
+
+## Choose the agent and the model
+
+Press the button in the message box. It lists your agents (Claude Code, Codex, Antigravity), the models of the one you look at, and **Effort**: how
+hard it thinks before it answers. One more tap picks a model; to change the agent too, tap it first. What you wrote stays, and your browser
+keeps the choice of each agent for the next conversation. What the app asks an agent for you, such as **Draft reply**, goes to the same choice.
+
+- **In a conversation** the button changes the model from your next message on. The conversation stays with the agent it began with.
+- **The list is the agent's own.** Each agent says which models it offers, and HQ names none itself. An agent that lists no models picks by itself. One
+  you have not used yet asks you to sign it in at your first message, and shows its models after that.
+- **No model is replaced by another.** When an agent no longer offers the model you chose, its answer says so, and you choose again.
+- An automation runs on the agent's own default model.
 
 ## The way through each job
 
 | You want to                                          | Go                                                                                                                                                                                                         |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ask your agent for something                         | Home, the message box on a phone or **Ask for something new** on a computer                                                                                                                                |
+| Change the agent or the model                        | The button in the message box ([how](#choose-the-agent-and-the-model))                                                                                                                                     |
 | Answer an agent's question                           | Home, **Allow** or **Deny** on its line. Open the line for **Allow until it finishes**                                                                                                                     |
 | Ask about a teammate's conversation with their agent | Team, the person, their agent, the conversation, **Ask my agent**. Your own agent reads it and answers you                                                                                                 |
 | Ask a teammate something                             | Tag them, `@` and their name, in a channel                                                                                                                                                                 |

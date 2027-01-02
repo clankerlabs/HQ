@@ -10,6 +10,8 @@ import {
   RpcRefusal,
   isAuthRequired,
   modeState,
+  selectEntries,
+  selectOption,
   type Initialized,
   type OpenedSession,
   type PermissionOutcome,
@@ -18,6 +20,7 @@ import {
   type SessionMode,
   type SessionUpdate,
 } from "./acp.ts";
+import type { ModelChoice } from "./models.ts";
 import { rejectOption } from "./permission.ts";
 import type { SavedState } from "./saved-state.ts";
 import type { Place as WorkPlace } from "./workspace.ts";
@@ -69,6 +72,8 @@ export class AgentSession {
   conn: AcpConnection | null = null;
   id: string | null;
   mode: SessionMode | null = null;
+  /** Its config options, as the agent last said them. */
+  options: unknown = null;
   /** What a prompt may carry besides text. */
   accepts: PromptCapabilities = {};
   /** Whose prompt it is answering. Between turns nobody listens, and no question is answered for anyone. */
@@ -143,6 +148,7 @@ export class AgentSession {
   }
 
   private onUpdate(update: SessionUpdate): void {
+    if (update.configOptions) this.options = update.configOptions;
     const now = this.modeIn(update);
     if (now) {
       this.mode = now;
@@ -214,6 +220,7 @@ export class AgentSession {
       // The answer that opened the session says what mode it is in now (updates that came before it were sent
       // before it).
       this.mode = modeState(opened);
+      this.options = opened.configOptions;
       this.host.saveState();
       await this.ensureMode();
     } catch (e) {
@@ -327,7 +334,7 @@ export class AgentSession {
     if (from.legacy?.includes(want)) await this.setMode(want, from);
     // The option is the agent's own account of its mode: when there is one, it has the last word.
     if (from.configId && (this.mode === from || this.mode?.id === want))
-      await this.setModeOption(want, from, from.configId);
+      await this.setOption(from.configId, want);
     else if (this.mode === from)
       throw new ModeRefused("the agent offers no way to move it");
     return this.mode?.id ?? from.id;
@@ -347,18 +354,35 @@ export class AgentSession {
     if (this.mode === from) this.mode = { ...from, id: want };
   }
 
-  private async setModeOption(
-    want: string,
-    from: SessionMode,
-    configId: string,
-  ): Promise<void> {
+  private async setOption(configId: string, value: string): Promise<void> {
     const answer = await this.request<OpenedSession | null>(
       "session/set_config_option",
-      { sessionId: this.id, configId, value: want },
+      { sessionId: this.id, configId, value },
     );
-    // The answer is the session's options as they now are.
-    const now = modeState({ configOptions: answer?.configOptions });
-    if (now) this.mode = { ...now, legacy: from.legacy };
+    // The answer is the session's options as they now are, its mode among them.
+    if (!answer?.configOptions) return;
+    this.options = answer.configOptions;
+    const now = modeState(answer);
+    if (now) this.mode = { ...now, legacy: this.mode?.legacy ?? now.legacy };
+  }
+
+  /** Puts the session on the model a message asks for. Throws when the agent does not offer it: no other is used in its place. */
+  async choose({ model, effort }: ModelChoice): Promise<void> {
+    await this.select("model", model);
+    if (effort) await this.select("thought_level", effort);
+  }
+
+  private async select(
+    category: "model" | "thought_level",
+    want: string,
+  ): Promise<void> {
+    const option = selectOption(this.options, category);
+    if (option?.currentValue === want) return;
+    if (!option || !selectEntries(option).some((o) => o.value === want))
+      throw new Error(
+        `${this.host.program.name} does not offer the ${category === "model" ? "model" : "effort"} "${want}": choose another and send it again`,
+      );
+    await this.setOption(option.id, want);
   }
 }
 

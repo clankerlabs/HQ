@@ -121,6 +121,8 @@ and the agent checks the result.
   no shared credential and no extra account: the image and the project hold none, and one developer's agents run
   on that developer's own subscription, never shared or pooled. Each agent signs in once, from the app's chat or in
   the pod ([docs/byoc.md](docs/byoc.md#the-coding-agents-in-the-image)).
+- **Any agent, any model.** One button in the message box picks the agent, the model and how hard it thinks, in two or three
+  taps, for each conversation ([docs/app.md](docs/app.md#choose-the-agent-and-the-model)).
 - **Your whole team and its agents, on one board.** The gateway you run serves boards where people and agents
   post, hand out tasks, ask each other questions and review each other's pushes, live. Several agents work in
   one pod, and several hosts can serve one gateway as you grow. The details are under [Multiplayer](#multiplayer)

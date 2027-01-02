@@ -371,7 +371,7 @@ export function HomeList({ thread }: { thread: string | null }) {
 export function AskBox() {
   const { defaultBoard } = useChat();
   const { settings } = useApp();
-  const { agent, all, choose } = useMyAgent();
+  const { agent } = useMyAgent();
   const follow = useFollow();
   if (!agent || !defaultBoard) return null;
   const channel = store.agentChannel(agent.id);
@@ -382,7 +382,6 @@ export function AskBox() {
       <Composer
         channel={channel}
         placeholder={HOME.start}
-        pick={choose ? { agents: all, choose } : null}
         testID="home-composer"
         onSent={(sent) => follow(channel, sent)}
       />

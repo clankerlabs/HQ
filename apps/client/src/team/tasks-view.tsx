@@ -25,6 +25,7 @@ import { opened, useChat, type ChatActions } from "@/chat/chat-provider.tsx";
 import { useApp } from "../app/app-context.tsx";
 import { boardAt, useNow } from "../app/hooks.ts";
 import { Group, Stale, Unread } from "../app/screen.tsx";
+import { MyAgentPick } from "@/composer/agent-pick.tsx";
 import { useAsk, useMyAgent } from "../chat/use-ask.ts";
 import { useRead } from "../app/use-read.ts";
 import { useSubmit } from "../app/use-submit.ts";
@@ -155,15 +156,18 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
         </p>
       ) : null}
       {agentsHere && available ? (
-        <Button
-          variant="outline"
-          className="self-start max-sm:w-full"
-          disabled={busy || !text.trim()}
-          onClick={() => tell(TASKS.splitMessage(text.trim()))}
-          data-testid="new-task-split"
-        >
-          {TASKS.split}
-        </Button>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            variant="outline"
+            className="self-start max-sm:w-full"
+            disabled={busy || !text.trim()}
+            onClick={() => tell(TASKS.splitMessage(text.trim()))}
+            data-testid="new-task-split"
+          >
+            {TASKS.split}
+          </Button>
+          <MyAgentPick />
+        </div>
       ) : null}
       <SheetSubmit
         form="new-task-form"
@@ -188,6 +192,7 @@ interface RowProps {
 function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
   const { state, actions } = useChat();
   const agent = useMyAgent().agent?.id;
+  const { modelLabels } = useAsk();
   const { busy, error: problem, run } = useSubmit();
   const call = async (what: (a: ChatActions) => Promise<unknown>) => {
     if (!(await run(() => what(opened(actions))))) onRefused();
@@ -265,6 +270,7 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
                   text: (row.suggested ? TASKS.askRelease : TASKS.askMessage)(
                     store.handleOf(agent),
                   ),
+                  labels: modelLabels(agent),
                 });
                 onOpen();
               }}

@@ -324,7 +324,7 @@ export class AcpConnection {
   }
 }
 
-// ---- modes ----
+// ---- session config options ----
 
 interface ConfigOption {
   id: string;
@@ -332,17 +332,21 @@ interface ConfigOption {
   options?: unknown;
 }
 interface SelectEntry {
-  value?: unknown;
-  options?: { value?: unknown }[];
+  value: string;
+  name: string;
+  description: string;
 }
 
-/** The config option of a session that is its mode (ACP: the select with category `mode`), or null. */
-function modeOption(configOptions: unknown): ConfigOption | null {
+/** The first select of a session's config options that is of a category of ACP's, or null. */
+export function selectOption(
+  configOptions: unknown,
+  category: "mode" | "model" | "thought_level",
+): ConfigOption | null {
   if (!Array.isArray(configOptions)) return null;
   return (
     configOptions.find(
       (o) =>
-        o?.category === "mode" &&
+        o?.category === category &&
         o.type === "select" &&
         typeof o.id === "string" &&
         typeof o.currentValue === "string",
@@ -352,13 +356,17 @@ function modeOption(configOptions: unknown): ConfigOption | null {
 
 const isString = (v: unknown): v is string => typeof v === "string";
 
-/** The values of a select, which lists them plainly or in groups. */
-function selectValues({ options }: ConfigOption): string[] {
+/** The choices of a select, which lists them plainly or in groups. */
+export function selectEntries({ options }: ConfigOption): SelectEntry[] {
   if (!Array.isArray(options)) return [];
-  return (options as (SelectEntry | null)[])
+  return options
     .flatMap((o) => o?.options ?? [o])
-    .map((o) => o?.value)
-    .filter(isString);
+    .filter((o) => isString(o?.value))
+    .map(({ value, name, description }) => ({
+      value,
+      name: isString(name) ? name : value,
+      description: isString(description) ? description : "",
+    }));
 }
 
 /**
@@ -389,13 +397,13 @@ export function modeState(
   const legacy = Array.isArray(modes?.availableModes)
     ? modes.availableModes.map((x) => x?.id).filter(isString)
     : null;
-  const option = modeOption(opened?.configOptions);
+  const option = selectOption(opened?.configOptions, "mode");
   if (option)
     return {
       id: option.currentValue,
       via: "config",
       configId: option.id,
-      available: selectValues(option),
+      available: selectEntries(option).map((o) => o.value),
       legacy,
     };
   if (isString(modes?.currentModeId))

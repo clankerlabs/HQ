@@ -1,6 +1,7 @@
 // src/review/agent-check-view.tsx -- "Have my agent check it" on a review (src/review/agent-check.ts): one tap, and what the agent
 // says stands here, with what it suggests. Nothing starts without the tap, and only the person's own buttons decide.
 
+import { useState } from "react";
 import { Bot } from "lucide-react";
 
 import { Button } from "@clankerlabs/common/ui";
@@ -11,6 +12,7 @@ import * as store from "@/chat/chat-store.ts";
 import { opened, useChat } from "@/chat/chat-provider.tsx";
 import { Markdown } from "@/chat/markdown.tsx";
 import { useAsk, useMyAgent } from "@/chat/use-ask.ts";
+import { AgentPick } from "@/composer/agent-pick.tsx";
 import { CHAT, REVIEWS } from "@/copy/index.ts";
 import { Decide } from "@/home/decide.tsx";
 import { checkerOf, checkOf, type Check } from "@/review/agent-check.ts";
@@ -46,7 +48,7 @@ export function useAgentCheck(review: ReviewSummary | null): {
 export function AgentCheck({
   review,
   check,
-  agent,
+  agent: first,
 }: {
   review: ReviewSummary;
   check: Check | null;
@@ -55,17 +57,35 @@ export function AgentCheck({
   const { navigate } = useApp();
   const { state, actions, defaultBoard: board } = useChat();
   const { checkReview } = useAsk();
+  const { all, choiceOf, choose } = useMyAgent();
+  // The one proposed did not write the change; the one chosen here may have.
+  const [picked, setPicked] = useState<string | null>(null);
+  const agent = picked ?? first;
+  const row = all.find((g) => g.id === agent);
   const name = store.nameOf(state, check?.agent || agent);
   const start = (
-    <Button
-      variant="outline"
-      className="self-start max-sm:w-full pointer-coarse:h-11"
-      onClick={() => checkReview(review, agent)}
-      data-testid="agent-check"
-    >
-      <Bot />
-      {REVIEWS.check(store.nameOf(state, agent))}
-    </Button>
+    <div className="flex flex-wrap items-center gap-1">
+      <Button
+        variant="outline"
+        className="max-sm:w-full pointer-coarse:h-11"
+        onClick={() => checkReview(review, agent)}
+        data-testid="agent-check"
+      >
+        <Bot />
+        {REVIEWS.check}
+      </Button>
+      {row ? (
+        <AgentPick
+          agents={all}
+          agent={row}
+          choiceOf={choiceOf}
+          onChoose={(id, choice) => {
+            choose(id, choice);
+            setPicked(id);
+          }}
+        />
+      ) : null}
+    </div>
   );
   if (!check)
     return (

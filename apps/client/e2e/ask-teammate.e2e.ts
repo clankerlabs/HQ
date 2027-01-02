@@ -8,7 +8,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
-import { id, openAs } from "./steps.ts";
+import { id, openAs, pickAgent } from "./steps.ts";
 
 import { launchBrowser, startHarness } from "./harness.ts";
 import type { AgentHandle, Harness } from "./harness.ts";
@@ -63,11 +63,6 @@ for (const [where, options, box] of [
     const page = await signIn("ada", options);
     const pick = page.locator(id("agent-pick"));
     await pick.waitFor();
-    assert.deepEqual(await pick.locator("option").allTextContents(), [
-      "Claude Code",
-      "Codex",
-      "Antigravity",
-    ]);
     const tap = await pick.boundingBox();
     assert.ok(
       tap && (where !== "on a phone" || tap.height >= 44),
@@ -75,7 +70,7 @@ for (const [where, options, box] of [
     );
     const said = `add a test ${where}`;
     await page.locator(id(box)).fill(said);
-    await pick.selectOption({ label: "Codex" });
+    await pickAgent(page, "codex");
     assert.equal(await page.locator(id(box)).inputValue(), said);
     await page.locator(id(`${box}-send`)).click();
     await page
@@ -92,13 +87,8 @@ for (const [where, options, box] of [
     );
     await page.goto(h.appUrl);
     await pick.waitFor();
-    assert.equal(
-      await pick.evaluate(
-        (s: HTMLSelectElement) => s.selectedOptions[0]?.textContent,
-      ),
-      "Codex",
-    );
-    await pick.selectOption({ label: "Claude Code" });
+    await pick.getByText(/^Codex/).waitFor();
+    await pickAgent(page, "claude");
     await page.context().close();
   });
 }
@@ -121,7 +111,7 @@ for (const [where, options] of [
       );
     const first = `where is the login code? (${where})`;
     const box = where === "on a phone" ? "home-composer" : "composer";
-    await ada.locator(id("agent-pick")).selectOption({ label: "Claude Code" });
+    await pickAgent(ada, "claude");
     await ada.locator(id(box)).fill(first);
     await ada.locator(id(`${box}-send`)).click();
     await ada
@@ -204,7 +194,7 @@ for (const [where, options] of [
           path: `${process.env.SHOT_DIR}/${name}-${where.replaceAll(" ", "-")}.png`,
         }))
       );
-    await ada.locator(id("agent-pick")).selectOption({ label: "Claude Code" });
+    await pickAgent(ada, "claude");
     const question = `@ada where is the login code? (tagged ${where})`;
     const { message } = (
       await h.board("bob")("POST", "/messages", {
@@ -297,7 +287,7 @@ for (const [where, options, box] of [
 ] as const) {
   test(`${where}: a conversation can work in a new copy of the code; the next one starts on the main copy again`, async () => {
     const page = await signIn("ada", options);
-    await page.locator(id("agent-pick")).selectOption({ label: "Claude Code" });
+    await pickAgent(page, "claude");
     const copy = page.locator(id("copy-pick"));
     await copy.waitFor();
     assert.deepEqual(await copy.locator("option").allTextContents(), [
@@ -337,9 +327,9 @@ for (const [where, options, box] of [
     await copy.waitFor();
     assert.equal(await copy.inputValue(), "agent");
     // An agent without a repository has no copy to offer.
-    await page.locator(id("agent-pick")).selectOption({ label: "Codex" });
+    await pickAgent(page, "codex");
     await copy.waitFor({ state: "detached" });
-    await page.locator(id("agent-pick")).selectOption({ label: "Claude Code" });
+    await pickAgent(page, "claude");
     await page.context().close();
   });
 }

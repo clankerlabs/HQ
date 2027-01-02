@@ -23,7 +23,7 @@ import { reviewPath } from "@/review/review.ts";
 import { ReviewCards, useReviewsHere } from "@/review/review-card.tsx";
 import { useApp } from "@/app/app-context.tsx";
 import { useNarrow } from "@/app/hooks.ts";
-import { useAsk, useFollow, useMyAgent } from "@/chat/use-ask.ts";
+import { useAsk, useFollow } from "@/chat/use-ask.ts";
 import { useRead } from "@/app/use-read.ts";
 import { useSubmit } from "@/app/use-submit.ts";
 import { StatePanel } from "@clankerlabs/common/ui";
@@ -137,7 +137,6 @@ function NewConversation({
 }) {
   const { state, me, board } = useChat();
   const { navigate } = useApp();
-  const { all, choose } = useMyAgent();
   const follow = useFollow();
   const pending = store.pendingIn(state, channel, null);
   const name = store.nameOf(state, agent);
@@ -198,19 +197,10 @@ function NewConversation({
         placeholder={HOME.what}
         autoFocus={!onBack}
         onSent={(sent) => follow(channel, sent)}
-        pick={
-          choose
-            ? {
-                agents: all,
-                choose: (id) => {
-                  choose(id);
-                  navigate(
-                    boardTo(board, { channel: store.agentChannel(id) }),
-                    { replace: true },
-                  );
-                },
-              }
-            : null
+        onAgent={(id) =>
+          navigate(boardTo(board, { channel: store.agentChannel(id) }), {
+            replace: true,
+          })
         }
       />
     </div>

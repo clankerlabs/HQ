@@ -1,5 +1,5 @@
 // src/device/settings.ts -- what the app remembers: whether notifications are on,
-// the board last open, the agent last written to and its model.  The workspace is not a
+// the space last chosen, the agent last written to and its model.  The workspace is not a
 // setting: the
 // server names the one its fleet coordinates in (`/auth/config`).
 // Injected storage (platform.ts), so this file is plain TypeScript under

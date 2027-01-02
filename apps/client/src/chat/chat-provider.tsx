@@ -49,6 +49,7 @@ import { CHAT, TASKS } from "@/copy/index.ts";
 import { loadSeen, saveSeen } from "@/device/settings.ts";
 import { boardPhase, type BoardPhase } from "@/chat/board-phase.ts";
 import { mergeMarks } from "@/device/marks.ts";
+import { whereIs } from "@/app/places.ts";
 import { boardPath, parseBoardPath } from "@/team/workspace.ts";
 import * as store from "@/chat/chat-store.ts";
 import {
@@ -167,6 +168,10 @@ export interface ChatValue {
   board: string | null;
   boards: { name: string }[] | null;
   defaultBoard: string | null;
+  /** The board of Home: where my agents answer, whichever space is chosen. */
+  homeBoard: string | null;
+  /** The space chosen in You, which Team shows. */
+  space: string | null;
   /** What stands between the person and the board, in one word (src/chat/board-phase.ts). */
   phase: BoardPhase;
   boardWorkspace: string | null;
@@ -334,19 +339,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   refs.current.notify = (settings && settings.notifications) || "on";
 
   // ---- which board ----------------------------------------------------------
-  // The address names it; anywhere else it is the one last open here, or the
-  // workspace's own (the board of the same name).
+  // The address names it. Elsewhere Home and You are on the board my agents answer on (the workspace's own,
+  // the board of the same name), and Team is on the space last chosen here.
   const route = parseBoardPath(path);
   const defaultBoard = store.boardOfWorkspace(workspace);
   const boards = state.boards;
   const exists = (name: string | null | undefined): boolean =>
     !!(boards && name && boards.some((b) => b.name === name));
   const remembered = settings && exists(settings.board) ? settings.board : null;
-  const board =
-    (route && route.board) ||
-    remembered ||
-    defaultBoard ||
-    (boards && boards[0] ? boards[0].name : null);
+  const homeBoard = exists(defaultBoard)
+    ? defaultBoard
+    : remembered ||
+      defaultBoard ||
+      (boards && boards[0] ? boards[0].name : null);
+  const inTeam = whereIs(path).place === "team";
+  const inSpace = inTeam && exists(route?.board) ? route?.board : null;
+  const space = inSpace || remembered || homeBoard;
+  const board = route?.board || (inTeam ? space : homeBoard);
   const known = exists(board);
   const { session, config } = app;
   const phase = boardPhase({
@@ -709,11 +718,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
   }, [api, login, board, known, outbox]);
 
-  // The board last open is where `/` goes next time.
+  // The space last open in Team is where Team goes next time.
   useEffect(() => {
-    if (known && board && settings && route && settings.board !== board)
+    if (
+      known &&
+      board &&
+      settings &&
+      route &&
+      inTeam &&
+      settings.board !== board
+    )
       remember({ board }).catch(() => {});
-  }, [known, board, !!route, settings && settings.board]);
+  }, [known, board, !!route, inTeam, settings && settings.board]);
 
   // A thread an event named that this browser has not got: its summary is read, a few at a time.
   const staleIds = Object.keys(state.stale).slice(0, 10).join(" ");
@@ -1174,6 +1190,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       board,
       boards,
       defaultBoard,
+      homeBoard,
+      space,
       phase,
       boardWorkspace,
       agentsHere,
@@ -1207,6 +1225,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       board,
       boards,
       defaultBoard,
+      homeBoard,
+      space,
       phase,
       boardWorkspace,
       agentsHere,

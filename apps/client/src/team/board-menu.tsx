@@ -62,7 +62,7 @@ function Name({ board }: { board: string | null }) {
 
 export function BoardMenu() {
   const { navigate, go: goTo } = useApp();
-  const { board, boards, setCreating } = useChat();
+  const { space: board, boards, setCreating } = useChat();
   // The boards of the person's other teams, listed with this team's own (src/api/roster.ts): each row names its team.
   const merged = useMerged(null);
   const team = merged.labelled ? merged.label : null;
@@ -72,11 +72,11 @@ export function BoardMenu() {
     boards && boards.length ? boards.map((b) => b.name) : board ? [board] : [];
   const go = (name: string) => {
     setOpen(false);
-    navigate(boardPath(name));
+    navigate(boardPath(name, { page: "team" }));
   };
   const goElsewhere = (r: OtherBoard) => {
     setOpen(false);
-    goTo(rowPath(r.gateway, boardPath(r.name)));
+    goTo(rowPath(r.gateway, boardPath(r.name, { page: "team" })));
   };
   const make = () => {
     setOpen(false);

@@ -845,10 +845,14 @@ async function board(browser: Browser) {
       await page.locator(id("new-name")).waitFor({ timeout: 5000 });
       await page.locator(id("new-name")).fill("design lab");
       await page.locator(id("new-submit")).tap();
-      await page.waitForURL((u) => u.pathname === "/boards/design-lab", {
+      await page.waitForURL((u) => u.pathname === "/boards/design-lab/team", {
         timeout: 15000,
       });
-      await page.locator(id("board-empty")).waitFor({ timeout: 15000 });
+      await page.locator(id("no-channels")).waitFor({ timeout: 15000 });
+    });
+    await shot(page, "f08-second-board-home", async () => {
+      await page.locator(id("tab-home")).tap();
+      await page.locator(id("home-composer")).waitFor({ timeout: 15000 });
     });
     await shot(page, "f10-not-here", async () => {
       await page.goto(`${h.appUrl}/boards/nope`);

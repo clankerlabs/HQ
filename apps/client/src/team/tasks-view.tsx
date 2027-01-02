@@ -406,6 +406,9 @@ export function Tasks() {
     );
   };
 
+  // A task is in a channel: a space with none has nothing to show here, and nothing to add one to.
+  if (!sidebar.channels.length && !tasks.length && read.state !== "failed")
+    return null;
   return (
     <>
       <Group

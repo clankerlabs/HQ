@@ -6,14 +6,14 @@ import { useSearch } from "wouter";
 import { Search } from "lucide-react";
 
 import { cn } from "@clankerlabs/common/ui";
-import { boardPath } from "@/team/workspace.ts";
-import { APP_NAME, CHAT, SETTINGS } from "@/copy/index.ts";
+import { APP_NAME, CHAT, HOME, SETTINGS } from "@/copy/index.ts";
 import { useApp } from "@/app/app-context.tsx";
 import { Logo } from "@/app/logo.tsx";
 import { TabBar } from "@/app/tabs.tsx";
 import { boardAt } from "@/app/hooks.ts";
 import { useChat } from "../chat/chat-provider.tsx";
 import { setupUrl } from "./first-run.tsx";
+import { useWaiting } from "./use-waiting.ts";
 import { FirstSteps } from "./first-steps-view.tsx";
 import { AskBox, AskNew, HomeList } from "./home.tsx";
 import { Dot } from "../chat/identity.tsx";
@@ -42,9 +42,37 @@ function NoAgent() {
   );
 }
 
+/** Said under what waits on me where no agent of mine answers, so the list is never an empty space. */
+function Elsewhere() {
+  const { navigate } = useApp();
+  const { board, homeBoard, space } = useChat();
+  const { count } = useWaiting();
+  // Beside another space: the conversations with my agent are on Home.
+  const away = board !== homeBoard;
+  if (!away && count) return null;
+  return (
+    <div
+      className="flex flex-col items-start px-4 text-sm text-muted-foreground"
+      data-testid="home-elsewhere"
+    >
+      {away ? null : <p>{HOME.nothing}</p>}
+      <button
+        type="button"
+        className="tap-row link-action"
+        onClick={() =>
+          navigate(away ? boardAt(homeBoard) : boardAt(space, { page: "team" }))
+        }
+        data-testid="home-elsewhere-open"
+      >
+        {away ? HOME.yours : HOME.openTeam}
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar({ full }: { full?: boolean }) {
   const { navigate, settings } = useApp();
-  const { sidebar: sb, board, agentsHere, live } = useChat();
+  const { sidebar: sb, board, homeBoard, agentsHere, live } = useChat();
   const thread = new URLSearchParams(useSearch()).get("thread");
   return (
     <div
@@ -57,7 +85,7 @@ export function Sidebar({ full }: { full?: boolean }) {
       <header className="flex min-h-14 shrink-0 items-center gap-3 px-4 pt-[env(safe-area-inset-top)]">
         <button
           type="button"
-          onClick={() => navigate(board ? boardPath(board) : "/")}
+          onClick={() => navigate(boardAt(homeBoard))}
           className="flex min-h-11 min-w-11 shrink-0 items-center gap-2.5"
           data-testid="wordmark-link"
           aria-label={`${APP_NAME} home`}
@@ -103,6 +131,7 @@ export function Sidebar({ full }: { full?: boolean }) {
           <NoAgent />
         ) : null}
         <HomeList thread={thread} />
+        {agentsHere ? null : <Elsewhere />}
       </nav>
       {full ? agentsHere ? <AskBox /> : null : <TabBar />}
     </div>

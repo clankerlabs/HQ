@@ -1,6 +1,8 @@
 // src/team/team-view.tsx -- Team: the other people and what their agents do at the moment, the channels, the tasks. Your own agent
 // is not here: what it does is Home. A person opens their page (person.tsx).
 
+import { Search } from "lucide-react";
+
 import * as store from "@/chat/chat-store.ts";
 import { CHAT, TABS, TEAM } from "@/copy/index.ts";
 import { personPath } from "@/app/places.ts";
@@ -8,7 +10,7 @@ import { peopleOf, type Person } from "@/team/team.ts";
 import { useChat } from "@/chat/chat-provider.tsx";
 import { Who } from "@/chat/identity.tsx";
 import { useApp } from "../app/app-context.tsx";
-import { boardAt, useNow } from "../app/hooks.ts";
+import { boardAt, useNarrow, useNow } from "../app/hooks.ts";
 import { Group, LinkRow, Page, Screen } from "../app/screen.tsx";
 import { Tasks } from "./tasks-view.tsx";
 import { ago } from "@/team/workspace.ts";
@@ -35,11 +37,32 @@ function useDoing(): (p: Person) => string | null {
 
 export function Team() {
   const { navigate } = useApp();
-  const { state, sidebar: sb, board, setCreating } = useChat();
+  const { state, sidebar: sb, board, homeBoard, setCreating } = useChat();
+  const narrow = useNarrow();
+  // Another space than Home's is named, and searched from here on a phone: the list that holds the search is Home's.
+  const other = board !== homeBoard;
   const doing = useDoing();
   const people = peopleOf(state);
   return (
-    <Screen title={TABS.team} back={null} testID="team">
+    <Screen
+      title={other ? `${TABS.team} · ${board}` : TABS.team}
+      back={null}
+      testID="team"
+      actions={
+        other && narrow ? (
+          <button
+            type="button"
+            onClick={() => navigate(boardAt(board, { page: "search" }))}
+            aria-label={CHAT.searchTitle}
+            title={CHAT.searchTitle}
+            data-testid="team-search"
+            className="-mr-3 ml-auto flex size-11 shrink-0 items-center justify-center text-muted-foreground"
+          >
+            <Search className="size-5" />
+          </button>
+        ) : null
+      }
+    >
       <Page flush>
         {people.length ? (
           <Group title={TEAM.people} testID="team-people">

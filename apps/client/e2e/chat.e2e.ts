@@ -71,7 +71,7 @@ test("two people in a channel: make it, post, see it live, react, edit, reply in
   await ada.page.locator(id("menu-new-board")).waitFor();
   assert.equal(
     await ada.page.locator(id("board-note")).innerText(),
-    "A space is a separate set of channels.",
+    "A space is a separate set of channels and tasks. Home is the same in every space.",
   );
   await ada.page.keyboard.press("Escape");
   await ada.page.locator(id("board-e2e")).waitFor({ state: "detached" });
@@ -739,7 +739,7 @@ test("the space in You is a menu even with one board: on a phone a sheet that sa
   await sheet.waitFor();
   assert.equal(
     await ada.page.locator(id("board-note")).innerText(),
-    "A space is a separate set of channels.",
+    "A space is a separate set of channels and tasks. Home is the same in every space.",
   );
   assert.match(await sheet.locator(id("board-e2e")).innerText(), /e2e/);
   assert.equal(
@@ -1658,20 +1658,26 @@ test("another board: made from the board menu with one board, it has its own cha
     "The name will be design-lab.",
   );
   await ada.page.locator(id("new-submit")).click();
-  await ada.page.locator(id("board-empty")).waitFor({ timeout: 10000 });
+  // A new space opens on its Team; Home stays the one with my agent, whichever space is chosen.
+  await ada.page.locator(id("no-channels")).waitFor({ timeout: 10000 });
   // (the sheet fades out; the next one is opened once it is gone)
   await ada.page.locator('[role="dialog"]').waitFor({ state: "detached" });
-  assert.equal(new URL(ada.page.url()).pathname, "/boards/design-lab");
+  assert.equal(new URL(ada.page.url()).pathname, "/boards/design-lab/team");
+  assert.equal(await ada.page.locator(id("tasks")).count(), 0);
+  await ada.page.locator(id("home-elsewhere-open")).click();
+  await ada.page.waitForURL((u) => u.pathname === "/boards/e2e");
+  await ada.page.locator(id("ask-new")).waitFor();
+  assert.equal(await ada.page.locator(id("home-elsewhere")).count(), 0);
   await ada.page.locator(id("tab-team")).click();
   await ada.page.locator(id("no-channels")).waitFor();
+  assert.equal(new URL(ada.page.url()).pathname, "/boards/design-lab/team");
   assert.equal(
     await ada.page.locator(id("channel-team")).count(),
     0,
     "none of the first board's channels",
   );
-  await ada.page.locator(id("tab-home")).click();
   // A channel and a thread of its own; the first board never hears of them.
-  await ada.page.locator(id("empty-new-channel")).click();
+  await ada.page.locator(id("new-channel")).click();
   await ada.page.locator(id("new-name")).fill("sketches");
   await ada.page.locator(id("new-submit")).click();
   await ada.page
@@ -1710,7 +1716,7 @@ test("another board: made from the board menu with one board, it has its own cha
   });
   await ada.page.locator(id("tab-team")).click();
   await ada.page.locator(id("channel-team")).waitFor({ timeout: 10000 });
-  // `/` is the board this browser had open last.
+  // `/` is Home, on the board my agent answers on.
   await ada.page.goto(h.appUrl);
   await ada.page.waitForURL((u) => /^\/boards\/e2e(\/|$)/.test(u.pathname), {
     timeout: 10000,

@@ -59,7 +59,7 @@ state:
 # credentials from. One gateway for the whole team.
 gateway:
   host: api.example.dev
-  imageTag: "v5.3.0"
+  imageTag: "v5.3.1"
   appFrom: {}
   # An extra gate: only active members of this organisation sign in.
   githubOrg: acme

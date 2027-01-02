@@ -50,13 +50,13 @@ function useKeyboardUp(): boolean {
 /** The three entries. `bar` is the phone's: a row along the bottom. */
 export function TabBar({ bar = false }: { bar?: boolean }) {
   const { navigate } = useApp();
-  const { board } = useChat();
+  const { homeBoard, space } = useChat();
   const [path] = useLocation();
   const on = whereIs(path).place;
   const { count: waiting } = useWaiting();
   const to: Record<Place, string> = {
-    home: board ? boardPath(board) : "/",
-    team: board ? boardPath(board, { page: "team" }) : "/team",
+    home: homeBoard ? boardPath(homeBoard) : "/",
+    team: space ? boardPath(space, { page: "team" }) : "/team",
     you: YOU,
   };
   return (

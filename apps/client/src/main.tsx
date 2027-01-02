@@ -1,8 +1,9 @@
 // src/main.tsx -- the app: the providers, the shell and the routes.
 //
 //   /login                     the one route anyone may load
-//   /                          the board last open here, or the workspace's own
-//   /boards/:board             Home: the one list; on a wide screen, beside it, a new conversation
+//   /                          Home, on the workspace's own board: where my agents answer
+//   /boards/:board             Home: the one list; on a wide screen, beside it, a new conversation. Another
+//                              space's opens its Team
 //   /boards/:board/c/<channel> one channel (its path may hold slashes); `?thread=<message>` opens one
 //                              conversation instead of it
 //   /boards/:board/team        Team: the people, the channels, the tasks
@@ -151,7 +152,7 @@ function NotFound() {
 
 type BoardPage = NonNullable<Parameters<typeof boardPath>[1]>["page"];
 
-// `/`, and the addresses of Team and of the search that name no board: the board this browser shows.
+// `/`, and the addresses of Team and of the search that name no board (src/chat/chat-provider.tsx says which it is).
 function ToBoard({ page = null }: { page?: BoardPage }) {
   const { board, setCreating } = useChat();
   const search = useSearch();
@@ -183,8 +184,11 @@ function ToBoard({ page = null }: { page?: BoardPage }) {
 // A board's home: the list on a phone; beside it on a wide screen, a new conversation with my agent.
 function BoardHome() {
   const narrow = useNarrow();
-  const { board, agentsHere, sidebar: sb } = useChat();
+  const { board, homeBoard, agentsHere, sidebar: sb } = useChat();
   const { agent } = useMyAgent();
+  // Home is one, and another space is its channels and tasks.
+  if (board && board !== homeBoard)
+    return <Redirect to={boardPath(board, { page: "team" })} replace />;
   if (narrow) return <Sidebar full />;
   if (agent && agentsHere)
     return <Channel channel={store.agentChannel(agent.id)} thread={null} />;
@@ -401,7 +405,7 @@ function Shell({ login }: { login: boolean }) {
           setCreating(null);
           navigate(
             "board" in made
-              ? boardPath(made.board)
+              ? boardPath(made.board, { page: "team" })
               : boardAt(board, { channel: made.channel }),
           );
         }}

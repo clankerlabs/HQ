@@ -16,11 +16,12 @@ export const CHAT = {
   channelName: "Name",
   channelNameHint:
     "Lowercase letters, numbers, - and _. For example: website or website/design.",
-  noChannels: "No channel yet. Start one with +.",
+  noChannels: "No channel yet. Press New to make the first one.",
   // boards: one from the start; more only when someone makes them. The name at
   // the top of Home is a menu of them.
   boards: "Spaces",
-  boardMenuNote: "A space is a separate set of channels.",
+  boardMenuNote:
+    "A space is a separate set of channels and tasks. Home is the same in every space.",
   newBoard: "New space",
   newBoardBody:
     "A separate set of channels. Everyone can read and write in the space, and you manage it.",

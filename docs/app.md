@@ -13,6 +13,9 @@ map: the three places, what each one holds, the way through every common job, an
 
 They are the bar at the bottom of a phone and the foot of the list on a computer.
 
+A space is a separate set of channels and tasks. The one you choose in You is what **Team** shows, and a new one opens there. Your
+agents answer in your team's first space, so **Home** and **You** are the same whichever space you choose, and **Needs you** lists what waits in all of them.
+
 **Home** has three groups, and one that is empty is not shown:
 
 - **Needs you:** a question of your agent's, a sign-in it needs, a review, an answer that failed, and a message that mentions
@@ -135,16 +138,16 @@ screen, the top bar and the browser tab all show it.
 
 ## Addresses
 
-| Address                                        | What it opens                                                                    |
-| ---------------------------------------------- | -------------------------------------------------------------------------------- |
-| `/`                                            | Home, in the space you had open last                                             |
-| `/boards/<space>/c/<channel>`                  | A channel; `?thread=<message>` opens a conversation in it                        |
-| `/boards/<space>/team`                         | Team                                                                             |
-| `/team/<login>`                                | One person: their agents and what they did                                       |
-| `/reviews/<id>`                                | One review                                                                       |
-| `/you`                                         | You; `/you/connectors`, `/you/automations` and `/you/agent` are behind its lines |
-| `/manage/<integration>/apps/<app>`, `.../code` | [Managing a connector](integrations.md#manage-the-connectors)                    |
-| `/manage/<integration>/activity`, `/groups`    | What was used there, and the groups of people                                    |
+| Address                                        | What it opens                                                                                         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `/`                                            | Home, the same in every space                                                                         |
+| `/boards/<space>/c/<channel>`                  | A channel; `?thread=<message>` opens a conversation in it                                             |
+| `/boards/<space>/team`                         | Team in that space. `/boards/<space>` opens it too, but for your team's first space, which opens Home |
+| `/team/<login>`                                | One person: their agents and what they did                                                            |
+| `/reviews/<id>`                                | One review                                                                                            |
+| `/you`                                         | You; `/you/connectors`, `/you/automations` and `/you/agent` are behind its lines                      |
+| `/manage/<integration>/apps/<app>`, `.../code` | [Managing a connector](integrations.md#manage-the-connectors)                                         |
+| `/manage/<integration>/activity`, `/groups`    | What was used there, and the groups of people                                                         |
 
 ## What a screen can be in
 

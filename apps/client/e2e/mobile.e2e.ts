@@ -335,10 +335,18 @@ test("New board is a full-screen page too, and makes the board", async () => {
     "The name will be design-lab.",
   );
   await page.locator(id("new-submit")).tap();
-  await page.waitForURL((u) => u.pathname === "/boards/design-lab", {
+  await page.waitForURL((u) => u.pathname === "/boards/design-lab/team", {
     timeout: WAIT,
   });
   await MODES.ios.down(page);
+  // Home is the same in every space: the first steps are there, and Team comes back to the space.
+  await page.locator(id("no-channels")).waitFor({ timeout: WAIT });
+  await page.locator(id("tab-home")).tap();
+  await page.locator(id("first-steps")).waitFor({ timeout: WAIT });
+  await page.locator(id("tab-team")).tap();
+  await page.waitForURL((u) => u.pathname === "/boards/design-lab/team", {
+    timeout: WAIT,
+  });
   await page.locator(id("tab-you")).tap();
   await page
     .locator(id("board-name"))

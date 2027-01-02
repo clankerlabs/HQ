@@ -145,6 +145,24 @@ CREATE TABLE IF NOT EXISTS review_comments (
 CREATE INDEX IF NOT EXISTS review_comments_review ON review_comments (review_id, id);
 `;
 
+// What each person decided on a review's latest revision, and the files of a revision each has viewed.
+const REVIEW_TOGETHER = `
+CREATE TABLE review_decisions (
+  review_id    TEXT NOT NULL,
+  login        TEXT NOT NULL COLLATE NOCASE,
+  decision     TEXT NOT NULL CHECK (decision IN ('approved', 'changes_requested')),
+  decided_at   INTEGER NOT NULL,
+  PRIMARY KEY (review_id, login)
+);
+CREATE TABLE review_views (
+  review_id    TEXT NOT NULL,
+  revision     INTEGER NOT NULL,
+  path         TEXT NOT NULL,
+  login        TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (review_id, revision, path, login)
+);
+`;
+
 export const WORKSPACE_MIGRATIONS: readonly Migration[] = [
   // Every table as it was when steps began to be numbered: a store written before then has some without their later columns.
   (sql) => {
@@ -162,5 +180,8 @@ export const WORKSPACE_MIGRATIONS: readonly Migration[] = [
     sql.exec(
       "UPDATE agents SET offline_announced = 1, info = json_remove(info, '$._offline_announced') WHERE json_extract(info, '$._offline_announced')",
     );
+  },
+  (sql) => {
+    sql.exec(REVIEW_TOGETHER);
   },
 ];

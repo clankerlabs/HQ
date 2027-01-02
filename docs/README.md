@@ -25,6 +25,7 @@ and [CONTRIBUTING.md](../CONTRIBUTING.md) says how to open a good issue.
 | [State](state.md)                              | Where a host's state and secrets live, and carrying them to another machine as one sealed file          |
 | [Fleet](fleet.md)                              | `.hq/factory.yml`: which repositories a host runs, and who may hold them                                |
 | [Connectors](integrations.md)                  | Services people and agents use with their own account: setting them up and using them                   |
+| [The check cache](check-cache.md)              | Let a pipeline skip a check that already passed on the same files, with a cache on your own host        |
 | [Devcontainer](devcontainer.md)                | The standard dev-container file and the orchestrator's settings in it                                   |
 | [DNS ownership](dns-ownership.md)              | Which names the orchestrator may write and which it must leave alone                                    |
 | [Several teams](teams.md)                      | Multiplayer teams, two teams on one account, one person in two teams, boards and a cluster to grow into |

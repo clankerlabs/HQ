@@ -435,6 +435,8 @@ function shown(r: Answered<Review>): string {
     `  by ${one(r.author_agent || r.author)}${r.reviewers?.length ? `, asks ${r.reviewers.map(one).join(", ")}` : ""}${r.pr_url ? `, ${one(r.pr_url)}` : ""}`,
     `  ${r.path}`,
   ];
+  for (const d of r.decisions ?? [])
+    out.push(`  ${one(d.login)}: ${d.decision.replace("_", " ")}`);
   for (const v of r.revisions ?? [])
     out.push(
       `  revision ${v.n}: ${one(v.base)}..${shortSha(v.head)}, ${v.files.length} file(s), +${v.added} -${v.removed}`,

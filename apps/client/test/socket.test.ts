@@ -130,6 +130,27 @@ test("the first hello is the baseline: live and fresh, later events delivered in
   c.stop();
 });
 
+test("say: a word of the page goes out once the socket is ready, and is refused before and after", async () => {
+  const { open, socket } = fakeSockets();
+  const c = connect({
+    api: apiOf({}),
+    workspace: "w",
+    openSocket: open,
+    onEvent: () => {},
+    onStatus: () => {},
+    ...noTimers,
+  });
+  await settle();
+  const word = { type: "reading", review: "rv_1", path: null };
+  assert.equal(c.say(word), false, "no hello yet");
+  socket().hello(1);
+  await settle();
+  assert.equal(c.say(word), true);
+  assert.deepEqual(socket().sent, [word]);
+  c.stop();
+  assert.equal(c.say(word), false);
+});
+
 test("a dropped socket loses nothing: the gap is read back before live events, which wait in order", async () => {
   const { made, open, socket } = fakeSockets();
   const got: (number | null | undefined)[] = [];

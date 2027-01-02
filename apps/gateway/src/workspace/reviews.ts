@@ -8,7 +8,10 @@
 //   POST  /w/:ws/reviews/:id/revisions      {base?, head, patch, files}  the next revision (its author agent, or a person)
 //   POST  /w/:ws/reviews/:id/comments       {comments: [{revision?, path, side, line, body}]}  a person's drafts, in one batch
 //   PATCH /w/:ws/reviews/:id/comments/:cid  {resolved}  a person
-//   PATCH /w/:ws/reviews/:id                {state}  a PERSON: never an agent's token
+//   PATCH /w/:ws/reviews/:id                {state}  a PERSON: never an agent's token. approved and changes_requested are
+//                                           that person's own decision; the review's state is what everyone's come to
+//   GET   /w/:ws/reviews/:id/viewed?revision=   who has viewed which files of a revision
+//   PUT   /w/:ws/reviews/:id/viewed         {revision, path, viewed}  a person's own mark
 //   POST  /w/:ws/reviews/:id/send-to-agent  {comments: [cid...]}  the selected unresolved comments, as ONE message to the author agent
 //
 // The comments are rows here, validated against the revision's own files and hunks when they are written: the board's only
@@ -40,6 +43,7 @@ import { WORKSPACE_NAME } from "../shared/names.ts";
 import { row, rows } from "../shared/sql.ts";
 import type { Actor, WorkspaceHost } from "./host.ts";
 import { patchLines, type Side } from "./patch.ts";
+import type { Readers } from "./readers.ts";
 import type { Repositories } from "./repositories.ts";
 import {
   askedInOf,
@@ -57,10 +61,14 @@ import {
 } from "./review-input.ts";
 import {
   DECIDE,
+  type Decision,
   isReviewState,
+  type PersonDecision,
   reviewLifecycle,
   type ReviewState,
   SAID,
+  standing,
+  waitingFor,
 } from "./review-lifecycle.ts";
 
 /** The board's channel each review's thread is in. */
@@ -167,7 +175,11 @@ const commentView = ({
  * Is this review waiting on `me`? A person: an open review that names them as a reviewer, or one their own agent opened and
  * that names nobody, or their own review that changes were asked of. An agent: its own that changes were asked of.
  */
-function isWaitingOn(review: ReviewRow, me: Reviewer): boolean {
+function isWaitingOn(
+  review: ReviewRow,
+  decisions: readonly PersonDecision[],
+  me: Reviewer,
+): boolean {
   if (me.label !== null)
     return (
       review.state === "changes_requested" && review.author_agent === me.id
@@ -176,7 +188,9 @@ function isWaitingOn(review: ReviewRow, me: Reviewer): boolean {
   const isAuthor = isSameName(review.author, me.login);
   if (review.state === "open")
     return (
-      reviewers.some((login) => isSameName(login, me.login)) ||
+      waitingFor(reviewers, decisions).some((login) =>
+        isSameName(login, me.login),
+      ) ||
       (!reviewers.length && !!review.author_agent && isAuthor)
     );
   return (
@@ -187,9 +201,19 @@ function isWaitingOn(review: ReviewRow, me: Reviewer): boolean {
 export class Reviews {
   readonly #host: WorkspaceHost;
   readonly #repositories: Repositories;
-  constructor(host: WorkspaceHost, repositories: Repositories) {
+  readonly #readers: Readers;
+  constructor(
+    host: WorkspaceHost,
+    repositories: Repositories,
+    readers: Readers,
+  ) {
     this.#host = host;
     this.#repositories = repositories;
+    this.#readers = readers;
+  }
+
+  has(id: string): boolean {
+    return this.#find(id) !== undefined;
   }
 
   async route(
@@ -227,6 +251,10 @@ export class Reviews {
         return this.#comment(this.#get(id), body, me);
       case "PATCH comments/:item":
         return this.#resolve(this.#get(id), Number(item), body, me);
+      case "GET viewed":
+        return this.#viewed(this.#get(id), Number(query.get("revision")));
+      case "PUT viewed":
+        return this.#view(this.#get(id), body, me);
       case "POST send-to-agent":
         return this.#sendToAgent(this.#get(id), body, me);
       default:
@@ -236,16 +264,36 @@ export class Reviews {
 
   // ---- what is kept -------------------------------------------------------------------------
 
-  #get(id: string): ReviewRow {
-    const [found] = REVIEW_ID_RE.test(id)
+  #find(id: string): ReviewRow | undefined {
+    return REVIEW_ID_RE.test(id)
       ? rows<ReviewRow>(
           this.#host.sql,
           "SELECT * FROM reviews WHERE id = ?",
           id,
-        )
-      : [];
+        )[0]
+      : undefined;
+  }
+
+  #get(id: string): ReviewRow {
+    const found = this.#find(id);
     if (!found) throw noReview();
     return found;
+  }
+
+  #decisions(id: string): PersonDecision[] {
+    return rows<PersonDecision & { [column: string]: SqlStorageValue }>(
+      this.#host.sql,
+      "SELECT login, decision FROM review_decisions WHERE review_id = ? ORDER BY decided_at, login",
+      id,
+    );
+  }
+
+  #forgetDecisions(id: string): void {
+    rows(
+      this.#host.sql,
+      "DELETE FROM review_decisions WHERE review_id = ?",
+      id,
+    );
   }
 
   /** The newest revision: every review has one. */
@@ -302,16 +350,18 @@ export class Reviews {
       review.id,
     );
     const files = filesOf(latest);
+    const decisions = this.#decisions(review.id);
     return {
       ...review,
       reviewers: loginsOf(review),
+      decisions,
       revision: latest.n,
       base: latest.base,
       head: latest.head,
       files: files.length,
       ...totals(files),
       unresolved: this.#commentCount(review.id, "AND resolved = 0"),
-      needs_me: isWaitingOn(review, me),
+      needs_me: isWaitingOn(review, decisions, me),
     };
   }
 
@@ -449,7 +499,9 @@ export class Reviews {
       "SELECT * FROM reviews WHERE (?1 = 'all' OR state = ?1) AND (?2 IS NULL OR asked_in = ?2) ORDER BY updated_at DESC, id",
       state,
       query.get("asked_in") || null,
-    ).filter((review) => !needs || isWaitingOn(review, me));
+    ).filter(
+      (review) => !needs || isWaitingOn(review, this.#decisions(review.id), me),
+    );
     return json({
       reviews: found.slice(0, limit).map((review) => this.#summary(review, me)),
       more: found.length > limit,
@@ -517,6 +569,7 @@ export class Reviews {
       );
     const n = latest.n + 1;
     const now = Date.now();
+    this.#forgetDecisions(review.id);
     this.#keepRevision(review.id, n, revision, now);
     rows(
       this.#host.sql,
@@ -667,30 +720,98 @@ export class Reviews {
         "bad_state",
         "state is open, changes_requested, approved or closed",
       );
-    const decided = transition(reviewLifecycle, review.state, DECIDE[state]);
+    const { log, sql } = this.#host;
+    const now = Date.now();
+    const before = this.#decisions(review.id);
+    const mine: Decision | null =
+      state === "approved" || state === "changes_requested" ? state : null;
+    if (mine)
+      rows(
+        sql,
+        "INSERT INTO review_decisions (review_id, login, decision, decided_at) VALUES (?, ?, ?, ?) ON CONFLICT (review_id, login) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at",
+        review.id,
+        me.login,
+        mine,
+        now,
+      );
+    else if (state === "open") this.#forgetDecisions(review.id);
+    const decisions = this.#decisions(review.id);
+    const reached = mine ? standing(loginsOf(review), decisions) : state;
+    const decided = transition(reviewLifecycle, review.state, DECIDE[reached]);
     if (!decided.ok)
       throw new Refused(
         409,
         "refused",
-        `a ${review.state} review cannot be set to ${state}`,
+        `a ${review.state} review cannot be set to ${reached}`,
       );
-    if (decided.state !== review.state) {
-      rows(
-        this.#host.sql,
-        "UPDATE reviews SET state = ?, updated_at = ? WHERE id = ?",
-        decided.state,
-        Date.now(),
-        review.id,
-      );
-      this.#host.log.emit("review.state", {
-        review: review.id,
-        state: decided.state,
-        previous: review.state,
-        by: me.login,
-      });
-      await this.#tell(review, me, `${SAID[decided.state]} by ${me.login}.`);
-    }
+    const said = before.find((d) => isSameName(d.login, me.login))?.decision;
+    if (decided.state === review.state && (!mine || mine === said))
+      return json(this.#summary(review, me));
+    rows(
+      sql,
+      "UPDATE reviews SET state = ?, updated_at = ? WHERE id = ?",
+      decided.state,
+      now,
+      review.id,
+    );
+    log.emit("review.state", {
+      review: review.id,
+      state: decided.state,
+      previous: review.state,
+      decision: mine,
+      by: me.login,
+    });
+    const left =
+      mine === "approved" && decided.state === "open"
+        ? ` Waiting for ${waitingFor(loginsOf(review), decisions).join(", ")}.`
+        : "";
+    await this.#tell(review, me, `${SAID[state]} by ${me.login}.${left}`);
     return json(this.#summary(this.#get(review.id), me));
+  }
+
+  #viewed(review: ReviewRow, revision: number): Response {
+    return json({
+      viewed: rows<{ path: string; login: string }>(
+        this.#host.sql,
+        "SELECT path, login FROM review_views WHERE review_id = ? AND revision = ? ORDER BY path, login",
+        review.id,
+        revision,
+      ),
+    });
+  }
+
+  /** A person marks a file of a revision as viewed, or takes the mark off. The others who have the review open hear of it. */
+  #view(
+    review: ReviewRow,
+    { revision, path, viewed }: JsonObject,
+    me: Reviewer,
+  ): Response {
+    if (me.label !== null) throw personOnly("a file is viewed by a person");
+    if (typeof viewed !== "boolean")
+      throw bad("bad_viewed", "viewed is true or false");
+    const { sql } = this.#host;
+    const [shown] = isCount(revision)
+      ? rows<Pick<RevisionRow, "files">>(
+          sql,
+          "SELECT files FROM review_revisions WHERE review_id = ? AND n = ?",
+          review.id,
+          revision,
+        )
+      : [];
+    if (!shown || !filesOf(shown).some((f) => f.path === path))
+      throw bad("bad_path", "path is a file of that revision");
+    rows(
+      sql,
+      viewed
+        ? "INSERT OR IGNORE INTO review_views (review_id, revision, path, login) VALUES (?, ?, ?, ?)"
+        : "DELETE FROM review_views WHERE review_id = ? AND revision = ? AND path = ? AND login = ?",
+      review.id,
+      Number(revision),
+      String(path),
+      me.login,
+    );
+    this.#readers.tell(review.id, "review.viewed", { by: me.login });
+    return json({ ok: true });
   }
 
   async #sendToAgent(

@@ -222,6 +222,8 @@ export interface ActivityData {
   asked_by?: string;
   kind?: string;
   state?: string;
+  /** One person's decision on a review, when that is what happened. */
+  decision?: string | null;
   duration_ms?: number;
   steps?: { status?: string; title?: string }[];
   files?: string[] | number;

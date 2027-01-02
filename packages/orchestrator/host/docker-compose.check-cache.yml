@@ -1,0 +1,55 @@
+# The check cache of a host (`gateway.checkCache` in the host spec): a Turborepo remote cache that keeps
+# the results of checks that passed (docs/check-cache.md). `orchestrator host converge` adds this service to
+# the gateway's own Compose file on a host that declares one, so a converge without the block removes it. Its
+# volume stays.
+services:
+  check-cache:
+    image: "@@CHECK_CACHE_IMAGE@@"
+    container_name: check-cache
+    # It reads the key as root from its file, puts it in the environment (the only place the server reads it
+    # from) and goes on as the image's own user. Once a day the server's own clean-up drops old results.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        TURBO_TOKEN="$$(cat /run/secrets/check_cache_token)" && [ -n "$$TURBO_TOKEN" ] || exit 1
+        export TURBO_TOKEN
+        exec su app -s /bin/sh -c 'while sleep 86400; do node -e "$$CLEAN_UP" || true; done & exec node dist/index.js'
+    init: true
+    restart: unless-stopped
+    # Traefik reaches it across the shared network; nothing is published on the host.
+    networks: [traefik-public]
+    user: "0:0"
+    read_only: true
+    tmpfs: [/tmp]
+    # To read the gateway's file and to become the other user, and nothing more of root's.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      LOG_LEVEL: warn
+      STORAGE_PROVIDER: local
+      STORAGE_PATH: /home/app/store
+      STORAGE_PATH_USE_TMP_FOLDER: "false"
+      CLEAN_UP: >-
+        const fs = require("node:fs");
+        for (const team of fs.existsSync("/home/app/store") ? fs.readdirSync("/home/app/store") : [])
+        fetch("http://127.0.0.1:3000/v8/clean?olderThan=@@CHECK_CACHE_KEEP_DAYS@@&slug=" + encodeURIComponent(team),
+        { method: "POST", headers: { authorization: "Bearer " + process.env.TURBO_TOKEN } });
+    secrets: [check_cache_token]
+    volumes:
+      # The home folder of the image's own user: a new volume takes that owner over.
+      - check-cache:/home/app
+
+secrets:
+  check_cache_token:
+    file: ./gateway-secrets/check_cache_token
+
+volumes:
+  check-cache:
+    name: check-cache_data

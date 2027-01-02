@@ -1326,6 +1326,41 @@
                   ],
                   "additionalProperties": false
                 },
+                "checkCache": {
+                  "description": "Runs a Turborepo remote cache on the host: it keeps the results of checks that passed, so a pipeline can skip a check that already passed on the same files. Off when absent. About 100 MB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`). docs/check-cache.md.",
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+                      "description": "The hostname the cache answers, under one of `dns.zones`. For example `cache.example.com`. A name of its own, so a sandbox platform can add the key to the requests of this one host."
+                    },
+                    "tokenFrom": {
+                      "default": "secret:checkCacheToken",
+                      "description": "The key every client of the cache sends (`TURBO_TOKEN`). You make it, because your pipeline and your sandboxes hold the same one. Whoever has it can record that a check passed, so give it only to what may push to your main branch.",
+                      "type": "string",
+                      "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "keepDays": {
+                      "default": 30,
+                      "description": "Days a result is kept.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 365
+                    },
+                    "image": {
+                      "default": "ducktors/turborepo-remote-cache:3.0.8@sha256:596f0eff7d01afd2517df95f865722b976b4ce02c0f8dfef64c5750c40856f45",
+                      "description": "The image it runs, with its digest. The default is the release this engine was tried with; name another only to run a mirror of it.",
+                      "type": "string",
+                      "maxLength": 512,
+                      "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
+                    }
+                  },
+                  "required": [
+                    "host"
+                  ],
+                  "additionalProperties": false
+                },
                 "cluster": {
                   "description": "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
                   "type": "object",
@@ -3020,6 +3055,41 @@
                         "description": "The secret the gateway and the tools server share. Made by `hq host up` (or `host converge`) when the host has none. The key that seals the connected accounts is derived from it, so keep it with the backup of the tools server's data.",
                         "type": "string",
                         "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      }
+                    },
+                    "required": [
+                      "host"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "checkCache": {
+                    "description": "Runs a Turborepo remote cache on the host: it keeps the results of checks that passed, so a pipeline can skip a check that already passed on the same files. Off when absent. About 100 MB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`). docs/check-cache.md.",
+                    "type": "object",
+                    "properties": {
+                      "host": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+                        "description": "The hostname the cache answers, under one of `dns.zones`. For example `cache.example.com`. A name of its own, so a sandbox platform can add the key to the requests of this one host."
+                      },
+                      "tokenFrom": {
+                        "default": "secret:checkCacheToken",
+                        "description": "The key every client of the cache sends (`TURBO_TOKEN`). You make it, because your pipeline and your sandboxes hold the same one. Whoever has it can record that a check passed, so give it only to what may push to your main branch.",
+                        "type": "string",
+                        "pattern": "^secret:[A-Za-z_][A-Za-z0-9_]*$"
+                      },
+                      "keepDays": {
+                        "default": 30,
+                        "description": "Days a result is kept.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 365
+                      },
+                      "image": {
+                        "default": "ducktors/turborepo-remote-cache:3.0.8@sha256:596f0eff7d01afd2517df95f865722b976b4ce02c0f8dfef64c5750c40856f45",
+                        "description": "The image it runs, with its digest. The default is the release this engine was tried with; name another only to run a mirror of it.",
+                        "type": "string",
+                        "maxLength": 512,
+                        "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\\/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$"
                       }
                     },
                     "required": [

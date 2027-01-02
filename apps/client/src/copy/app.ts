@@ -143,7 +143,17 @@ export const REVIEWS = {
   showFiles: "Show files",
   hideFiles: "Hide files",
   viewed: "Viewed",
-  viewedCount: (n: number, total: number) => `${n} of ${total} viewed`,
+  viewedCount: (n: number, total: number, anybody: number) =>
+    `${n} of ${total} viewed${anybody > n ? `, ${anybody} with the team` : ""}`,
+  people: "Who decides, and who is here",
+  says: {
+    approved: "approved",
+    changes_requested: "asked for changes",
+    waiting: "has not decided",
+    here: "is here",
+  },
+  reading: (names: string) => `${names} here now`,
+  viewedBy: (names: string) => `Viewed by ${names}`,
   layout: "Layout",
   unified: "One column",
   split: "Two columns",

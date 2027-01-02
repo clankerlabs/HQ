@@ -5,6 +5,10 @@ What stays the same between releases, and how a removal is announced, is in
 [docs/stability.md](docs/stability.md). To take a release into a copy you run, see
 [UPGRADING.md](UPGRADING.md).
 
+## v5.1.0 (2027-01-02)
+
+- feat(gateway): review together, split a goal into tasks
+
 ## v5.0.1 (2026-12-31)
 
 - docs(orchestrator): the team recording shows a draft reply

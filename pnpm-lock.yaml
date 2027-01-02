@@ -41,6 +41,9 @@ importers:
       prettier-plugin-sh:
         specifier: 0.20.2
         version: 0.20.2(prettier@3.6.2)
+      turbo:
+        specifier: 2.11.19
+        version: 2.11.19
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -1678,6 +1681,36 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
+  '@turbo/darwin-64@2.11.19':
+    resolution: {integrity: sha512-QYVM/6P6/5xJDK7Tv+MNmfMM9anPaDa2bEQVEZZWRm5w5sOYnmx1jkLnAKZIDPVr7bZrC2Vih6PFBqHwPkTAEA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@turbo/darwin-arm64@2.11.19':
+    resolution: {integrity: sha512-Dy/ow8uR9wGg6GHBbGeY5Fh2wToooV8FKrfj+a+ImvbN7EL98b8j+uZuy7WYwr6K2qur5sSNr/l1/fUbQwr7Ig==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@turbo/linux-64@2.11.19':
+    resolution: {integrity: sha512-I2ktJPVtooX95FYGpsnRXsaNhG6vEh9M1qneLQDGEZDolWj+MxHHfr4H2QQaNlJI46TRtj1gRoaaYiPViZYKAA==}
+    cpu: [x64]
+    os: [android, linux]
+
+  '@turbo/linux-arm64@2.11.19':
+    resolution: {integrity: sha512-zl/IjUj6Af0DuAULuQCsOBEpcMOXlgg9KCz9bo/VhvZ8eIpraivsfdWiSwQx42j+pxRjqCmBw0AgSIPOobc9hA==}
+    cpu: [arm64]
+    os: [android, linux]
+
+  '@turbo/windows-64@2.11.19':
+    resolution: {integrity: sha512-AgWwpsa7hk9aKIzmUIAyh8wyYb/xXwO7TARXtZJDSrUgjKgpNi02kA4gWOVq4KDV/LQYDEdbZCdzcoAoiMAYbA==}
+    cpu: [x64]
+    os: [win32]
+
+  '@turbo/windows-arm64@2.11.19':
+    resolution: {integrity: sha512-qsUaYmAkRRk1aIKstiajKw5HJy6V8idqkPDc9/oaXbKguNQoqYjUDh5eT3f16o3r7oWUBUeKQp3xZ8nnJcbowA==}
+    cpu: [arm64]
+    os: [win32]
+
   '@tybys/wasm-util@0.10.5':
     resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
@@ -2486,6 +2519,10 @@ packages:
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
+  turbo@2.11.19:
+    resolution: {integrity: sha512-w59OBlcIVOVvHoUjI+O3HDg52oddBpObm/giA+h7xejue61rjsUz5Q0I45lB5QZYmV5Ck2ND9yCl13RN5fGM7A==}
+    hasBin: true
 
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
@@ -3959,6 +3996,24 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
+  '@turbo/darwin-64@2.11.19':
+    optional: true
+
+  '@turbo/darwin-arm64@2.11.19':
+    optional: true
+
+  '@turbo/linux-64@2.11.19':
+    optional: true
+
+  '@turbo/linux-arm64@2.11.19':
+    optional: true
+
+  '@turbo/windows-64@2.11.19':
+    optional: true
+
+  '@turbo/windows-arm64@2.11.19':
+    optional: true
+
   '@tybys/wasm-util@0.10.5':
     dependencies:
       tslib: 2.9.1
@@ -4685,6 +4740,15 @@ snapshots:
       is-number: 7.0.0
 
   tslib@2.9.1: {}
+
+  turbo@2.11.19:
+    optionalDependencies:
+      '@turbo/darwin-64': 2.11.19
+      '@turbo/darwin-arm64': 2.11.19
+      '@turbo/linux-64': 2.11.19
+      '@turbo/linux-arm64': 2.11.19
+      '@turbo/windows-64': 2.11.19
+      '@turbo/windows-arm64': 2.11.19
 
   typescript@6.0.3: {}
 

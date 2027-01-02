@@ -136,6 +136,12 @@ function credentialRows(spec: HostSpec): Map<string, Credential> {
       });
   }
 
+  put(spec.gateway?.checkCache?.tokenFrom, {
+    method: "console",
+    what: "the key of the check cache, which your pipeline and your sandboxes send",
+    how: "make it yourself (`openssl rand -hex 32`), and give the same value to the pipeline and the sandboxes (docs/check-cache.md)",
+  });
+
   put(spec.image?.pull?.tokenFrom, {
     method: "console",
     what: "a registry read token: the host pulls the engine's private images with it",

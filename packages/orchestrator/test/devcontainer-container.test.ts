@@ -175,6 +175,8 @@ const asRoot =
   process.getuid?.() === 0 &&
   spawnSync("setpriv", [
     "--no-new-privs",
+    // The user the test changes to: a user namespace that maps this one alone (scripts/loopback.sh) has no other.
+    "--reuid=65534",
     "--ambient-caps",
     "+cap_7",
     "--inh-caps",

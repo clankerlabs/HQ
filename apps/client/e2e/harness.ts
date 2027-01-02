@@ -181,6 +181,7 @@ export interface BoardData {
   threads: { message: BoardMessage }[];
   channels: { path: string }[];
   task: { id: string };
+  tasks: { message: BoardMessage }[];
   comments: ReviewComment[];
 }
 

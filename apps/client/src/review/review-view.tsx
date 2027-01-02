@@ -2,8 +2,9 @@
 //
 //   the header   title, repository, base…head, who asked, the state, the revision picker, the linked
 //                change if there is one, and Close or Reopen
-//   the files    a tree (collapsed on a phone) with a viewed mark per file, kept in this browser per person,
-//                review, revision and file (src/review/review.ts); unified or side by side; find in the changes
+//   the files    a tree (collapsed on a phone) with a viewed mark per file, which the others see, and who
+//                reads which file now (src/review/use-reading.ts); unified or side by side; find in the changes
+//   the people   who was asked, what each decided and who is here
 //   comments     a tap on a line number opens a draft there; drafts stay in this browser until the
 //                review is finished; each line's thread shows under it with Resolve
 //   finish       one button at the bottom: the drafts, the decision and what the agent is sent go
@@ -51,25 +52,25 @@ import * as store from "@/chat/chat-store.ts";
 import {
   anchorKey,
   canDecide,
-  decisions,
   draftBatch,
   draftsKey,
   dropDraft,
   fileTree,
   findHits,
   isViewed,
+  marksWith,
   otherRevisions,
   parseDrafts,
-  parseViewed,
+  peopleOf,
   putDraft,
+  readingNow,
   reviewFiles,
+  type ReviewPerson,
   serializeDrafts,
-  serializeViewed,
-  setViewed,
   threadsOf,
   unresolvedIn,
-  viewedCount,
-  viewedKey,
+  viewedBy,
+  viewedCounts,
 } from "@/review/review.ts";
 import { ago, short } from "@/team/workspace.ts";
 import { CHAT, REVIEWS } from "@/copy/index.ts";
@@ -82,13 +83,16 @@ import type { FinishCalls } from "@/review/review-finish-lifecycle.ts";
 import { useChat } from "@/chat/chat-provider.tsx";
 import { Who } from "@/chat/identity.tsx";
 import { FinishReview } from "./finish-review.tsx";
+import { useReading } from "./use-reading.ts";
 import { ReviewDiff, type DiffContext } from "./review-diff.tsx";
 import {
   type Anchor,
   type ReviewComment,
   type ReviewDraft,
   type ReviewFile,
+  type ReviewReader,
   type ReviewState,
+  type ViewedMark,
 } from "./review-shape.ts";
 
 type BadgeVariant = NonNullable<ComponentProps<typeof Badge>["variant"]>;
@@ -170,16 +174,65 @@ function scrollToFile(path: string) {
   if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
+const DECISION_TONE: Record<string, string> = {
+  approved: "text-success",
+  changes_requested: "text-warning",
+};
+
+/** Who was asked and what each said, and who has the review open: a green dot is somebody who is here. */
+function People({ people }: { people: readonly ReviewPerson[] }) {
+  return (
+    <ul
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs"
+      aria-label={REVIEWS.people}
+      data-testid="review-people"
+    >
+      {people.map((p) => (
+        <li
+          key={p.login}
+          className="flex items-center gap-2"
+          data-testid={`review-person-${p.login}`}
+          data-decision={p.decision ?? "none"}
+          data-here={p.here}
+        >
+          <Who id={p.login} size="size-6" status={p.here ? "active" : null} />
+          <span>
+            <span className="font-medium">{p.login}</span>{" "}
+            <span
+              className={
+                DECISION_TONE[p.decision ?? ""] ?? "text-muted-foreground"
+              }
+            >
+              {p.decision
+                ? REVIEWS.says[p.decision]
+                : p.asked
+                  ? REVIEWS.says.waiting
+                  : REVIEWS.says.here}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What everybody does with the files: who I am, who reads, and who viewed what. */
+interface Together {
+  me: string | null;
+  marks: readonly ViewedMark[];
+  readers: readonly ReviewReader[];
+}
+
 function Tree({
   files,
   revision,
-  viewed,
+  together: { me, marks, readers },
   comments,
   onPick,
 }: {
   files: ReviewFile[];
   revision: number;
-  viewed: Set<string>;
+  together: Together;
   comments: ReviewComment[];
   onPick: (path: string) => void;
 }) {
@@ -210,11 +263,10 @@ function Tree({
             className={cn(
               "flex min-h-8 items-center gap-1.5 py-1 pr-3 text-left hover:bg-accent",
               r.depth ? "pl-7" : "pl-3",
-              isViewed(viewed, revision, r.file.path) &&
-                "text-muted-foreground",
+              isViewed(marks, r.file.path, me) && "text-muted-foreground",
             )}
           >
-            {isViewed(viewed, revision, r.file.path) ? (
+            {isViewed(marks, r.file.path, me) ? (
               <CircleCheck className="size-3.5 shrink-0 text-success" />
             ) : r.file.withheld ? (
               <Lock className="size-3.5 shrink-0 text-warning" />
@@ -222,6 +274,9 @@ function Tree({
               <FileCode className="size-3.5 shrink-0 text-dim" />
             )}
             <span className="min-w-0 flex-1 truncate">{r.name}</span>
+            {readingNow(readers, r.file.path, me).map((login) => (
+              <Who key={login} id={login} size="size-5" status="active" />
+            ))}
             {unresolvedIn(comments, revision, r.file.path) ? (
               <MessageSquare className="size-3 shrink-0 text-warning" />
             ) : null}
@@ -243,7 +298,7 @@ function Tree({
 function FileSection({
   file,
   revision,
-  viewed,
+  together: { me, marks, readers },
   onViewed,
   ctx,
   comments,
@@ -251,13 +306,15 @@ function FileSection({
 }: {
   file: ReviewFile;
   revision: number;
-  viewed: Set<string>;
+  together: Together;
   onViewed: (path: string, on: boolean) => void;
   ctx: DiffContext;
   comments: ReviewComment[];
   forceOpen: boolean;
 }) {
-  const seen = isViewed(viewed, revision, file.path);
+  const seen = isViewed(marks, file.path, me);
+  const reading = readingNow(readers, file.path, me);
+  const others = viewedBy(marks, file.path, me);
   const [open, setOpen] = useState(!seen);
   useEffect(() => {
     setOpen(!seen);
@@ -319,6 +376,21 @@ function FileSection({
           {REVIEWS.viewed}
         </label>
       </header>
+      {reading.length || others.length ? (
+        <p
+          className="flex flex-wrap gap-x-3 border-b border-border px-3 py-1.5 text-xs text-muted-foreground"
+          data-testid={`review-file-people-${file.path}`}
+        >
+          {reading.length ? (
+            <span className="text-success">
+              {REVIEWS.reading(reading.join(", "))}
+            </span>
+          ) : null}
+          {others.length ? (
+            <span>{REVIEWS.viewedBy(others.join(", "))}</span>
+          ) : null}
+        </p>
+      ) : null}
       {!shown ? null : file.withheld ? (
         <p
           className="flex items-center gap-2 px-3 py-2 text-xs text-warning"
@@ -342,11 +414,13 @@ function FileSection({
   );
 }
 
+const NOTHING_MARKED: ReadonlyMap<string, boolean> = new Map();
+
 export function ReviewPage() {
   const { id = "" } = useParams();
   const { api, workspace } = useApp();
   const from: unknown = useHistoryState();
-  const { me, reviewTick, state, board } = useChat();
+  const { me, reviewTick, viewedTick, reviewReaders, state, board } = useChat();
   const narrow = useNarrow();
   const now = useNow(30000);
   const [picked, setPicked] = useState<number | null>(null); // the revision shown; null is the latest
@@ -357,11 +431,10 @@ export function ReviewPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
   const { busy, run } = useSubmit();
-  const [viewed, setViewedSet] = useKept(
-    id ? viewedKey(id) : null,
-    parseViewed,
-    serializeViewed,
-  );
+  const [marked, setMarked] = useState<{
+    revision: number;
+    files: ReadonlyMap<string, boolean>;
+  } | null>(null); // what I marked here, by file, of one revision
   const [drafts, setDrafts] = useKept(
     id ? draftsKey(id) : null,
     parseDrafts,
@@ -385,6 +458,16 @@ export function ReviewPage() {
     [api, workspace, id, revision],
   );
   const older = past.data;
+  const viewed = useRead(
+    review ? () => api.reviewViewed(workspace, id, revision) : null,
+    [api, workspace, id, revision],
+    [viewedTick],
+  );
+  // The files wait for the marks: one I viewed is folded from the start, and nothing moves under my eyes.
+  const marksRead = !!viewed.data || !!viewed.error;
+  const { column, onScroll } = useReading(
+    review && marksRead ? review.id : null,
+  );
 
   const shownRev = review
     ? revision === latest
@@ -471,9 +554,7 @@ export function ReviewPage() {
     decide: (s) => api.setReviewState(workspace, id, s),
     send: (ids) => api.sendReviewToAgent(workspace, id, ids),
   };
-  const shelve = decisions(review.state).filter(
-    (s) => s === "closed" || s === "open",
-  );
+  const shelve = review.state === "closed" ? "open" : "closed";
 
   const ctx: DiffContext = {
     // Two columns on a phone are two halves of nothing: there it is one, whatever a wide screen chose.
@@ -497,6 +578,27 @@ export function ReviewPage() {
     onResolve: resolve,
   };
   const by = review.author_agent || review.author;
+  const mine = marked?.revision === revision ? marked.files : NOTHING_MARKED;
+  const together: Together = {
+    me,
+    marks: marksWith(viewed.data?.viewed ?? [], mine, me ?? ""),
+    readers: reviewReaders,
+  };
+  const people = peopleOf(review, reviewReaders, me);
+  const counts = viewedCounts(together.marks, files, me);
+  const view = async (path: string, on: boolean) => {
+    setMarked({ revision, files: new Map(mine).set(path, on) });
+    try {
+      await api.viewReviewFile(workspace, id, { revision, path, viewed: on });
+    } catch (e) {
+      toast(CHAT.actionFailed(messageOf(e)));
+      setMarked((m) => {
+        const kept = new Map(m?.files);
+        kept.delete(path);
+        return { revision, files: kept };
+      });
+    }
+  };
   const pick = (path: string) => {
     if (narrow) setTreeOpen(false);
     scrollToFile(path);
@@ -536,6 +638,7 @@ export function ReviewPage() {
               </a>
             ) : null}
           </div>
+          {people.length ? <People people={people} /> : null}
           <div className="flex flex-wrap items-center gap-2">
             {review.revisions.length > 1 ? (
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -556,24 +659,21 @@ export function ReviewPage() {
               </label>
             ) : null}
             {person ? (
-              shelve.map((s) => (
-                <Button
-                  key={s}
-                  size="sm"
-                  variant="ghost"
-                  className="ml-auto"
-                  disabled={busy}
-                  onClick={() =>
-                    act(
-                      () => api.setReviewState(workspace, id, s),
-                      REVIEWS.decided[s],
-                    )
-                  }
-                  data-testid={`review-decide-${s}`}
-                >
-                  {REVIEWS.decide[s]}
-                </Button>
-              ))
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto"
+                disabled={busy}
+                onClick={() =>
+                  act(
+                    () => api.setReviewState(workspace, id, shelve),
+                    REVIEWS.decided[shelve],
+                  )
+                }
+                data-testid={`review-decide-${shelve}`}
+              >
+                {REVIEWS.decide[shelve]}
+              </Button>
             ) : (
               <p
                 className="ml-auto text-xs text-muted-foreground"
@@ -678,10 +778,7 @@ export function ReviewPage() {
             className="meta text-muted-foreground"
             data-testid="review-viewed-count"
           >
-            {REVIEWS.viewedCount(
-              viewedCount(viewed, revision, files),
-              files.length,
-            )}
+            {REVIEWS.viewedCount(counts.mine, files.length, counts.anybody)}
           </span>
         </div>
 
@@ -698,29 +795,29 @@ export function ReviewPage() {
               <Tree
                 files={files}
                 revision={revision}
-                viewed={viewed}
+                together={together}
                 comments={comments}
                 onPick={pick}
               />
             </aside>
           ) : null}
-          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+          <div
+            ref={column}
+            onScroll={onScroll}
+            className="flex min-w-0 flex-1 flex-col overflow-y-auto"
+          >
             <div className="flex flex-col gap-3 p-3 pb-24">
               {read.state === "stale" ? <Stale again={read.again} /> : null}
               {!shownRev || typeof patch !== "string" ? (
                 <Unread read={past} />
-              ) : (
+              ) : !marksRead ? null : (
                 files.map((f) => (
                   <FileSection
                     key={`${revision}-${f.path}`}
                     file={f}
                     revision={revision}
-                    viewed={viewed}
-                    onViewed={(path, on) =>
-                      setViewedSet((v: Set<string>) =>
-                        setViewed(v, revision, path, on),
-                      )
-                    }
+                    together={together}
+                    onViewed={view}
                     ctx={ctx}
                     comments={comments}
                     forceOpen={!!hit && hit.path === f.path}

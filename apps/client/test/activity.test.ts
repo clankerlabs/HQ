@@ -179,6 +179,11 @@ test("review events read as one line each that opens the review", () => {
         2,
       ),
       ev("review.state", { review: "rv_1", state: "merged", by: "bob" }, 1),
+      ev(
+        "review.state",
+        { review: "rv_1", state: "open", decision: "approved", by: "cy" },
+        0,
+      ),
     ],
     opts,
   );
@@ -198,6 +203,7 @@ test("review events read as one line each that opens the review", () => {
       ["review", "You left 3 comments on a review", "/reviews/rv_1"],
       ["review", "You resolved a comment on a review", "/reviews/rv_1"],
       ["review", "You approved a review", "/reviews/rv_1"],
+      ["review", "cy approved a review", "/reviews/rv_1"],
     ],
   );
   assert.equal(lines[0]?.who, "ada.pod");

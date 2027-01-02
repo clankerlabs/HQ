@@ -86,6 +86,11 @@ export function requiredSecrets(
     "pulls the factory-base image when the images your host pulls are private",
     "host",
   );
+  add(
+    host.gateway?.checkCache?.tokenFrom,
+    "the key the clients of the check cache send (`gateway.checkCache`)",
+    "host",
+  );
   if (host.gateway) {
     // One row of the gateway declaration table per reference: the name, why
     // it is read and whether its absence is a working deployment.

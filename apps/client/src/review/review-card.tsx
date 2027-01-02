@@ -14,7 +14,9 @@ import { CHAT, HOME, REVIEWS } from "@/copy/index.ts";
 import { opened, useChat } from "@/chat/chat-provider.tsx";
 import {
   canDecide,
+  decisionOf,
   isShort,
+  peopleOf,
   reviewFiles,
   reviewPath,
 } from "@/review/review.ts";
@@ -106,7 +108,7 @@ function Card({
     const words = text.trim();
     if (!words) return;
     const went = await run(async () => {
-      if (r.state !== "changes_requested")
+      if (decisionOf(r, me) !== "changes_requested")
         await api.setReviewState(workspace, r.id, "changes_requested");
       if (!(await opened(actions).send({ channel, re: root, text: words })))
         throw new Error(HOME.notAsked);
@@ -153,6 +155,16 @@ function Card({
           ) : null}
         </div>
       ))}
+      {r.reviewers.length ? (
+        <p
+          className="border-t border-border px-3 py-2 text-xs text-muted-foreground"
+          data-testid="review-card-people"
+        >
+          {peopleOf(r, [], me)
+            .map((p) => `${p.login} ${REVIEWS.says[p.decision ?? "waiting"]}`)
+            .join(" · ")}
+        </p>
+      ) : null}
       {person ? (
         <div className="flex flex-col gap-3 border-t border-border p-3">
           {asking ? (
@@ -189,15 +201,17 @@ function Card({
             </form>
           ) : (
             <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2">
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  run(() => api.setReviewState(workspace, r.id, "approved"))
-                }
-                data-testid="review-card-approve"
-              >
-                {REVIEWS.decide.approved}
-              </Button>
+              {decisionOf(r, me) === "approved" ? null : (
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    run(() => api.setReviewState(workspace, r.id, "approved"))
+                  }
+                  data-testid="review-card-approve"
+                >
+                  {REVIEWS.decide.approved}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 disabled={busy}

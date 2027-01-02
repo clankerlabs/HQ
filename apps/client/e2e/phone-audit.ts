@@ -1,6 +1,7 @@
 // apps/client/e2e/phone-audit.ts -- what a phone cannot forgive, measured on the screen that is open: a page
 // that slides sideways, a control smaller than a fingertip, a field that makes iOS zoom in, text too
 // small to read, and a control under the notch or the home bar. The screens script and mobile.e2e.ts run it.
+import assert from "node:assert/strict";
 import type { Page } from "playwright";
 
 /** Apple's smallest target, in CSS pixels, and the field size under which iOS Safari zooms the page. */
@@ -151,4 +152,12 @@ export function auditPhone(
     },
     { target: TARGET, field: FIELD, text: TEXT, insets },
   );
+}
+
+/** One step of a test on a phone: a picture of it in SHOT_DIR, when that is set, and nothing on it too small to tap or cut off. */
+export async function shotOnPhone(page: Page, name: string): Promise<void> {
+  await page.waitForTimeout(400);
+  if (process.env.SHOT_DIR)
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png` });
+  assert.deepEqual(await auditPhone(page), [], name);
 }

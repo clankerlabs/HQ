@@ -27,6 +27,15 @@ the engine, the image sources, the actions) are the ones a release changes. Keep
 `.devcontainer/`, `orchestrator.config.ts`) out of the orchestrator's directories so a merge never
 has to touch them.
 
+## 5.1.0: work on it together
+
+- **A review needs every reviewer you named.** Before, the last decision stood for everybody. Now each person has their own: it is approved
+  when all the people named with `--reviewer` approved, and one request for changes holds it until that person decides otherwise. A review decided before this
+  release keeps its state. With nobody named, one approval is enough, as it was ([Finish review](docs/board.md#finish-review)).
+- **Files marked as viewed are kept by the gateway** and your team sees them. Marks made before were in your browser only and are not taken over.
+- **Your agent can split a goal into tasks** ([Split a goal](docs/app.md#split-a-goal)). Update the gateway, then provision each pod once: the agent
+  in it must be of this release to propose the tasks.
+
 ## 5.0.1: images beside another repository's
 
 Nothing to change. If your **Images** run stops with `403 Forbidden`, another repository of the same owner already made packages with

@@ -28,7 +28,12 @@ import {
 import type { HostSpec } from "../schema/host.ts";
 import { secretName } from "../schema/refs.ts";
 import type { SshTarget } from "../transport/ssh.ts";
-import { publishAppRecord, publishToolsRecord } from "./app-record.ts";
+import {
+  publishAppRecord,
+  publishCheckCacheRecord,
+  publishToolsRecord,
+} from "./app-record.ts";
+import { checkCacheResult } from "./check-cache.ts";
 import { renderConverge } from "./converge.ts";
 import { assertWithinBudget } from "./cost.ts";
 import type { HostEngineDeps, HostVerbOptions, StackHandle } from "./deps.ts";
@@ -340,6 +345,12 @@ async function convergeOver(
     ...(tailscaleAuthKey !== undefined ? { tailscaleAuthKey } : {}),
     ...(opts.sysbox !== undefined ? { sysbox: opts.sysbox } : {}),
     ...hostFirewallInput(spec, via),
+    ...(spec.gateway?.checkCache
+      ? {
+          checkCacheToken:
+            secrets[secretName(spec.gateway.checkCache.tokenFrom)],
+        }
+      : {}),
   });
   const firstBoot = machineProvider(spec).firstBootScript(spec);
   if (firstBoot) {
@@ -374,6 +385,7 @@ async function convergeOver(
   };
   await publishAppRecord(names);
   await publishToolsRecord({ ...names, gone: goneToolsName(converged) });
+  await publishCheckCacheRecord({ ...names, ...checkCacheResult(converged) });
   // The host's own firewall, if the converge loaded one: it stands only once a
   // FRESH connection has reached the host with it in force (host-firewall.ts).
   const firewall = await settleHostFirewall(parseHostFirewall(converged), {

@@ -243,6 +243,13 @@ function claimsOf(fleet: FleetFacts): Claim[] {
           file: h.file,
           field: "gateway.tools.host",
         });
+      if (gateway.checkCache)
+        out.push({
+          name: gateway.checkCache.host,
+          kind: "origin",
+          file: h.file,
+          field: "gateway.checkCache.host",
+        });
     }
   }
   return out;

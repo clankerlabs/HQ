@@ -40,6 +40,8 @@ import { useNow } from "@/app/hooks.ts";
 import { useRead } from "@/app/use-read.ts";
 import { useSubmit } from "@/app/use-submit.ts";
 import { AutomationAsk } from "../connectors/automation-ask.tsx";
+import { splitIn } from "../team/split.ts";
+import { SplitAsk } from "../team/split-ask.tsx";
 import { ConnectAsk } from "../connectors/connect-ask.tsx";
 import { opened, useChat } from "./chat-provider.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -399,7 +401,10 @@ export function Run({ m }: { m: Message }) {
   const { said: all, doing } = going
     ? progressOf(run.text)
     : { said: run.text, doing: null };
-  const { said, proposal } = proposedIn(all, going);
+  const { said: words, proposal } = proposedIn(all, going);
+  const { said, proposal: split } = splitIn(words, going);
+  const mineHere =
+    run.mine && !going && store.channelAgent(m.channel) === run.agent;
   const waits = run.asks.some((a) => a.card === "pending");
   return (
     <div
@@ -436,12 +441,10 @@ export function Run({ m }: { m: Message }) {
       {run.mine && !going ? (
         <ConnectAsk m={m} agent={name} text={run.text} />
       ) : null}
-      {run.mine &&
-      proposal &&
-      !going &&
-      store.channelAgent(m.channel) === run.agent ? (
+      {mineHere && proposal ? (
         <AutomationAsk m={m} proposal={proposal} />
       ) : null}
+      {mineHere && split ? <SplitAsk m={m} proposal={split} /> : null}
       {run.partsMissing ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground" data-testid="run-cut">

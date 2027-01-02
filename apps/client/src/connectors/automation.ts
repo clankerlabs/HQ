@@ -3,20 +3,14 @@
 // shows a card in its place, and only my own tap there turns it on. Plain TypeScript (automation.test.ts).
 
 import type { Automation } from "../api/answers.ts";
+import { cutBlock } from "../chat/answer-block.ts";
 
 export type Proposal = Pick<Automation, "text" | "days" | "time">;
 
-const BLOCK =
-  /(?:^|\n)```automation[ \t]*(?:\n([\s\S]*?)(?:\n?```[ \t]*(?=\n|$)|$)|$)/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function read(json: string): Proposal | null {
-  let v: Partial<Proposal> | null;
-  try {
-    v = JSON.parse(json) as Partial<Proposal> | null;
-  } catch {
-    return null;
-  }
+function read(value: unknown): Proposal | null {
+  const v = value as Partial<Proposal> | null;
   const text = typeof v?.text === "string" ? v.text.trim() : "";
   const days = Array.isArray(v?.days) ? [...new Set(v.days)].sort() : [];
   if (
@@ -29,20 +23,9 @@ function read(json: string): Proposal | null {
   return { text, days, time: v?.time ?? "" };
 }
 
-/** An answer without the block, and what it proposes. While it is written (`going`) the block is only left out; one that says nothing usable stays as it is written. */
-export function proposedIn(
-  answer: string,
-  going = false,
-): { said: string; proposal: Proposal | null } {
-  const m = BLOCK.exec(answer);
-  if (!m) return { said: answer, proposal: null };
-  const proposal = read(m[1] ?? "");
-  if (!proposal && !going) return { said: answer, proposal: null };
-  return {
-    said: `${answer.slice(0, m.index)}${answer.slice(m.index + m[0].length)}`.trim(),
-    proposal: going ? null : proposal,
-  };
-}
+/** An answer without the block, and the automation it proposes (src/chat/answer-block.ts). */
+export const proposedIn = (answer: string, going = false) =>
+  cutBlock(answer, "automation", read, going);
 
 const DAYS = [
   "Mondays",

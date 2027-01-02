@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { messageOf } from "@/api/failure.ts";
 
 import { Button } from "@clankerlabs/common/ui";
-import { decisions, sendable, type DraftComment } from "@/review/review.ts";
+import { offered, sendable, type DraftComment } from "@/review/review.ts";
 import {
   createFinish,
   planned,
@@ -25,8 +25,6 @@ interface Props {
   calls: FinishCalls;
   onDone: () => void;
 }
-
-const VERDICTS: readonly ReviewState[] = ["approved", "changes_requested"];
 
 function Finish({ review, me, drafts, calls, onDone }: Props) {
   const list = sendable(review.comments);
@@ -78,7 +76,7 @@ function Finish({ review, me, drafts, calls, onDone }: Props) {
     );
   }
   const busy = snap.state !== "choosing";
-  const verdicts = VERDICTS.filter((s) => decisions(review.state).includes(s));
+  const verdicts = offered(review, me);
   // An agent asked to change something has to be told what.
   const wordless = agent && !drafts.length && !list.length;
   return (

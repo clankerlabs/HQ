@@ -168,6 +168,8 @@ export interface ReviewSummary {
   author: string;
   author_agent?: string;
   reviewers?: string[];
+  /** What each person decided on the latest revision. */
+  decisions?: { login: string; decision: string }[];
   pr_url?: string;
   needs_me?: boolean;
 }

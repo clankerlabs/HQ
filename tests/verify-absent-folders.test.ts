@@ -49,7 +49,11 @@ function tree(opts: {
   const log = path.join(top, "calls.log");
   fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
   fs.mkdirSync(bin);
-  fs.copyFileSync(SCRIPT, path.join(root, "scripts", "verify.ts"));
+  for (const name of ["verify.ts", "check-cache.ts"])
+    fs.copyFileSync(
+      path.join(path.dirname(SCRIPT), name),
+      path.join(root, "scripts", name),
+    );
   for (const folder of opts.folders) {
     fs.mkdirSync(path.join(root, folder), { recursive: true });
     fs.writeFileSync(path.join(root, folder, "package.json"), "{}\n");

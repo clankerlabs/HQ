@@ -33,6 +33,8 @@ This is how the engine's own repository does it:
   every job, with a test, and runs the job whenever it cannot tell.
 - **What passed is not paid for again.** After a red run each job is compared with the last commit it passed on,
   not with the last release, so a fix runs the red job and the jobs the fix touches.
+- **What passed before the push is not run again**, once a host runs the [check cache](check-cache.md): the pipeline
+  skips the suites of the root and of the gateway when they passed on the same files.
 - **The small smokes come first.** The large jobs start when they have passed.
 - **To run everything**, dispatch `ci.yml` on `main`. On a branch it runs what the branch changes.
 

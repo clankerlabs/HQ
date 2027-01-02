@@ -56,6 +56,24 @@ function block(text: string, key: string, file: string): string {
   return found[1]!.replace(/\n+$/, "\n");
 }
 
+/** The gateway's Compose file with the `keys` blocks of another file of this folder added to its own. */
+export function mergedCompose(
+  gateway: string,
+  added: string,
+  file: string,
+  keys: readonly string[],
+): string {
+  let out = gateway;
+  for (const key of keys) {
+    const own = block(out, key, "docker-compose.gateway.yml");
+    out = out.replace(
+      `${key}:\n${own}`,
+      () => `${key}:\n${own}${block(added, key, file)}`,
+    );
+  }
+  return out;
+}
+
 /** The gateway's Compose file with the tools server's two services and its volumes in it. */
 export function withToolsServices(
   spec: HostSpec,
@@ -87,13 +105,10 @@ export function withToolsServices(
       );
     text = text.split(marker).join(value);
   }
-  let out = gateway;
-  for (const key of ["services", "volumes"]) {
-    const own = block(out, key, "docker-compose.gateway.yml");
-    const added = block(text, key, "docker-compose.tools.yml");
-    out = out.replace(`${key}:\n${own}`, () => `${key}:\n${own}${added}`);
-  }
-  return out;
+  return mergedCompose(gateway, text, "docker-compose.tools.yml", [
+    "services",
+    "volumes",
+  ]);
 }
 
 const RULE_REST =

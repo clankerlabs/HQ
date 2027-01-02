@@ -87,6 +87,13 @@ interface ConnectOptions {
   pingMs?: number;
 }
 
+/** A connection to a workspace's log. */
+export interface Connection {
+  /** Sends a word of this page's own (what its person reads): false when no socket is open to take it. */
+  say(message: object): boolean;
+  stop(): void;
+}
+
 /** What the socket sends. */
 interface SocketMessage {
   kind?: string;
@@ -95,7 +102,7 @@ interface SocketMessage {
 }
 
 /**
- * connect({ api, workspace, openSocket, onEvent, onStatus }) -> { stop }
+ * connect({ api, workspace, openSocket, onEvent, onStatus }) -> { say, stop }
  *
  *   openSocket(path)  -> a WebSocket-like object, or null when there is none
  *   onEvent(event)    every event, stored ({seq, type, data}) or ephemeral
@@ -116,7 +123,7 @@ function connect({
   clearTimer = (t: TimerHandle) => clearTimeout(t),
   waitMs = WAIT_MS,
   pingMs = PING_MS,
-}: ConnectOptions): { stop(): void } {
+}: ConnectOptions): Connection {
   const pause =
     sleep || ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let stopped = false;
@@ -124,6 +131,7 @@ function connect({
   let failures = 0;
   let neverOpened = 0;
   let socket: SocketLike | null = null;
+  let isReady = false; // the socket said hello and what came before it is read
   let controller: AbortController | null = null;
   const status = (s: SocketStatus) => {
     if (!stopped && onStatus) onStatus(s);
@@ -178,7 +186,6 @@ function connect({
       }
       socket = ws;
       let opened = false;
-      let ready = false; // hello handled and backfill done
       let buffer: WorkspaceEvent[] = [];
       let pingTimer: TimerHandle | null = null;
       let lastHeard = Date.now();
@@ -193,6 +200,7 @@ function connect({
           /* closed already */
         }
         socket = null;
+        isReady = false;
         resolve({ opened, error });
       };
       const ping = () => {
@@ -231,7 +239,7 @@ function connect({
               if (fresh) since = head;
               else if (since !== null && head > since) await backfill();
               if (done || stopped) return;
-              ready = true;
+              isReady = true;
               failures = 0;
               neverOpened = 0;
               const queued = buffer;
@@ -247,7 +255,7 @@ function connect({
             }
           })();
         } else if (msg.kind === "event" && msg.event) {
-          if (ready) deliver(msg.event);
+          if (isReady) deliver(msg.event);
           else if (msg.event.seq !== null && msg.event.seq !== undefined)
             buffer.push(msg.event);
         }
@@ -307,6 +315,11 @@ function connect({
   run();
 
   return {
+    say(message) {
+      if (!socket || !isReady) return false;
+      socket.send(JSON.stringify(message));
+      return true;
+    },
     stop() {
       stopped = true;
       if (controller) controller.abort();

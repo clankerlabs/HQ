@@ -3,7 +3,7 @@
 // the board the bearer is the name.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { client, testServer } from "./helpers.ts";
+import { client, testServer, wsClient } from "./helpers.ts";
 import { REVIEW_MAX } from "../src/workspace/review-input.ts";
 import { patchLines } from "../src/workspace/patch.ts";
 
@@ -40,6 +40,7 @@ const as = (id: string, call: typeof api | null = null) => ({
     (call ?? api)("GET", `${p}${p.includes("?") ? "&" : "?"}as=${id}`),
   post: (p: string, b = {}) => (call ?? api)("POST", `${p}?as=${id}`, b),
   patch: (p: string, b = {}) => (call ?? api)("PATCH", `${p}?as=${id}`, b),
+  put: (p: string, b = {}) => (call ?? api)("PUT", `${p}?as=${id}`, b),
 });
 const alice = as("alice");
 const bob = as("bob");
@@ -452,6 +453,164 @@ test("state: a person sets it; an agent's token is refused 403", async () => {
     .filter((e: { data: { review: unknown } }) => e.data.review === rv.id)
     .map((e: { data: { state: unknown } }) => e.data.state);
   assert.deepEqual(states, ["closed", "approved"]);
+});
+
+test("everyone asked decides for themselves: one request for changes holds it, the last approval approves it", async () => {
+  const rv = await open(pod, { reviewers: ["bob", "carol"] });
+  const set = async (who: typeof bob, state: string) =>
+    (await who.patch(`/reviews/${rv.id}`, { state })).data;
+  const waits = async (who: typeof bob) =>
+    (await who.get("/reviews?needs=me")).data.reviews.some(
+      (r: { id: unknown }) => r.id === rv.id,
+    );
+
+  const first = await set(bob, "approved");
+  assert.equal(first.state, "open", "carol was asked too");
+  assert.deepEqual(first.decisions, [{ login: "bob", decision: "approved" }]);
+  assert.equal(await waits(bob), false, "bob is done");
+  assert.equal(await waits(carol), true);
+  const said = (await messagesIn("reviews"))
+    .filter((m: { re: unknown }) => m.re === rv.thread)
+    .map((m: { text: string }) => m.text);
+  assert.ok(
+    said.some((t: string) =>
+      t.startsWith("Approved by bob. Waiting for carol."),
+    ),
+    JSON.stringify(said),
+  );
+
+  assert.equal(
+    (await set(carol, "changes_requested")).state,
+    "changes_requested",
+  );
+  assert.equal(
+    (await set(bob, "approved")).state,
+    "changes_requested",
+    "an approval does not overrule a request for changes",
+  );
+  const both = await set(carol, "approved");
+  assert.equal(both.state, "approved");
+  assert.equal(both.decisions.length, 2, "a person has one decision");
+
+  // Somebody who was not asked can hold it too, and a new revision starts again.
+  assert.equal(
+    (await set(alice, "changes_requested")).state,
+    "changes_requested",
+  );
+  const revised = await pod.post(`/reviews/${rv.id}/revisions`, {
+    head: SHA(2),
+    patch: PATCH,
+    files: FILES,
+  });
+  assert.equal(revised.data.state, "open");
+  assert.deepEqual(revised.data.decisions, []);
+  assert.equal(await waits(bob), true);
+
+  // Closed and opened again, it is undecided.
+  await set(bob, "approved");
+  assert.equal((await set(alice, "closed")).state, "closed");
+  const again = await set(alice, "open");
+  assert.equal(again.state, "open");
+  assert.deepEqual(again.decisions, []);
+});
+
+test("viewed: each person's own marks on a revision's files, read by everyone", async () => {
+  const rv = await open();
+  const mark = (who: typeof bob, b: object) =>
+    who.put(`/reviews/${rv.id}/viewed`, {
+      revision: 1,
+      path: "src/a.js",
+      viewed: true,
+      ...b,
+    });
+  const viewed = async (n = 1) =>
+    (await alice.get(`/reviews/${rv.id}/viewed?revision=${n}`)).data.viewed;
+  for (const who of [bob, carol, bob])
+    assert.equal((await mark(who, {})).status, 200);
+  assert.deepEqual(await viewed(), [
+    { path: "src/a.js", login: "bob" },
+    { path: "src/a.js", login: "carol" },
+  ]);
+  await mark(bob, { viewed: false });
+  assert.deepEqual(await viewed(), [{ path: "src/a.js", login: "carol" }]);
+  assert.deepEqual(await viewed(2), []);
+  for (const [who, b, status] of [
+    [pod, {}, 403],
+    [bob, { path: "nope.js" }, 400],
+    [bob, { revision: 2 }, 400],
+    [bob, { viewed: "yes" }, 400],
+  ] as const)
+    assert.equal((await mark(who, b)).status, status, JSON.stringify(b));
+});
+
+test("who reads a review now: told to the others who have it open, kept nowhere, gone with the page", async () => {
+  const rv = await open();
+  const other = await open();
+  const page = async (agent: string) => {
+    const ws = wsClient(srv.url, WS, { agent });
+    await ws.opened;
+    return ws;
+  };
+  const [a, b, b2, c] = (await Promise.all(
+    ["alice", "bob", "bob", "carol"].map(page),
+  )) as [Page, Page, Page, Page];
+  type Page = Awaited<ReturnType<typeof page>>;
+  const readersTold = (ws: Page) =>
+    ws.events("review.readers").at(-1)?.data.readers;
+  const until = (ws: Page, readers: object[]) =>
+    ws.next(() => {
+      const sorted = [...(readersTold(ws) ?? [])].sort((x, y) =>
+        x.login.localeCompare(y.login),
+      );
+      return JSON.stringify(sorted) === JSON.stringify(readers);
+    });
+  const long = `${"é".repeat(REVIEW_MAX.path)}`;
+  a.send({ type: "reading", review: rv.id, path: null });
+  await until(a, [{ login: "alice", path: null }]);
+  b.send({ type: "reading", review: rv.id, path: long });
+  await until(a, [
+    { login: "alice", path: null },
+    { login: "bob", path: long },
+  ]);
+  c.send({ type: "reading", review: other.id, path: null });
+  await until(c, [{ login: "carol", path: null }]);
+
+  // Two pages of one person are one reader; closing one leaves them there.
+  b2.send({ type: "reading", review: rv.id, path: "README.md" });
+  await until(a, [
+    { login: "alice", path: null },
+    { login: "bob", path: "README.md" },
+  ]);
+  b2.close();
+  await until(a, [
+    { login: "alice", path: null },
+    { login: "bob", path: long },
+  ]);
+
+  // A mark is told to who reads it, and to nobody else.
+  await bob.put(`/reviews/${rv.id}/viewed`, {
+    revision: 1,
+    path: "src/a.js",
+    viewed: true,
+  });
+  await a.next((f) => f.event?.type === "review.viewed");
+  assert.equal(c.events("review.viewed").length, 0);
+
+  b.send({ type: "reading", review: null });
+  await until(a, [{ login: "alice", path: null }]);
+  a.send({ type: "reading", review: "rv_0000000000000000" });
+  await a.next((f) => f.kind === "error" && f.code === "not_found");
+  const agent = await page("alice.pod");
+  agent.send({ type: "reading", review: rv.id });
+  await agent.next((f) => f.kind === "error" && f.code === "person_only");
+
+  const kept = (await api("GET", "/events?since=0")).data.events;
+  assert.ok(
+    !kept.some((e: { type: string }) =>
+      ["review.readers", "review.viewed"].includes(e.type),
+    ),
+  );
+  for (const ws of [a, b, c, agent]) ws.close();
 });
 
 test("send to agent: the selected unresolved comments go to the author agent as ONE message with file, line and body", async () => {

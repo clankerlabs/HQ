@@ -5,7 +5,6 @@ import { parsePatch } from "../src/review/diff.ts";
 import {
   anchorKey,
   canDecide,
-  decisions,
   draftBatch,
   dropDraft,
   fileTree,
@@ -13,25 +12,32 @@ import {
   isShort,
   highlight,
   isViewed,
+  marksWith,
+  offered,
+  peopleOf,
+  readingNow,
+  viewedBy,
+  viewedCounts,
   lineAnchor,
   otherRevisions,
   parseDrafts,
-  parseViewed,
   putDraft,
   reviewFiles,
   reviewPath,
   sendable,
   serializeDrafts,
-  serializeViewed,
-  setViewed,
   splitRows,
   threadsOf,
   unresolvedIn,
-  viewedCount,
   type Anchored,
   type SplitRow,
 } from "../src/review/review.ts";
-import type { Anchor, Side } from "../src/review/review-shape.ts";
+import type {
+  Anchor,
+  Decision,
+  ReviewState,
+  Side,
+} from "../src/review/review-shape.ts";
 
 // The gateway's own test patch (apps/gateway/test/reviews.test.ts): a removed `--- ` line inside a hunk.
 const PATCH = [
@@ -76,17 +82,30 @@ test("a change of a few files and lines is read in the conversation; a longer on
   assert.equal(isShort([file(1), file(1), file(1), file(1)]), false);
 });
 
-test("only a person decides: an agent signed in is offered nothing; each state offers its next steps", () => {
+test("only a person decides; each is offered what they have not decided already", () => {
   assert.equal(canDecide("ada"), true);
   assert.equal(canDecide("ada.pod"), false);
   assert.equal(canDecide(null), false);
-  assert.deepEqual(decisions("open"), [
+  const review = (
+    state: ReviewState,
+    decision: Decision | null = null,
+  ): Parameters<typeof offered>[0] => ({
+    state,
+    decisions: decision ? [{ login: "Ada", decision }] : [],
+  });
+  assert.deepEqual(offered(review("open"), "ada"), [
     "approved",
     "changes_requested",
-    "closed",
   ]);
-  assert.deepEqual(decisions("closed"), ["open"]);
-  assert.deepEqual(decisions("nope"), []);
+  assert.deepEqual(offered(review("open", "approved"), "ada"), [
+    "changes_requested",
+  ]);
+  assert.deepEqual(
+    offered(review("approved", "approved"), "bob"),
+    ["approved", "changes_requested"],
+    "what ada decided takes nothing from bob",
+  );
+  assert.deepEqual(offered(review("closed"), "ada"), []);
   assert.equal(reviewPath("rv_1"), "/reviews/rv_1");
 });
 
@@ -276,22 +295,59 @@ test("drafts: one per line, rewritten in place, an empty one taken away; Submit 
   assert.deepEqual(dropDraft(d, only.key), []);
 });
 
-test("viewed: a mark per revision and file, kept as a string; a new revision starts unmarked", () => {
-  let v = parseViewed(null);
-  v = setViewed(v, 1, "src/a.js", true);
-  v = setViewed(v, 1, "README.md", true);
-  assert.ok(isViewed(v, 1, "src/a.js"));
-  assert.ok(!isViewed(v, 2, "src/a.js"), "revision 2 is new to the reader");
-  v = setViewed(v, 1, "README.md", false);
-  assert.ok(!isViewed(v, 1, "README.md"));
-  const back = parseViewed(serializeViewed(v));
-  assert.deepEqual([...back], [...v]);
-  assert.equal(
-    viewedCount(back, 1, [{ path: "src/a.js" }, { path: "README.md" }]),
-    1,
+test("the people of a review: who was asked, who decided anyway, who else is here; me only with a part in it", () => {
+  const review = {
+    reviewers: ["ada", "bob"],
+    decisions: [
+      { login: "Bob", decision: "approved" as const },
+      { login: "zed", decision: "changes_requested" as const },
+    ],
+  };
+  const readers = [
+    { login: "me", path: null },
+    { login: "ada", path: "src/a.js" },
+    { login: "mia", path: "src/a.js" },
+  ];
+  assert.deepEqual(
+    peopleOf(review, readers, "me").map((p) => [
+      p.login,
+      p.decision,
+      p.asked,
+      p.here,
+    ]),
+    [
+      ["ada", null, true, true],
+      ["bob", "approved", true, false],
+      ["zed", "changes_requested", false, false],
+      ["mia", null, false, true],
+    ],
   );
-  assert.equal(parseViewed("garbage").size, 0);
-  assert.equal(parseViewed('{"a":1}').size, 0);
+  assert.deepEqual(readingNow(readers, "src/a.js", "ada"), ["mia"]);
+  assert.deepEqual(readingNow(readers, "README.md", "ada"), []);
+});
+
+test("viewed: everybody's marks, mine as I just set them", () => {
+  const files = [{ path: "src/a.js" }, { path: "README.md" }, { path: "x" }];
+  const marks = [
+    { path: "src/a.js", login: "Ada" },
+    { path: "README.md", login: "bob" },
+  ];
+  assert.ok(isViewed(marks, "src/a.js", "ada"));
+  assert.ok(!isViewed(marks, "README.md", "ada"));
+  assert.deepEqual(viewedBy(marks, "README.md", "ada"), ["bob"]);
+  assert.deepEqual(viewedBy(marks, "src/a.js", "ada"), []);
+  assert.deepEqual(viewedCounts(marks, files, "ada"), { mine: 1, anybody: 2 });
+  const now = marksWith(
+    marks,
+    new Map([
+      ["src/a.js", false],
+      ["x", true],
+    ]),
+    "ada",
+  );
+  assert.ok(!isViewed(now, "src/a.js", "ada"));
+  assert.ok(isViewed(now, "x", "ada"));
+  assert.deepEqual(viewedBy(now, "README.md", "ada"), ["bob"]);
 });
 
 test("find: every line that holds the words, any case; the text cut where they are", () => {

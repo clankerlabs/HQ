@@ -8,7 +8,11 @@
         ".github/scripts/*.{mjs,py}"
       ],
       "project": ["scripts/**", "tests/**", ".agents/**", ".github/scripts/**"],
-      "ignoreDependencies": ["^@[a-z0-9-]+/(common|orchestrator)$", "zod"],
+      "ignoreDependencies": [
+        "^@[a-z0-9-]+/(common|orchestrator)$",
+        "zod",
+        "turbo"
+      ],
       "node": false
     },
     "packages/orchestrator": {

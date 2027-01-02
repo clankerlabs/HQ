@@ -60,6 +60,13 @@ A host whose spec has `gateway.tools` runs Executor (https://github.com/UsefulSo
 Rhys Sullivan, under the MIT licence. It is not part of this repository or of its images: the host pulls the image its
 makers publish, unmodified, at the digest named in packages/orchestrator/src/schema/gateway-config.ts.
 
+The check cache
+---------------
+
+A host whose spec has `gateway.checkCache` runs Turborepo Remote Cache (https://github.com/ducktors/turborepo-remote-cache),
+under the MIT licence. It is not part of this repository or of its images: the host pulls the image its makers publish,
+unmodified, at the digest named in packages/orchestrator/src/schema/check-cache.ts.
+
 The web app
 -----------
 

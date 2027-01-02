@@ -92,8 +92,9 @@ test("a workspace that still holds the old table drops it, and the feed lines it
       });
     assert.ok(file, "the workspace's database is on disk");
     let db = new DatabaseSync(file);
-    // Written before the steps of its schema were numbered.
+    // Written before the steps of its schema were numbered, so without what the later steps add.
     db.exec("DROP TABLE _sql_schema_migrations");
+    db.exec("DROP TABLE review_decisions; DROP TABLE review_views");
     db.exec(
       "CREATE TABLE agent_changes (agent TEXT NOT NULL, repo TEXT NOT NULL, changes TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (agent, repo))",
     );

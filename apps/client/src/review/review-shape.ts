@@ -43,6 +43,27 @@ export interface ReviewRevision {
   patch?: string;
 }
 
+/** What one person says of the latest revision. */
+export type Decision = "approved" | "changes_requested";
+
+/** One person's decision. */
+interface PersonDecision {
+  login: string;
+  decision: Decision;
+}
+
+/** Who has the review open, and the file they look at. */
+export interface ReviewReader {
+  login: string;
+  path: string | null;
+}
+
+/** A file somebody has viewed. */
+export interface ViewedMark {
+  path: string;
+  login: string;
+}
+
 /** What a list shows of a review. */
 export interface ReviewSummary {
   id: string;
@@ -50,6 +71,9 @@ export interface ReviewSummary {
   title: string;
   author: string;
   author_agent: string | null;
+  /** Who was asked by name: it is approved once all of them approved. */
+  reviewers: string[];
+  decisions: PersonDecision[];
   pr_url: string | null;
   state: ReviewState;
   revision: number;

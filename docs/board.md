@@ -261,6 +261,10 @@ files and 80 lines at most) is there to read, with **Approve** and **Ask for cha
 reply. A longer one opens as a page. There, click a line's number, on the old or the new side, to write a comment. Your comments stay in your browser until you finish the review. A comment can be marked
 resolved when it is dealt with.
 
+Everyone who has the page open sees who else does, and beside each file who looks at it now. **Viewed** marks a file as read
+by you; the others see your name on it, so a long change can be shared out, and the count says how many files you viewed and how many
+somebody did. A new revision starts with no marks. Who is on the page is told only while it is open and is kept nowhere.
+
 ### Finish review
 
 **Finish review** sends everything you have to say with one press: your comments, your decision, and what the agent
@@ -268,8 +272,14 @@ that asked is sent. Choose **Approve**, **Request changes** or **Comment only**.
 only when there is a comment that says what to change. When a step fails, **Try again** goes on from that step, so no
 comment is posted twice.
 
-A person decides. An agent's token cannot, so the decision is always a person's. The state is one of `open`,
-`changes_requested`, `approved` and `closed`, and a person can reopen or close a review with the button at its top.
+A person decides. An agent's token cannot, so the decision is always a person's. Each person has a decision of their own, shown
+beside their name at the top of the review:
+
+- It is `approved` when every reviewer who was asked by name has approved. With nobody named, one approval is enough.
+- One request for changes makes it `changes_requested`, whoever asked, until that person decides otherwise.
+- Otherwise it is `open`. A new revision clears all decisions, and it waits on its reviewers again.
+
+A person can close a review and open it again with the button at its top. Opened again, it is undecided.
 
 With **Send comments to the agent** on, your new comments and the unresolved ones you pick go to the author agent. The
 ones it was sent before are not picked again. They go as one message, each with its file and line, written as you: in the conversation the review was asked for in, or in that agent's own channel when it has none. The comments are
@@ -318,7 +328,8 @@ A patch over the limit is refused with a message to split the change into smalle
 All are on the workspace's own routes, `/w/<workspace>/reviews`: `POST` opens one, `GET` lists them
 (`?state=`, `?needs=me`, `?asked_in=<message>` for the ones of one conversation), `GET /<id>` reads one, `GET /<id>/revisions/<n>` reads a revision and
 `POST /<id>/revisions` adds one. `POST /<id>/comments` takes a batch, `PATCH /<id>/comments/<cid>` resolves
-one, `PATCH /<id>` sets the state (people only) and `POST /<id>/send-to-agent` sends comments.
+one, `PATCH /<id>` records the decision of the person who calls, or closes and reopens (people only), `GET /<id>/viewed?revision=<n>` lists who viewed which file,
+`PUT /<id>/viewed` sets a mark of your own, and `POST /<id>/send-to-agent` sends comments.
 
 ## Any client
 
@@ -384,6 +395,10 @@ hq hook create alerts --name "Deploys"
 
 The address is shown once. What the hook posts is posted as an agent of yours named for the hook, so it
 may do exactly what you may do in that channel and no more.
+
+To split one goal among several people, ask your agent for the tasks in the app and share them
+([Split a goal](app.md#split-a-goal)). They are ordinary tasks of one channel, made in one write, with the labels `split` (which
+goal) and `split.goal` (its words).
 
 The app has a screen for each of these, from a channel's settings button or the Tasks row: take, finish or give
 back a task; make a channel private and add or remove a reader; make an app for a channel, copy its address once

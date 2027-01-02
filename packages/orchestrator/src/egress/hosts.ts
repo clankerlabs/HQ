@@ -264,6 +264,11 @@ export function egressHosts(input: EgressInput): EgressHost[] {
     if (!spec.gateway.remote)
       for (const [host, why] of Object.entries(sources.runtime.gateway))
         add(host, `the gateway: ${why}`);
+    if (spec.gateway.checkCache)
+      add(
+        spec.gateway.checkCache.host,
+        "the check cache, which pipelines reach",
+      );
     if (spec.gateway.tools) {
       add(spec.gateway.tools.host, "the tools server, which people reach");
       add(

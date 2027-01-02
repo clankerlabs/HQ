@@ -26,6 +26,14 @@ import {
   type GatewayEnv,
 } from "./gateway.ts";
 import {
+  CHECK_CACHE_CONTAINER,
+  CHECK_CACHE_NAME_BEFORE,
+  checkCacheNameGone,
+  checkCacheSecretFiles,
+  renderCheckCacheSection,
+  withCheckCacheServices,
+} from "./check-cache.ts";
+import {
   TOOLS_CONTAINERS,
   TOOLS_NAME_BEFORE,
   renderToolsSection,
@@ -94,6 +102,10 @@ export interface ConvergeInput {
   appRoute: string;
   /** `packages/orchestrator/host/docker-compose.tools.yml` — the tools server's services; added to the gateway's file only on a host that has one (`gateway.tools`, host/tools.ts). */
   toolsCompose: string;
+  /** `packages/orchestrator/host/docker-compose.check-cache.yml`: the check cache's service, added the same way (`gateway.checkCache`, host/check-cache.ts). */
+  checkCacheCompose: string;
+  /** The key of the check cache: REQUIRED when `gateway.checkCache` is set. */
+  checkCacheToken?: string | undefined;
   /** gateway's env values (host/gateway.ts). REQUIRED when `spec.gateway` is set, REFUSED otherwise. */
   gatewayEnv?: GatewayEnv;
   /**
@@ -575,27 +587,34 @@ tailscale set --ssh=false 2>/dev/null || true
     parts.push(
       renderGatewaySection({
         spec,
-        compose: withToolsServices(
+        compose: withCheckCacheServices(
           spec,
-          renderGatewayCompose(
-            input.gatewayCompose,
-            hostGatewayImage(spec),
-            servesApp,
-            spec.gateway.cluster
-              ? (spec.gateway.cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT)
-              : undefined,
+          withToolsServices(
+            spec,
+            renderGatewayCompose(
+              input.gatewayCompose,
+              hostGatewayImage(spec),
+              servesApp,
+              spec.gateway.cluster
+                ? (spec.gateway.cluster.port ?? GATEWAY_CLUSTER_DEFAULT_PORT)
+                : undefined,
+              spec.gateway.identity !== undefined,
+              input.machine?.model,
+              spec.gateway.tools !== undefined,
+            ),
+            input.toolsCompose,
+          ),
+          input.checkCacheCompose,
+        ),
+        secretFiles: [
+          ...gatewaySecretFiles(
+            input.gatewayEnv,
+            spec.gateway.cluster !== undefined,
             spec.gateway.identity !== undefined,
-            input.machine?.model,
             spec.gateway.tools !== undefined,
           ),
-          input.toolsCompose,
-        ),
-        secretFiles: gatewaySecretFiles(
-          input.gatewayEnv,
-          spec.gateway.cluster !== undefined,
-          spec.gateway.identity !== undefined,
-          spec.gateway.tools !== undefined,
-        ),
+          ...checkCacheSecretFiles(spec, input.checkCacheToken),
+        ],
         route: renderGatewayRoute(spec, input.gatewayRoute),
         ...(appRoutedByTraefik(spec)
           ? { appRoute: renderAppRoute(spec, input.appRoute) }
@@ -617,12 +636,12 @@ tailscale set --ssh=false 2>/dev/null || true
 # VOLUME stays (\`docker volume rm gateway_gateway-data\` does that, by hand).
 rm -rf "$DIR/gateway-secrets" "$DIR/.gateway-next"
 rm -f "$DIR/dynamic/app.yml" "$DIR/gateway.env" "$DIR/docker-compose.gateway.yml"
-docker rm -f ${["gateway", ...TOOLS_CONTAINERS].join(" ")} >/dev/null 2>&1 || true
-${TOOLS_NAME_BEFORE}cat > "$DIR/dynamic/gateway.yml.next" <<'${EOF_MARK}'
+docker rm -f ${["gateway", ...TOOLS_CONTAINERS, CHECK_CACHE_CONTAINER].join(" ")} >/dev/null 2>&1 || true
+${TOOLS_NAME_BEFORE}${CHECK_CACHE_NAME_BEFORE}cat > "$DIR/dynamic/gateway.yml.next" <<'${EOF_MARK}'
 ${route.replace(/\n$/, "")}
 ${EOF_MARK}
 mv -f "$DIR/dynamic/gateway.yml.next" "$DIR/dynamic/gateway.yml"
-${toolsNameGone(spec)}`);
+${toolsNameGone(spec)}${checkCacheNameGone(spec)}`);
   } else {
     parts.push(`
 # ── gateway: none declared — make sure none runs ───────────────────────────
@@ -631,8 +650,8 @@ ${toolsNameGone(spec)}`);
 # removing a block is not deleting a workspace's history (\`docker volume rm
 # gateway_gateway-data\` does that, by hand).
 rm -rf "$DIR/gateway-secrets"
-${TOOLS_NAME_BEFORE}${toolsNameGone(spec)}rm -f "$DIR/dynamic/gateway.yml" "$DIR/dynamic/app.yml" "$DIR/gateway.env" "$DIR/docker-compose.gateway.yml"
-docker rm -f ${["gateway", ...TOOLS_CONTAINERS].join(" ")} >/dev/null 2>&1 || true
+${TOOLS_NAME_BEFORE}${CHECK_CACHE_NAME_BEFORE}${toolsNameGone(spec)}${checkCacheNameGone(spec)}rm -f "$DIR/dynamic/gateway.yml" "$DIR/dynamic/app.yml" "$DIR/gateway.env" "$DIR/docker-compose.gateway.yml"
+docker rm -f ${["gateway", ...TOOLS_CONTAINERS, CHECK_CACHE_CONTAINER].join(" ")} >/dev/null 2>&1 || true
 `);
   }
 
@@ -745,10 +764,15 @@ fi
   // Pulled with the gateway's own image, before anything is replaced. It is not of this image pipeline: its
   // digest is in the host spec's default, so what runs is what the engine was tried with.
   const tools = input.spec.gateway!.tools;
-  const toolsPull = tools
-    ? `docker image inspect ${shellQuote(tools.image)} >/dev/null 2>&1 || docker pull --quiet ${shellQuote(tools.image)} || GW_PULLED=no
-`
-    : "";
+  const besides = [tools?.image, input.spec.gateway!.checkCache?.image];
+  const besidesPull = besides
+    .filter((image) => image !== undefined)
+    .map(
+      (image) =>
+        `docker image inspect ${shellQuote(image)} >/dev/null 2>&1 || docker pull --quiet ${shellQuote(image)} || GW_PULLED=no
+`,
+    )
+    .join("");
   const running = tools
     ? `$([ "$(docker inspect ${["gateway", ...TOOLS_CONTAINERS].join(" ")} --format '{{ .State.Running }}' 2>/dev/null | grep -c true)" = ${TOOLS_CONTAINERS.length + 1} ] && echo true || true)`
     : `$(docker inspect gateway --format '{{ .State.Running }}' 2>/dev/null || true)`;
@@ -817,7 +841,7 @@ ${input.compose.replace(/\n$/, "")}
 ${EOF_MARK}
 echo "gateway-rollout: staged"
 GW_PULLED=yes
-${pull}${toolsPull}if [ "$GW_PULLED" != yes ]; then
+${pull}${besidesPull}if [ "$GW_PULLED" != yes ]; then
   rm -rf "$GW_NEXT"
   echo "gateway-rollout: current"
   echo "::error::gateway: ${machineImage ? `the image is not on this machine (build it with hq host images --host ${input.spec.id})` : "the image was not pulled, or its signature was refused (above)"}; nothing was changed and the running release keeps serving" >&2
@@ -909,10 +933,10 @@ fi
 # on-host name is dynamic/gateway.yml, never the fleet file). Written once
 # gateway answers, so the hostname never routes to a container that is not
 # up.
-${TOOLS_NAME_BEFORE}cat > "$DIR/dynamic/gateway.yml" <<'${EOF_MARK}'
+${TOOLS_NAME_BEFORE}${CHECK_CACHE_NAME_BEFORE}cat > "$DIR/dynamic/gateway.yml" <<'${EOF_MARK}'
 ${input.route.replace(/\n$/, "")}
 ${EOF_MARK}
-${toolsNameGone(input.spec)}${renderAppSection(input.spec, input.appRoute)}${renderToolsSection(input.spec)}`;
+${toolsNameGone(input.spec)}${checkCacheNameGone(input.spec)}${renderCheckCacheSection(input.spec)}${renderAppSection(input.spec, input.appRoute)}${renderToolsSection(input.spec)}`;
 }
 
 /**

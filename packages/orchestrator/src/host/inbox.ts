@@ -28,6 +28,7 @@ import {
   MissingSecretsError,
   type SecretsProvider,
 } from "../providers/secrets/types.ts";
+import { CHECK_CACHE_KEY } from "../schema/check-cache.ts";
 import type { HostSpec } from "../schema/host.ts";
 import {
   hostSecretNames,
@@ -125,7 +126,8 @@ type Deps = HostEngineDeps;
  * secret's previous key, are not names a person pastes) plus the id and key of
  * each GitHub App the release workflows read from the store
  * (`githubAppSecretNames`: `releaseAppId`, `replicatorAppPrivateKey`, ...) plus the registry token of a
- * package's first publish (`npmToken`).
+ * package's first publish (`npmToken`), plus the key of a check cache (`checkCacheToken`), which is stored
+ * before the block that reads it is added: with the block and no key a converge stops.
  * Anything else is refused, so a mistyped or hostile NAME cannot overwrite an
  * unrelated stored secret. The inbox's own key is never in it.
  */
@@ -136,6 +138,7 @@ export function inboxAllowedNames(spec: HostSpec): string[] {
       ...storableOptionalSecretNames(spec),
       ...githubAppSecretNames(),
       ...PUBLISH_SECRET_NAMES,
+      CHECK_CACHE_KEY,
     ]),
   ]
     .filter((n) => !RESERVED_NAMES.includes(n.toLowerCase()))

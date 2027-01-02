@@ -1979,3 +1979,74 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
   await ada.context.close();
   await bob.context.close();
 });
+
+test("two people on one review: each sees the other here and what they viewed, and it is approved once both asked approved", async () => {
+  const opened = await h.as("ada.pod")("POST", "/reviews", {
+    repo: "web",
+    title: "Smaller start",
+    base: "main",
+    head: "b".repeat(40),
+    patch: REVIEW_PATCH,
+    files: REVIEW_FILES,
+    reviewers: ["ada", "bob"],
+  });
+  assert.equal(opened.status, 201, JSON.stringify(opened.data));
+  const rv = opened.data;
+  const ada = await signIn("ada");
+  const bob = await signIn("bob");
+  for (const { page } of [ada, bob]) {
+    await page.goto(`${h.appUrl}/reviews/${rv.id}`);
+    await page.locator(id(`review-${rv.id}`)).waitFor({ timeout: 15000 });
+  }
+  const person = (page: typeof ada.page, login: string) =>
+    page.locator(id(`review-person-${login}`));
+  const here = (page: typeof ada.page, login: string, is: boolean) =>
+    person(page, login)
+      .and(page.locator(`[data-here="${is}"]`))
+      .waitFor({ timeout: 15000 });
+  await here(ada.page, "bob", true);
+  await here(bob.page, "ada", true);
+  await ada.page
+    .locator(id("review-file-people-src/a.js"))
+    .filter({ hasText: "bob here now" })
+    .waitFor({ timeout: 15000 });
+
+  // bob views a file: ada reads it without a reload, and her own mark stays hers.
+  await bob.page.locator(id("review-viewed-README.md")).check();
+  await ada.page
+    .locator(id("review-file-people-README.md"))
+    .filter({ hasText: "Viewed by bob" })
+    .waitFor({ timeout: 15000 });
+  assert.equal(
+    await ada.page.locator(id("review-viewed-README.md")).isChecked(),
+    false,
+  );
+  assert.equal(
+    await ada.page.locator(id("review-viewed-count")).innerText(),
+    "0 of 3 viewed, 1 with the team",
+  );
+
+  // One of the two approves: it is still open, and says who it waits for.
+  await bob.page.locator(id("review-finish")).click();
+  await bob.page.locator(id("review-decide-approved")).click();
+  await person(ada.page, "bob")
+    .and(ada.page.locator('[data-decision="approved"]'))
+    .waitFor({ timeout: 15000 });
+  assert.match(await person(ada.page, "ada").innerText(), /has not decided/);
+  await ada.page
+    .locator(id("review-state"))
+    .and(ada.page.locator('[data-state="open"]'))
+    .waitFor();
+  await ada.page.locator(id("review-finish")).click();
+  await ada.page.locator(id("review-decide-approved")).click();
+  await bob.page
+    .locator(id("review-state"))
+    .and(bob.page.locator('[data-state="approved"]'))
+    .waitFor({ timeout: 15000 });
+
+  await shot(ada.page, "review-together");
+  // A page that closes is not here any more.
+  await bob.context.close();
+  await here(ada.page, "bob", false);
+  await ada.context.close();
+});

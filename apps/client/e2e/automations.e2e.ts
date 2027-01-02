@@ -16,7 +16,7 @@ import { launchBrowser, startHarness } from "./harness.ts";
 import type { AgentHandle, Harness } from "./harness.ts";
 import { NAME, declared, startFakeIntegration } from "./integration.ts";
 import type { FakeIntegration } from "./integration.ts";
-import { auditPhone } from "./phone-audit.ts";
+import { shotOnPhone } from "./phone-audit.ts";
 
 const WANTS =
   "Look at the last day of changes and tests, and tell me what broke.";
@@ -72,12 +72,6 @@ const see = (t: string, hasText?: string | RegExp) =>
     .first()
     .waitFor();
 const gone = (t: string) => page.locator(id(t)).waitFor({ state: "detached" });
-async function shot(name: string) {
-  await page.waitForTimeout(400);
-  if (process.env.SHOT_DIR)
-    await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png` });
-  assert.deepEqual(await auditPhone(page), [], name);
-}
 const list = async (): Promise<Automation[]> =>
   (
     await page.evaluate(() =>
@@ -90,7 +84,7 @@ test("asked for in words, turned on with one tap in the answer", async () => {
   await page
     .locator(id("home-composer"))
     .fill("Every weekday at 9, tell me what broke");
-  await shot("1-ask");
+  await shotOnPhone(page, "1-ask");
   await tap("home-composer-send");
   await see("automation-turn-on");
   await see("automation-when", "Weekdays at 09:00");
@@ -104,10 +98,10 @@ test("asked for in words, turned on with one tap in the answer", async () => {
     "the agent was told how to propose one",
   );
   assert.deepEqual(await list(), [], "the agent only proposed it");
-  await shot("2-turn-on");
+  await shotOnPhone(page, "2-turn-on");
   await tap("automation-turn-on");
   await see("automation-on");
-  await shot("3-on");
+  await shotOnPhone(page, "3-on");
   const [made, ...rest] = await list();
   assert.deepEqual(
     [made?.text, made?.days, made?.time, made?.zone, made?.on, rest],
@@ -129,7 +123,7 @@ test("You, Automations: the one place to pause it, run it now and delete it, bes
   await see("timer-app_connector.github-dailyDigest", /Every day at/);
   await see("automation-new");
   await see("automation-start");
-  await shot("4-list");
+  await shotOnPhone(page, "4-list");
   await tap("timer-app_connector.github-dailyDigest-on");
   await page
     .locator(
@@ -140,7 +134,7 @@ test("You, Automations: the one place to pause it, run it now and delete it, bes
   await page.locator(`${id(`${row}-on`)}[data-state="unchecked"]`).waitFor();
   assert.equal((await list())[0]?.on, false);
   await tap(row);
-  await shot("5-one");
+  await shotOnPhone(page, "5-one");
   await tap(`${row}-now`);
   await see("conversation", WANTS);
   await see("automation-ask");
@@ -210,7 +204,7 @@ test("a connector’s scheduled run that waits for a yes is on Home, with all it
   await see("need-run-srun_1", /Send weekly report/);
   await see("need-run-srun_1-wants", /What we shipped this week/);
   await see("suggestions");
-  await shot("6-home");
+  await shotOnPhone(page, "6-home");
   await tap("need-run-srun_1-allow");
   await gone("need-run-srun_1");
   assert.deepEqual(answers, [{ action: "accept", content: {} }]);

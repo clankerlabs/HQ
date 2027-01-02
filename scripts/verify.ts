@@ -20,6 +20,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cacheAddress, cacheAnswers, clientEnv } from "./check-cache.ts";
 
 const HERE = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(HERE), "..");
@@ -72,6 +73,8 @@ type Step = {
   /** The folders it needs. */
   dirs?: string[];
   env?: Record<string, string>;
+  /** The check of the check cache that covers this step (scripts/checks/<name>.sh). */
+  check?: string;
   /** Of those, the ones git tracks and this tree misses, and the ones that are not part of it. */
   broken: string[];
   absent: string[];
@@ -213,6 +216,7 @@ export function plan(files: string[] | null, all: boolean, root = ROOT) {
     },
     {
       name: "tests (root workspaces)",
+      check: "root",
       cmds: [
         ["pnpm", ["test"]],
         ["pnpm", ["run", "test:net"]],
@@ -221,6 +225,7 @@ export function plan(files: string[] | null, all: boolean, root = ROOT) {
     },
     {
       name: "gateway tests",
+      check: "gateway",
       cmds: withInstall("apps/gateway", [
         "pnpm",
         ["run", "knip"],
@@ -362,6 +367,25 @@ function main() {
   }
 }
 
+/**
+ * The settings under which this run's results are saved in the check cache (docs/check-cache.md), or why
+ * they are not. What is saved is the check of the last COMMIT, so a tree with other changes saves nothing.
+ */
+function savesResults(): { env: Record<string, string> } | { not: string } {
+  const address = cacheAddress(ROOT);
+  if (!address) return { not: "" };
+  if (out("git", ["status", "--porcelain"]) !== "")
+    return { not: "there are changes that are not committed" };
+  // A sandbox platform holds the key and puts it in the request itself, over this one.
+  const token = process.env.TURBO_TOKEN ?? "held-by-the-platform";
+  return cacheAnswers(address, token)
+    ? { env: clientEnv(address, token) }
+    : { not: `${address} does not answer, or refuses the key` };
+}
+
+/** The exit status of scripts/checks/like-github.sh where it cannot make the pipeline's surroundings. */
+const CANNOT_SAVE = 75;
+
 function verify() {
   const base = value("--base") ?? "origin/main";
   const all = flag("--all");
@@ -387,6 +411,13 @@ function verify() {
       `  skipped, ${s.absent.join(" and ")} is not in this tree: ${s.name}`,
     );
   if (flag("--plan")) return 0;
+  const saves = savesResults();
+  if ("env" in saves)
+    console.log(
+      "  (the tests run as the pipeline runs them, and what passes is saved for it)",
+    );
+  else if (saves.not)
+    console.log(`  (check cache: nothing is saved, ${saves.not})`);
 
   const results: { name: string; ok: boolean; s: string }[] = [];
   for (const step of steps.filter((s) => s.run)) {
@@ -399,7 +430,16 @@ function verify() {
       );
       status = 1;
     }
-    for (const [cmd, argv, dir] of status === 0 ? step.cmds : []) {
+    let cmds = status === 0 ? step.cmds : [];
+    if (status === 0 && step.check && "env" in saves) {
+      const script = `scripts/checks/like-github.sh`;
+      const r = run("bash", [script, step.check], ROOT, false, saves.env);
+      if (r.status !== CANNOT_SAVE) {
+        cmds = [];
+        status = r.status ?? 1;
+      }
+    }
+    for (const [cmd, argv, dir] of cmds) {
       const r = run(
         cmd,
         argv,

@@ -31,6 +31,7 @@ export const PROGRAMS: Record<
   redis: { unread: "not a Go program" },
   "hiett/serverless-redis-http": { unread: "not a Go program" },
   "public.ecr.aws/aws-cli/aws-cli": { unread: "not a Go program" },
+  "ducktors/turborepo-remote-cache": { unread: "not a Go program" },
   "ghcr.io/usefulsoftwareco/executor-selfhost": { unread: "not a Go program" },
 };
 

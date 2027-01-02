@@ -42,6 +42,7 @@ import {
   loadTasks,
   tabStorage,
 } from "@/team/tasks.ts";
+import { batchOf, labelOf, type Split } from "@/team/split.ts";
 import { firstLine } from "@/chat/chat-view.ts";
 import { fresh, newsItems, TEXT as NEWS_TEXT } from "@/device/notify.ts";
 import { CHAT, TASKS } from "@/copy/index.ts";
@@ -53,6 +54,7 @@ import * as store from "@/chat/chat-store.ts";
 import {
   connect,
   browserSocket,
+  type Connection,
   type OpenSocket,
   type SocketApi,
 } from "@/api/socket.ts";
@@ -73,7 +75,7 @@ import type { Labels, WorkspaceEvent, WorkspaceState } from "@/api/answers.ts";
 import type { ComposeRequest } from "@/composer/compose.ts";
 import type { FeedStatus, PhaseDetail } from "@/api/board-feed.ts";
 import type { FeedState as FeedPhase } from "@/api/feed-lifecycle.ts";
-import type { ReviewSummary } from "@/review/review-shape.ts";
+import type { ReviewReader, ReviewSummary } from "@/review/review-shape.ts";
 
 export type { BoardThread };
 
@@ -133,6 +135,10 @@ export interface ChatActions {
   giveBackTask(id: string, epoch: number): Promise<Message | null>;
   skipTask(id: string): Promise<Message | null>;
   createTask(channel: string, text: string): Promise<Message | null>;
+  /** Reads every task of a shared goal (src/team/split.ts). */
+  loadGoal(key: string): Promise<void>;
+  /** Shares a goal: its tasks, made in one write in `channel`. */
+  shareGoal(channel: string, key: string, split: Split): Promise<void>;
   access: ReturnType<typeof createAccess>;
   incoming: ReturnType<typeof createIncoming>;
   send(post: OutgoingPost): ReturnType<Outbox["send"]>;
@@ -185,6 +191,12 @@ export interface ChatValue {
   ) => void;
   workTick: number;
   reviewTick: number;
+  /** Counts the marks others put on the files of the review I have open. */
+  viewedTick: number;
+  /** Who has the review I have open, me too. */
+  reviewReaders: readonly ReviewReader[];
+  /** Tells the others what I read (src/review/use-reading.ts). */
+  readReview: (reading: Reading) => void;
   /** The reviews that need me: the Inbox lists them, and its count holds them. */
   needsReview: readonly ReviewSummary[];
   /** The runs of my connectors' schedules that wait for my yes. */
@@ -193,7 +205,12 @@ export interface ChatValue {
   side: { fatal: string | null };
 }
 
+/** The review I have open and the file I look at; null when I left it. */
+export type Reading = { review: string; path: string | null } | null;
+
 interface Refs {
+  reading: Reading;
+  say: Connection["say"] | null;
   open: OpenView;
   covered: boolean;
   state: ChatState;
@@ -204,6 +221,7 @@ interface Refs {
 
 const Ctx = createContext<ChatValue | null>(null);
 const NO_REVIEWS: readonly ReviewSummary[] = [];
+const NO_READERS: readonly ReviewReader[] = [];
 const THREADS_PAGE = 50;
 // A channel's newest messages across its threads: the runs and questions under what is listed.
 const MESSAGES_PAGE = 200;
@@ -284,6 +302,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<WorkspaceState | null>(null);
   const [workTick, setWorkTick] = useState(0); // counts work news (WORK_EVENTS)
   const [reviewTick, setReviewTick] = useState(0); // counts review news (review.*)
+  const [viewedTick, setViewedTick] = useState(0);
+  const [reviewReaders, setReviewReaders] = useState(NO_READERS);
   const [loadError, setLoadError] = useState<string | null>(null);
   const waiting = useRead(
     api && workspace && login
@@ -302,6 +322,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Text put into a composer (edit and resend, "ask about this"): {channel, re, text, nonce}.
   const [compose, setCompose] = useState<ComposeRequest | null>(null);
   const refs = useRef<Refs>({
+    reading: null,
+    say: null,
     open: { channel: null, thread: null },
     covered: false,
     state,
@@ -368,6 +390,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // ---- the workspace: agents, repositories, the work feed -------------------
 
+  const sayReading = useCallback(() => {
+    const { reading, say } = refs.current;
+    say?.({ type: "reading", ...(reading ?? { review: null }) });
+  }, []);
+  const readReview = useCallback(
+    (reading: Reading) => {
+      if (reading?.review !== refs.current.reading?.review)
+        setReviewReaders(NO_READERS);
+      refs.current.reading = reading;
+      sayReading();
+    },
+    [sayReading],
+  );
+
   const loadSide = useCallback(async () => {
     const s = await api.state(workspace);
     setSnapshot(s);
@@ -411,6 +447,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             WORK_TICK_QUIET_MS,
           );
         }
+        // Of the review I have open, and never stored: who reads it, and a file somebody viewed.
+        if (ev.type === "review.readers") {
+          const { review, readers } = ev.data as {
+            review: string;
+            readers: readonly ReviewReader[];
+          };
+          if (review === refs.current.reading?.review)
+            setReviewReaders(readers);
+          return;
+        }
+        if (ev.type === "review.viewed") {
+          setViewedTick((n) => n + 1);
+          return;
+        }
         if (isReviewEvent(ev.type)) {
           clearTimeout(reviewTimer);
           reviewTimer = setTimeout(
@@ -429,16 +479,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setSide({ fatal: s.error ?? null });
         else if (s.live) setSide((v) => (v.fatal ? { fatal: null } : v));
         if (s.live && s.fresh) loadSide().catch(() => {});
+        // A new socket knows nothing of this page, and the marks made meanwhile were not heard.
+        if (s.live && refs.current.reading) {
+          sayReading();
+          setViewedTick((n) => n + 1);
+        }
+        if (!s.live) setReviewReaders(NO_READERS);
       },
     });
+    refs.current.say = conn.say;
     return () => {
       stopped = true;
+      refs.current.say = null;
       clearTimeout(workTimer);
       clearTimeout(reviewTimer);
       clearTimeout(refreshTimer);
       conn.stop();
     };
-  }, [api, workspace, login, gateway]);
+  }, [api, workspace, login, gateway, sayReading]);
 
   // ---- the boards of this server ----------------------------------------------
 
@@ -888,6 +946,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       skipTask: async (id) => landed(await calls.skip(id, TASKS.notNow)),
       createTask: async (channel, text) =>
         landed(await calls.create(channel, text, newKey())),
+      async loadGoal(key) {
+        dispatch({
+          type: "page",
+          messages: await loadTasks(api, b, {
+            state: "all",
+            label: labelOf(key),
+          }),
+        });
+      },
+      async shareGoal(channel, key, split) {
+        const r = await api.createTasks(b, {
+          channel,
+          id: key,
+          tasks: batchOf(key, split),
+        });
+        dispatch({ type: "page", messages: r.tasks });
+      },
       // Who may read a channel (src/chat/access.ts) and the apps that post in it (src/connectors/incoming.ts).
       access: createAccess({ api, board: b, me: login }),
       incoming: createIncoming({ api, ws: workspace }),
@@ -1117,6 +1192,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setCompose,
       workTick,
       reviewTick,
+      viewedTick,
+      reviewReaders,
+      readReview,
       needsReview,
       waitingRuns,
       feed,
@@ -1145,6 +1223,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       compose,
       workTick,
       reviewTick,
+      viewedTick,
+      reviewReaders,
+      readReview,
       needsReview,
       waitingRuns,
       feed,

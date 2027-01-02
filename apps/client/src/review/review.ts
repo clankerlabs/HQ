@@ -1,21 +1,25 @@
 // src/review/review.ts -- a review as the app shows it (gateway's src/workspace/reviews.ts): the list in its three
 // sections, a revision's files and lines, where a comment is anchored, the drafts a person keeps until
-// "Finish review", and the files they marked viewed. Pure: no React, no DOM (review.test.ts).
+// "Finish review", what each person decided, who has it open and which files they viewed. Pure: no React, no DOM (review.test.ts).
 //
 // An ANCHOR is what the gateway checks a comment against: {revision, path, side, line}, where `side`
 // is `old` (the line as it was, a removed line) or `new` (as it is now: an added line, and a line of
 // context too, so a comment on context sits on the same anchor in the unified and the split view).
 
+import { isSameName } from "@clankerlabs/common/core/values";
 import { isAgent } from "../chat/chat-store.ts";
 import { parsePatch, type PatchFile, type PatchLine } from "./diff.ts";
 import type {
   Anchor,
+  Decision,
   FindHit,
   LineAnchor,
   ReviewDraft,
   ReviewFile,
-  ReviewState,
+  ReviewReader,
+  ReviewSummary,
   RevisionFile,
+  ViewedMark,
 } from "./review-shape.ts";
 
 /** A row of a file tree: a folder (its whole path, once) or a file under it. */
@@ -52,21 +56,65 @@ export const reviewPath = (id?: unknown): string =>
 /** Who may decide on a review and write on it: a person, never an agent signed in as one. */
 export const canDecide = (me?: string | null): boolean => !!me && !isAgent(me);
 
-/** The decisions a person is offered for a review in `state`. */
-export function decisions(state?: string | null): ReviewState[] {
-  switch (state) {
-    case "open":
-      return ["approved", "changes_requested", "closed"];
-    case "changes_requested":
-      return ["approved", "closed"];
-    case "approved":
-      return ["changes_requested", "closed"];
-    case "closed":
-      return ["open"];
-    default:
-      return [];
-  }
+/** What this person decided on the latest revision, if anything. */
+export const decisionOf = (
+  review: Pick<ReviewSummary, "decisions">,
+  me?: string | null,
+): Decision | null =>
+  review.decisions.find((d) => isSameName(d.login, me ?? ""))?.decision ?? null;
+
+const DECISIONS: readonly Decision[] = ["approved", "changes_requested"];
+
+/** The decisions a person is offered: each but the one they made. A closed review takes none. */
+export const offered = (
+  review: Pick<ReviewSummary, "state" | "decisions">,
+  me?: string | null,
+): Decision[] =>
+  review.state === "closed"
+    ? []
+    : DECISIONS.filter((d) => d !== decisionOf(review, me));
+
+/** One person of a review: what they decided, whether they were asked, whether they have it open. */
+export interface ReviewPerson {
+  login: string;
+  decision: Decision | null;
+  asked: boolean;
+  here: boolean;
 }
+
+/** Everyone a review shows: who was asked, who decided anyway, then who else has it open. `me` is there only with a part in it. */
+export function peopleOf(
+  review: Pick<ReviewSummary, "reviewers" | "decisions">,
+  readers: readonly ReviewReader[],
+  me?: string | null,
+): ReviewPerson[] {
+  const has = (list: readonly string[], login: string) =>
+    list.some((x) => isSameName(x, login));
+  const here = readers.map((r) => r.login);
+  const logins: string[] = [];
+  for (const login of [
+    ...review.reviewers,
+    ...review.decisions.map((d) => d.login),
+    ...here.filter((x) => !isSameName(x, me ?? "")),
+  ])
+    if (!has(logins, login)) logins.push(login);
+  return logins.map((login) => ({
+    login,
+    decision: decisionOf(review, login),
+    asked: has(review.reviewers, login),
+    here: has(here, login),
+  }));
+}
+
+/** The others who look at this file now. */
+export const readingNow = (
+  readers: readonly ReviewReader[],
+  path: string,
+  me?: string | null,
+): string[] =>
+  readers
+    .filter((r) => r.path === path && !isSameName(r.login, me ?? ""))
+    .map((r) => r.login);
 
 // ---- a revision's files -------------------------------------------------------------------
 
@@ -394,54 +442,48 @@ export const serializeDrafts = (
     })),
   );
 
-// ---- viewed: a person's marks, per review, revision and file -------------------------------
+// ---- viewed: the files of a revision each person has marked ------------------------------------
 
-export const viewedKey = (id?: unknown): string => `clanker.reviewViewed.${id}`;
-const viewedMark = (revision: unknown, path: string): string =>
-  `${Number(revision) || 0}:${path}`;
-const MAX_VIEWED = 5000;
+/** What I marked on this page, by file: it stands before the gateway has answered. */
+export type MyMarks = ReadonlyMap<string, boolean>;
 
-export function parseViewed(raw?: string | null): Set<string> {
-  try {
-    const list: unknown = JSON.parse(raw || "[]");
-    return new Set<string>(
-      Array.isArray(list)
-        ? list
-            .filter((x): x is string => typeof x === "string")
-            .slice(-MAX_VIEWED)
-        : [],
-    );
-  } catch {
-    return new Set<string>();
-  }
+/** The marks as they stand: everybody's, with what I just changed of mine. */
+export function marksWith(
+  marks: readonly ViewedMark[],
+  mine: MyMarks,
+  me: string,
+): ViewedMark[] {
+  return [
+    ...marks.filter((m) => !(isSameName(m.login, me) && mine.has(m.path))),
+    ...[...mine].flatMap(([path, on]) => (on ? [{ path, login: me }] : [])),
+  ];
 }
 
 export const isViewed = (
-  set: ReadonlySet<string> | null | undefined,
-  revision: unknown,
+  marks: readonly ViewedMark[],
   path: string,
-): boolean => !!set && set.has(viewedMark(revision, path));
+  me?: string | null,
+): boolean =>
+  marks.some((m) => m.path === path && isSameName(m.login, me ?? ""));
 
-/** A new set with this file of this revision marked viewed (`on`), or not; a new revision starts unmarked. */
-export function setViewed(
-  set: ReadonlySet<string> | null | undefined,
-  revision: unknown,
+/** The others who viewed this file. */
+export const viewedBy = (
+  marks: readonly ViewedMark[],
   path: string,
-  on?: boolean,
-): Set<string> {
-  const next = new Set<string>(set || []);
-  if (on) next.add(viewedMark(revision, path));
-  else next.delete(viewedMark(revision, path));
-  return next;
+  me?: string | null,
+): string[] =>
+  marks
+    .filter((m) => m.path === path && !isSameName(m.login, me ?? ""))
+    .map((m) => m.login);
+
+/** How many of the files I viewed, and how many anybody did. */
+export function viewedCounts(
+  marks: readonly ViewedMark[],
+  files: readonly { path: string }[],
+  me?: string | null,
+): { mine: number; anybody: number } {
+  return {
+    mine: files.filter((f) => isViewed(marks, f.path, me)).length,
+    anybody: files.filter((f) => marks.some((m) => m.path === f.path)).length,
+  };
 }
-
-export const serializeViewed = (set?: Iterable<string> | null): string =>
-  JSON.stringify([...(set || [])].slice(-MAX_VIEWED));
-
-/** How many of a revision's files are marked viewed. */
-export const viewedCount = (
-  set: ReadonlySet<string> | null | undefined,
-  revision: unknown,
-  files?: readonly { path: string }[] | null,
-): number =>
-  (files || []).filter((f) => isViewed(set, revision, f.path)).length;

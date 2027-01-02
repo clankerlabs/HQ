@@ -23,6 +23,7 @@ import type {
   ReviewDetail,
   ReviewRevision,
   ReviewSummary,
+  ViewedMark,
 } from "../review/review-shape.ts";
 import type {
   AccountConnection,
@@ -458,12 +459,14 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
       {
         channel,
         state,
+        label,
         owner,
         after,
         limit,
       }: {
         channel?: string;
         state?: string | null;
+        label?: string;
         owner?: string;
         after?: string | null;
         limit?: number;
@@ -472,7 +475,9 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
       get<{
         tasks?: { message: TaskRoot; replies: number; last: Message | null }[];
         cursor?: string | null;
-      }>(b(board, `/tasks${qs({ channel, state, owner, after, limit })}`)),
+      }>(
+        b(board, `/tasks${qs({ channel, state, label, owner, after, limit })}`),
+      ),
     // A new task ({channel, text}), or a thread made one ({re}). Answers {task} (the root, with its `task`).
     createTask: (
       board: string,
@@ -487,6 +492,15 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
         b(board, "/tasks"),
         re ? { re } : { channel, text, ...(id ? { id } : {}) },
       ),
+    // Several new tasks of a channel in one write, all or none; the same `id` again makes none and answers the same.
+    createTasks: (
+      board: string,
+      batch: {
+        channel: string;
+        id: string;
+        tasks: { text: string; labels: Labels }[];
+      },
+    ) => post<{ tasks: TaskRoot[] }>(b(board, "/tasks/batch"), batch),
     // Taking one is a lease of `lease` seconds: {task, claim: {epoch, token, until}}. The token shows here and
     // nowhere again; every later call of the claim sends it back with its epoch (`claim`), or is refused
     // `claim_lost`. Each answers {task}.
@@ -737,6 +751,16 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
         ...(base ? { base } : {}),
       }),
     // A person's drafts, in one batch: [{revision, path, side: 'old' | 'new', line, body}]. Answers {comments}.
+    /** Who has viewed which files of a revision. */
+    reviewViewed: (ws: string, id: string, revision: number) =>
+      get<{ viewed: ViewedMark[] }>(
+        w(ws, `/reviews/${enc(id)}/viewed${qs({ revision })}`),
+      ),
+    viewReviewFile: (
+      ws: string,
+      id: string,
+      mark: { revision: number; path: string; viewed: boolean },
+    ) => call("PUT", w(ws, `/reviews/${enc(id)}/viewed`), mark),
     commentReview: (
       ws: string,
       id: string,

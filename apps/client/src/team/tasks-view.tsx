@@ -2,12 +2,12 @@
 // agent, and finished or given back. What is open is listed, mine first; what is done only when asked for. A row says
 // where the task is and what its person may do with it; a tap on the words opens the thread. The rules of who may do
 // what, and the claims this tab holds, are src/team/tasks.ts; the board's own protocol decides everything else (a task taken
-// by someone else is simply not offered).
+// by someone else is simply not offered). The tasks of one goal (src/team/split.ts) stand together under it, with how far it is.
 //
 // Finishing and adding take text, so they are a full-screen page on a phone and
 // a dialog on a wide screen (components/ui/responsive-sheet.tsx).
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@clankerlabs/common/ui";
 import { Label } from "@clankerlabs/common/ui";
@@ -16,13 +16,16 @@ import { Textarea } from "@clankerlabs/common/ui";
 import { ResponsiveSheet, SheetSubmit } from "@/app/responsive-sheet.tsx";
 import * as store from "@/chat/chat-store.ts";
 import { CHAT, TASKS } from "@/copy/index.ts";
-import { listFor, rowOf, type TaskRow } from "@/team/tasks.ts";
+import { ChannelSelect } from "@/team/channel-select.tsx";
+import { GoalHead } from "@/team/goal-head.tsx";
+import { byGoal, goalIn } from "@/team/split.ts";
+import { listFor, rowOf, type TaskRoot, type TaskRow } from "@/team/tasks.ts";
 import { duration } from "@/team/workspace.ts";
 import { opened, useChat, type ChatActions } from "@/chat/chat-provider.tsx";
 import { useApp } from "../app/app-context.tsx";
 import { boardAt, useNow } from "../app/hooks.ts";
 import { Group, Stale, Unread } from "../app/screen.tsx";
-import { useMyAgent } from "../chat/use-ask.ts";
+import { useAsk, useMyAgent } from "../chat/use-ask.ts";
 import { useRead } from "../app/use-read.ts";
 import { useSubmit } from "../app/use-submit.ts";
 
@@ -103,7 +106,8 @@ function FinishForm({ row, onDone }: { row: TaskRow; onDone: () => void }) {
 }
 
 function NewTaskForm({ onDone }: { onDone: () => void }) {
-  const { actions, sidebar: sb } = useChat();
+  const { actions, agentsHere, sidebar: sb } = useChat();
+  const { tell, available } = useAsk();
   const channels = sb.channels.map((c) => c.path);
   const [channel, setChannel] = useState(channels[0] || "");
   const [text, setText] = useState("");
@@ -124,20 +128,12 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
       className="flex min-h-0 flex-col gap-4"
       data-testid="new-task"
     >
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="new-task-channel">{TASKS.channelLabel}</Label>
-        <select
-          id="new-task-channel"
-          data-testid="new-task-channel"
-          value={channel}
-          onChange={(e) => setChannel(e.target.value)}
-          className="h-11 w-full rounded-(--radius-control) border border-input bg-background px-3 text-sm"
-        >
-          {channels.map((c) => (
-            <option key={c} value={c}>{`#${c}`}</option>
-          ))}
-        </select>
-      </div>
+      <ChannelSelect
+        id="new-task-channel"
+        channels={channels}
+        value={channel}
+        onChange={setChannel}
+      />
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="new-task-text">{TASKS.textLabel}</Label>
         <Textarea
@@ -157,6 +153,17 @@ function NewTaskForm({ onDone }: { onDone: () => void }) {
         >
           {error}
         </p>
+      ) : null}
+      {agentsHere && available ? (
+        <Button
+          variant="outline"
+          className="self-start max-sm:w-full"
+          disabled={busy || !text.trim()}
+          onClick={() => tell(TASKS.splitMessage(text.trim()))}
+          data-testid="new-task-split"
+        >
+          {TASKS.split}
+        </Button>
       ) : null}
       <SheetSubmit
         form="new-task-form"
@@ -333,6 +340,28 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
   );
 }
 
+/** The tasks of one shared goal, all of them, what is done too: how far the goal is, then each task. */
+function GoalTasks({
+  goalKey,
+  row,
+}: {
+  goalKey: string;
+  row: (m: TaskRoot) => ReactNode;
+}) {
+  const { state, actions } = useChat();
+  useRead(actions ? () => actions.loadGoal(goalKey) : null, [actions, goalKey]);
+  const goal = goalIn(state.messages, goalKey);
+  if (!goal) return null;
+  return (
+    <li className="flex flex-col pt-3">
+      <div className="px-4">
+        <GoalHead goal={goal} />
+      </div>
+      <ul className="flex flex-col">{goal.tasks.map(row)}</ul>
+    </li>
+  );
+}
+
 export function Tasks() {
   const { navigate } = useApp();
   const { state, board, actions, sidebar } = useChat();
@@ -347,16 +376,29 @@ export function Tasks() {
     actions,
     everything,
   ]);
-  const rowsIn = (view: "open" | "done") =>
-    listFor(state.messages, view, { me: actor, now }).map((m) =>
-      rowOf(m, {
-        me: actor,
-        claims: actions ? actions.taskClaims : null,
-        now,
-        agent: sidebar.myAgents.length > 0,
-      }),
+  const tasksIn = (view: "open" | "done") =>
+    listFor(state.messages, view, { me: actor, now });
+  const tasks = [...tasksIn("open"), ...(everything ? tasksIn("done") : [])];
+  const rowFor = (m: TaskRoot) => {
+    const row = rowOf(m, {
+      me: actor,
+      claims: actions ? actions.taskClaims : null,
+      now,
+      agent: sidebar.myAgents.length > 0,
+    });
+    return (
+      <Row
+        key={row.id}
+        row={row}
+        now={now}
+        onOpen={() =>
+          navigate(boardAt(board, { channel: row.channel, thread: row.id }))
+        }
+        onFinish={() => setFinishing(row)}
+        onRefused={read.again}
+      />
     );
-  const rows = [...rowsIn("open"), ...(everything ? rowsIn("done") : [])];
+  };
 
   return (
     <>
@@ -374,27 +416,20 @@ export function Tasks() {
         }
       >
         {read.state === "failed" ? (
-          rows.length ? (
+          tasks.length ? (
             <Stale again={read.again} />
           ) : (
             <Unread read={read} />
           )
         ) : null}
         <ul className="flex flex-col" data-testid="task-list">
-          {rows.map((row) => (
-            <Row
-              key={row.id}
-              row={row}
-              now={now}
-              onOpen={() =>
-                navigate(
-                  boardAt(board, { channel: row.channel, thread: row.id }),
-                )
-              }
-              onFinish={() => setFinishing(row)}
-              onRefused={read.again}
-            />
-          ))}
+          {byGoal(tasks).map(({ key, tasks: some }) =>
+            key ? (
+              <GoalTasks key={key} goalKey={key} row={rowFor} />
+            ) : (
+              some.map(rowFor)
+            ),
+          )}
         </ul>
         {everything ? null : (
           <button

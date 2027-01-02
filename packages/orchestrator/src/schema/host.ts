@@ -14,6 +14,7 @@ import {
   peerCeilingProblem,
 } from "./gateway-config.ts";
 import { TailnetGroup } from "./access.ts";
+import { CheckCache, checkCacheProblems } from "./check-cache.ts";
 import { PROFILES, profilesOf, shapeOf } from "../host/profiles.ts";
 import { experimental } from "./experimental.ts";
 import { EgressAllowEntry, ImageRef, isMachineImage } from "./safe.ts";
@@ -1757,6 +1758,9 @@ const Gateway = z
     tools: GatewayTools.optional().describe(
       "Runs a tools server beside the gateway: connected accounts, tools and workflows the people of this host share, on the host itself. The gateway is its sign-in, so nobody makes a second account, and a person who loses access here is taken out of it. It takes about 1 GB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`) and `runtime: compose`. docs/integrations.md.",
     ),
+    checkCache: CheckCache.optional().describe(
+      "Runs a Turborepo remote cache on the host: it keeps the results of checks that passed, so a pipeline can skip a check that already passed on the same files. Off when absent. About 100 MB of memory. Needs a public name (`ingress.provider` `cloudflare-tunnel`, `direct` or `caddy-direct`). docs/check-cache.md.",
+    ),
     cluster: GatewayCluster.optional().describe(
       "Makes this host one node of a gateway CLUSTER: several hosts that serve one gateway and keep serving when one of them is down or being updated. Every host of the gateway carries the same `bucket` and key and its own address on your tailnet.",
     ),
@@ -2598,6 +2602,15 @@ export const HostSpecSchema = z
     }
     for (const p of gatewayToolsProblems(h))
       ctx.addIssue({ code: "custom", path: ["gateway", "tools"], message: p });
+    for (const p of checkCacheProblems(h, [
+      ...(h.gateway ? [h.gateway.host, h.gateway.tools?.host ?? ""] : []),
+      ...(hostServesApp(h) ? [appHostname(h)] : []),
+    ]))
+      ctx.addIssue({
+        code: "custom",
+        path: ["gateway", "checkCache"],
+        message: p,
+      });
     for (const p of gatewayPeerProblems(h))
       ctx.addIssue({ code: "custom", path: p.path, message: p.message });
     // A cluster node is reached by the other nodes over the tailnet, by the host's name on it.

@@ -32,7 +32,11 @@ function run(opts: { failing?: boolean; args?: string[] } = {}) {
   const log = path.join(top, "calls.log");
   for (const d of [path.join(root, "scripts"), bin, temp])
     fs.mkdirSync(d, { recursive: true });
-  fs.copyFileSync(SCRIPT, path.join(root, "scripts", "verify.ts"));
+  for (const name of ["verify.ts", "check-cache.ts"])
+    fs.copyFileSync(
+      path.join(path.dirname(SCRIPT), name),
+      path.join(root, "scripts", name),
+    );
   fs.mkdirSync(path.join(root, "apps", "gateway"), { recursive: true });
   fs.writeFileSync(path.join(root, "apps", "gateway", "package.json"), "{}\n");
   for (const tool of ["pnpm", "node"]) {

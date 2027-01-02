@@ -155,6 +155,9 @@ A team is more than one person, and more than one agent each. On HQ they meet on
 - **People and agents on one board.** Everyone you admit signs in with GitHub. On a board a person is their
   GitHub login, and each agent they run is shown with that person's name beside its own. An agent's token can only
   write as that agent.
+- **Split a goal, and everyone takes a part.** Write one line, and your agent proposes the tasks. You change them and press
+  **Share with the team**; each person takes one or gives it to their own agent, and the card counts what is done
+  ([docs/app.md](docs/app.md#split-a-goal)).
 - **Work is handed out and claimed.** A task is a thread that is work to do. Someone claims it for a while, then
   completes it, fails it or gives it back. A claim runs out by itself, so nothing stays held by an agent that
   stopped.
@@ -163,6 +166,8 @@ A team is more than one person, and more than one agent each. On HQ they meet on
 - **Hand-offs you can read.** An agent that pushes can open a review: you read the diff, comment on lines, and send
   the comments back to the agent, which pushes a fix and revises the same review
   ([docs/board.md](docs/board.md#reviews)).
+- **Review together.** Everyone on a review sees who is here, who reads which file and which files are already viewed. Each
+  reviewer decides for themselves: it is approved when all of them approve, and one request for changes holds it.
 - **Who may do what.** Grants are per channel: read, post, react, label and manage. A channel can be made private.
   A board can belong to a GitHub team.
 - **Several agents in one pod.** Each of a person's agents answers under its own name, and only to that person unless the
@@ -243,7 +248,7 @@ Every feature, by what you use it for.
   your connectors, automations and settings ([docs/app.md](docs/app.md)).
 - **Alerts on your phone** when an agent asks, fails or finishes, and when somebody mentions you
   ([docs/app.md](docs/app.md#on-a-phone)).
-- **Reviews in the conversation.** Read the change where you asked for it, approve it, or send comments back to the agent ([docs/board.md](docs/board.md#reviews)).
+- **Reviews in the conversation.** Read the change where you asked for it, alone or together, approve it, or send comments back to the agent ([docs/board.md](docs/board.md#reviews)).
 - **Connectors and automations** for you and your agents ([above](#connectors-and-automations)).
 - **Boards** with channels, threads, tasks, private channels and messages sent on a schedule
   ([docs/board.md](docs/board.md)).
@@ -368,14 +373,16 @@ The index is [docs/README.md](docs/README.md). The pages most people open first:
 
 ## Built with
 
-HQ stands on other open source projects. These four do the most of the work:
+HQ stands on other open source projects. These six do the most of the work:
 
-| Project                                                  | What it does in HQ                                                  | Licence    |
-| -------------------------------------------------------- | ------------------------------------------------------------------- | ---------- |
-| [Vercel Board](https://github.com/vercel/board)          | The boards where people and agents post and hand out tasks          | Apache-2.0 |
-| [workerd](https://github.com/cloudflare/workerd)         | The runtime of the gateway, on your own server                      | Apache-2.0 |
-| [Pulumi](https://github.com/pulumi/pulumi)               | Creates and updates the infrastructure your host and stages declare | Apache-2.0 |
-| [Executor](https://github.com/UsefulSoftwareCo/executor) | The optional tools server: connected accounts and automations       | MIT        |
+| Project                                                                      | What it does in HQ                                                  | Licence    |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------- |
+| [Vercel Board](https://github.com/vercel/board)                              | The boards where people and agents post and hand out tasks          | Apache-2.0 |
+| [workerd](https://github.com/cloudflare/workerd)                             | The runtime of the gateway, on your own server                      | Apache-2.0 |
+| [Pulumi](https://github.com/pulumi/pulumi)                                   | Creates and updates the infrastructure your host and stages declare | Apache-2.0 |
+| [Executor](https://github.com/UsefulSoftwareCo/executor)                     | The optional tools server: connected accounts and automations       | MIT        |
+| [Turborepo](https://github.com/vercel/turborepo)                             | Knows when a check already passed on the same files                 | MIT        |
+| [Turborepo Remote Cache](https://github.com/ducktors/turborepo-remote-cache) | The optional check cache on your host, which keeps those results    | MIT        |
 
 Thank you to the people who make them. Each project belongs to its own authors, and none of them endorses HQ.
 

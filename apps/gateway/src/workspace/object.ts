@@ -38,6 +38,7 @@ import {
   type WorkspaceHost,
   type WorkspacePrincipal,
 } from "./host.ts";
+import { type Attachment, Readers } from "./readers.ts";
 import { ReleaseChecks } from "./release-checks.ts";
 import { Repositories } from "./repositories.ts";
 import { Reviews } from "./reviews.ts";
@@ -48,12 +49,6 @@ import { type Snapshot, summaryOf } from "./summary.ts";
 export const PRINCIPAL_HEADER = "x-gateway-principal";
 
 const LONG_POLL_MAX_MS = 25_000;
-
-/** What a socket is bound to: who it acts as, and whether its token said so. */
-interface Attachment {
-  readonly agent: string;
-  readonly login: string | null;
-}
 
 const settingMs = (value: string | undefined, fallback: number): number => {
   const ms = Number(value);
@@ -66,6 +61,7 @@ export class Workspace extends DurableObject<Env> {
   readonly #host: WorkspaceHost;
   readonly #agents: Agents;
   readonly #hooks: Hooks;
+  readonly #readers: Readers;
   readonly #repositories: Repositories;
   readonly #reviews: Reviews;
   readonly #releaseChecks: ReleaseChecks;
@@ -86,7 +82,8 @@ export class Workspace extends DurableObject<Env> {
     });
     this.#hooks = new Hooks(this.#host);
     this.#repositories = new Repositories(this.#host);
-    this.#reviews = new Reviews(this.#host, this.#repositories);
+    this.#readers = new Readers(() => ctx.getWebSockets());
+    this.#reviews = new Reviews(this.#host, this.#repositories, this.#readers);
     this.#releaseChecks = new ReleaseChecks(this.#host);
   }
 
@@ -292,14 +289,7 @@ export class Workspace extends DurableObject<Env> {
       );
       if (!isObject(message))
         throw new Refused(400, "bad_json", "invalid json");
-      socket.send(
-        JSON.stringify(
-          await this.#answer(
-            socket.deserializeAttachment() as Attachment,
-            message,
-          ),
-        ),
-      );
+      socket.send(JSON.stringify(await this.#answer(socket, message)));
     } catch (e) {
       if (!(e instanceof Refused))
         console.error(
@@ -319,10 +309,12 @@ export class Workspace extends DurableObject<Env> {
 
   /** The runtime leaves a sleeping socket's close to its object: unanswered, the connection stays open. */
   override webSocketClose(socket: WebSocket): void {
+    this.#readers.leave(socket);
     socket.close(1000, "bye");
   }
 
-  async #answer(bound: Attachment, message: JsonObject): Promise<object> {
+  async #answer(socket: WebSocket, message: JsonObject): Promise<object> {
+    const bound = socket.deserializeAttachment() as Attachment;
     const { log } = this.#host;
     // A signed-in socket acts as its token's agent; on an open server each message says who.
     const actor = (): string =>
@@ -339,7 +331,11 @@ export class Workspace extends DurableObject<Env> {
         : null
     ) {
       case "ping":
+        this.#readers.hear(socket);
         return { kind: "pong", seq: log.latest(), now: Date.now() };
+      case "reading":
+        this.#readers.read(socket, message, (id) => this.#reviews.has(id));
+        return { kind: "ack", seq: log.latest() };
       case "snapshot":
         return { kind: "snapshot", ...this.#snapshot() };
       case "hello":

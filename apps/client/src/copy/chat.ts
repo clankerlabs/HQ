@@ -336,6 +336,15 @@ export const TASKS = {
   reasonNeeded: "Say what stopped you.",
   result: (text: string) => `Result: ${text}`,
   reason: (text: string) => `Reason: ${text}`,
+  split: "Have my agent split it",
+  splitMessage: (goal: string) =>
+    `Split this goal into tasks that my teammates and I can each take one of: ${goal}`,
+  goalLabel: "Goal",
+  taskLabel: (n: number) => `Task ${n}`,
+  removeTask: (n: number) => `Remove task ${n}`,
+  anotherTask: "Add a task",
+  share: "Share with the team",
+  doneOf: (done: number, total: number) => `${done} of ${total} done`,
 };
 
 // A channel's access: who can read it. A channel is open to the whole board until it is made private.

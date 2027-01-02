@@ -19,6 +19,7 @@ import type { PodMachineEgress } from "../pod/build.ts";
 import { MACHINE_HOST_NAME } from "../pod/egress.ts";
 import type { ResolvedManifest } from "../schema/resolved.ts";
 import { tailscaleHostname } from "./layout.ts";
+import { withCheckCacheRoute } from "./check-cache.ts";
 import { withToolsRoute } from "./tools.ts";
 import {
   GATEWAY_APP_DIR,
@@ -540,9 +541,12 @@ export function renderGatewayRoute(spec: HostSpec, template: string): string {
   }
   let out = attachToIngress(
     spec,
-    withToolsRoute(
+    withCheckCacheRoute(
       spec,
-      template.split("GATEWAY_HOST").join(spec.gateway.host),
+      withToolsRoute(
+        spec,
+        template.split("GATEWAY_HOST").join(spec.gateway.host),
+      ),
     ),
     "packages/orchestrator/host/traefik.gateway.yml",
   );

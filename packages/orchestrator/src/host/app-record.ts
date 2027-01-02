@@ -132,11 +132,39 @@ export async function publishToolsRecord(
   });
 }
 
+/** The public name of the check cache (`gateway.checkCache.host`), written once the cache answers. */
+export async function publishCheckCacheRecord(
+  d: AppRecordDeps & {
+    target: DnsTarget | undefined;
+    ready: boolean;
+    gone?: string | undefined;
+  },
+): Promise<void> {
+  const { spec, target, gone } = d;
+  if (gone && writesNames(spec)) await removeName(d, gone);
+  const name = spec.gateway?.checkCache?.host;
+  if (!name || !d.ready) return;
+  if (!writesNames(spec) || !target) {
+    d.log(
+      `check cache: ${name} must resolve to this host; the engine writes no record for it on this host (a wildcard record for the zone covers it)`,
+    );
+    return;
+  }
+  await writeName(d, target, name, {
+    what: "check cache",
+    lost: "so no pipeline reaches the cache and every check runs",
+    undo: "drop `gateway.checkCache`, converge, and point it there again",
+    done: `it answers at https://${name}`,
+  });
+}
+
 /** `host down`: the names this host wrote after a converge go with it. */
 export async function removeHostNames(d: AppRecordDeps): Promise<void> {
   if (hostServesApp(d.spec)) await removeAppRecord(d);
   const tools = d.spec.gateway?.tools?.host;
   if (tools && writesNames(d.spec)) await removeName(d, tools);
+  const cache = d.spec.gateway?.checkCache?.host;
+  if (cache && writesNames(d.spec)) await removeName(d, cache);
 }
 
 /** Removes a name when its record is this host's. */

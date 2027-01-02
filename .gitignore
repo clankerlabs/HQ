@@ -54,3 +54,6 @@ orchestrator-key*
 # The siblings' skills, linked into the HQ's skills folder by `hq skills sync` as <repo>--<skill>:
 # generated from the checkouts next to this one, never committed.
 .agents/skills/*--*
+
+# What a run of Turborepo leaves (docs/check-cache.md).
+.turbo/

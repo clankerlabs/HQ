@@ -153,11 +153,12 @@
       "template": "repo/unit/index.ts.tpl"
     }
   ],
-  "toolDirs": [".local", ".expo", ".factory"],
+  "toolDirs": [".local", ".expo", ".factory", ".turbo"],
   "secretsAllowed": [
     "REPLICATOR_STATE_TOKEN",
     "FACTORY_GITHUB_TOKEN",
-    "FACTORY_SECRETS"
+    "FACTORY_SECRETS",
+    "TURBO_TOKEN"
   ],
   "init": {
     "orchestrator.config.ts.tpl": "repo/init/orchestrator.config.ts.tpl",

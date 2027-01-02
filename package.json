@@ -21,6 +21,8 @@
     "prepare": "husky || true",
     "verify": "node scripts/verify.ts",
     "knip": "knip",
+    "checks:root": "bash scripts/checks/root.sh",
+    "checks:gateway": "bash scripts/checks/gateway.sh",
     "scan:secrets": "DO_NOT_TRACK=1 varlock scan",
     "hq": "node packages/hq/bin/hq.mjs",
     "test:net": "node --test \"{tests,packages/orchestrator/test}/**/*.net.test.ts\""
@@ -35,6 +37,7 @@
     "oxlint": "1.95.0",
     "prettier": "3.6.2",
     "prettier-plugin-sh": "0.20.2",
+    "turbo": "2.11.19",
     "typescript": "6.0.3",
     "varlock": "1.25.0",
     "yaml": "2.9.1",

@@ -86,7 +86,7 @@ describe("converge on a host with a remote gateway", () => {
     assert.ok(script.includes("gateway: runs on another host"), script);
     assert.ok(
       script.includes(
-        "docker rm -f gateway tools tools-door >/dev/null 2>&1 || true",
+        "docker rm -f gateway tools tools-door check-cache >/dev/null 2>&1 || true",
       ),
       script,
     );

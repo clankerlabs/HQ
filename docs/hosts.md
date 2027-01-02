@@ -1147,6 +1147,30 @@ What the engine refuses, and why:
 | a host's `host up` before the tunnel's host                                                                | The tunnel does not exist yet; the message names the host to bring up first |
 | `host down` of the tunnel's host while another host has a server                                           | The other hosts would lose the tunnel                                       |
 
+#### `gateway.checkCache`: a check cache
+
+Runs a Turborepo remote cache beside the gateway, so a pipeline can skip a check that already passed on the same files. Off
+without the block. [The check cache](check-cache.md) has the setup and what it means for your pipeline.
+
+```yaml
+gateway:
+  checkCache:
+    host: cache.example.com
+```
+
+| Key         | Type            | Default                                           | Meaning                                                                                             |
+| ----------- | --------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `host`      | hostname        | —                                                 | **Required.** What the cache answers: a name of its own under one of `dns.zones`                    |
+| `tokenFrom` | `secret:NAME`   | `secret:checkCacheToken`                          | The key every client sends. You make it, because your pipeline and your sandboxes send the same one |
+| `keepDays`  | number          | `30`                                              | Days a result is kept                                                                               |
+| `image`     | image reference | the release this engine was tried with, by digest | Set it only to run a mirror                                                                         |
+
+It needs a public name, so `ingress.provider` is `cloudflare-tunnel`, `direct` or `caddy-direct`, and a gateway that runs on
+this host and is not a node of a cluster. The cache is one more service of the gateway's Compose project: adding, changing or removing the block restarts the
+gateway once. Its image is pulled with the gateway's, before anything is replaced. A cache that does not answer afterwards is a warning, and
+the rest of the host is up without it. Taking the block out removes the cache and its name and keeps the results in the
+volume `check-cache_data`.
+
 #### A gateway on another host
 
 A fleet of [several hosts](fleet.md#hosts-and-place-several-hosts) has one gateway, not one per host: sign-in,
@@ -1851,8 +1875,9 @@ The inbox stores only names the host reads: every secret the host spec
 references (the machine, transport, access, gateway and image names, so a spec that points a
 field at another name is followed), plus the id and key of each release App
 (`releaseAppId`, `releaseAppPrivateKey`, `replicatorAppId`,
-`replicatorAppPrivateKey`), and `npmToken`, the token of a package's first
-publish to the registry. Any other name is refused with the list of the
+`replicatorAppPrivateKey`), `npmToken`, the token of a package's first
+publish to the registry, and `checkCacheToken`, the key of the [check cache](check-cache.md), which is stored before
+its block is added. Any other name is refused with the list of the
 allowed ones, and nothing is stored and the key is kept. This keeps a mistyped or
 hostile name from overwriting an unrelated stored secret. Anything else is stored
 with `secrets set`.

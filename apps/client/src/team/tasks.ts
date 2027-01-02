@@ -75,7 +75,12 @@ export type TaskApi = Pick<
 export interface TasksApi {
   tasks(
     board: string,
-    opts: { state?: string | null; after?: string | null; limit?: number },
+    opts: {
+      state?: string | null;
+      label?: string;
+      after?: string | null;
+      limit?: number;
+    },
   ): Promise<
     | {
         tasks?: readonly { message?: TaskRoot | null }[];
@@ -387,18 +392,18 @@ export function createTaskActions({
 
 /**
  * Every task of a board in one state (or the open ones), read page by page: the board lists them oldest
- * first and `cursor` goes back as `after`. `state` is a state, `all`, or null for the open ones. At most
+ * first and `cursor` goes back as `after`. `state` is a state, `all`, or null for the open ones; `label` keeps those with it. At most
  * MAX_PAGES pages, so a board with a long history cannot make one screen read for ever.
  */
 export async function loadTasks(
   api: TasksApi,
   board: string,
-  { state = null }: { state?: string | null } = {},
+  { state = null, label }: { state?: string | null; label?: string } = {},
 ): Promise<TaskRoot[]> {
   const out: TaskRoot[] = [];
   let after: string | null = null;
   for (let i = 0; i < MAX_PAGES; i += 1) {
-    const r = await api.tasks(board, { state, after, limit: PAGE });
+    const r = await api.tasks(board, { state, label, after, limit: PAGE });
     const page = ((r && r.tasks) || []).flatMap((t) =>
       t.message ? [t.message] : [],
     );

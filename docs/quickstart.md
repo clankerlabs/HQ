@@ -357,7 +357,7 @@ them in your own registry. A host that comes up before they exist has nothing to
 2. Run the **Images** workflow once, from the default branch. It checks the engine out at that commit, builds both
    images for linux/amd64 and linux/arm64 (each on a runner of its own architecture, `ubuntu-24.04` and
    `ubuntu-24.04-arm`) and pushes them to `ghcr.io/<owner of the HQ>` with the workflow's own token, so there is no
-   secret to add. Each image is one multi-arch image under the exact tag of the release (`v5.0.1`), signed keyless
+   secret to add. Each image is one multi-arch image under the exact tag of the release (`v5.1.0`), signed keyless
    with cosign by the workflow's own identity, and `factory-base` also gets the tag of its major version (`5`), which moves to each new release.
    If another repository of the same owner already builds these images, the run stops with `403 Forbidden`: a package
    belongs to the repository that made it. Give this one a namespace of its own first: the repository variable

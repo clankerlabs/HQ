@@ -43,7 +43,7 @@ export interface DescribeOptions {
   me?: string | null;
 }
 
-// What a person reads for a review's new state.
+// What a person reads for a decision on a review, or its new state.
 const DECIDED: Readonly<Record<string, string | undefined>> = {
   approved: "approved",
   changes_requested: "asked for changes on",
@@ -189,16 +189,19 @@ export function describe(
         link: reviewPath(d.review),
         text: `${who(d.by)} left ${plural(Number(d.comments) || 0, "comment")} on a review`,
       };
-    case "review.state":
-      return d.state && DECIDED[d.state]
+    case "review.state": {
+      // What this person decided; the review's state is what everyone's decisions come to.
+      const said = DECIDED[d.decision ?? d.state ?? ""];
+      return said && d.state
         ? {
             ...base,
             icon: "review",
             link: reviewPath(d.review),
             state: d.state,
-            text: `${who(d.by)} ${DECIDED[d.state]} a review`,
+            text: `${who(d.by)} ${said} a review`,
           }
         : null;
+    }
     default:
       return null;
   }

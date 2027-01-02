@@ -80,6 +80,8 @@ export interface HostFiles {
   appRoute: string;
   /** `packages/orchestrator/host/docker-compose.tools.yml`: the tools server's services (`gateway.tools`), read whether or not the host has one. */
   toolsCompose: string;
+  /** `packages/orchestrator/host/docker-compose.check-cache.yml`: the check cache's service (`gateway.checkCache`). */
+  checkCacheCompose: string;
 }
 
 export function readHostFiles(root: string = engineRoot()): HostFiles {
@@ -100,5 +102,6 @@ export function readHostFiles(root: string = engineRoot()): HostFiles {
     gatewayRemoteRoute: read("traefik.gateway.remote.yml"),
     appRoute: read("traefik.app.yml"),
     toolsCompose: readToolsCompose(root),
+    checkCacheCompose: read("docker-compose.check-cache.yml"),
   };
 }

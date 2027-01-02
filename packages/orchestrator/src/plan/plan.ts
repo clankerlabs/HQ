@@ -170,7 +170,11 @@ export function podMemberVolumes(
   ];
 }
 
-type ReservedBy = "its gateway" | "the app it serves" | "its tools server";
+type ReservedBy =
+  | "its gateway"
+  | "the app it serves"
+  | "its tools server"
+  | "its check cache";
 
 /**
  * Hostnames the HOST serves itself and no container may render: today the
@@ -205,6 +209,14 @@ function reservedNames(
           {
             hostname: host.gateway.tools.host.toLowerCase(),
             what: "its tools server" as const,
+          },
+        ]
+      : []),
+    ...(host.gateway.checkCache
+      ? [
+          {
+            hostname: host.gateway.checkCache.host.toLowerCase(),
+            what: "its check cache" as const,
           },
         ]
       : []),

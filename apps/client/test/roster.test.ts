@@ -338,6 +338,8 @@ test("a review that needs me in another team is one row of that team, not one fo
     title: "Add a button",
     author: "bob",
     author_agent: "bob/pod",
+    reviewers: ["ada"],
+    decisions: [],
     pr_url: null,
     state: "open",
     revision: 1,

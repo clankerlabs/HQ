@@ -58,6 +58,8 @@ export type Decision = "approved" | "changes_requested";
 export interface PersonDecision {
   readonly login: string;
   readonly decision: Decision;
+  /** What they said with it. */
+  readonly note: string | null;
 }
 
 /** Who was asked and has not approved. */

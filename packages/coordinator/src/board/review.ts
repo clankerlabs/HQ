@@ -276,6 +276,7 @@ export async function openReview({
   repo,
   base,
   title,
+  summary,
   pr,
   reviewers = [],
   askedIn,
@@ -285,6 +286,7 @@ export async function openReview({
   repo: string;
   base?: string;
   title?: string;
+  summary?: string;
   pr?: string;
   reviewers?: string[];
   askedIn?: string;
@@ -302,6 +304,7 @@ export async function openReview({
     head: range.head,
     patch: range.patch,
     files: range.files,
+    ...(summary ? { summary } : {}),
     ...(pr ? { pr_url: pr } : {}),
     ...(reviewers.length ? { reviewers } : {}),
     ...(askedIn ? { asked_in: askedIn } : {}),
@@ -328,6 +331,7 @@ export async function reviseReview({
   id,
   repo,
   base,
+  summary,
 }: {
   client: Client;
   dir?: string;
@@ -335,6 +339,7 @@ export async function reviseReview({
   id: string;
   repo?: string;
   base?: string;
+  summary?: string;
 }): Promise<Answered<ReviewSummary>> {
   const current = await showReview({ client, id });
   if (repo && repo !== current.repo)
@@ -351,6 +356,7 @@ export async function reviseReview({
     head: range.head,
     patch: range.patch,
     files: range.files,
+    ...(summary ? { summary } : {}),
   };
   return answer(
     client,
@@ -435,8 +441,11 @@ function shown(r: Answered<Review>): string {
     `  by ${one(r.author_agent || r.author)}${r.reviewers?.length ? `, asks ${r.reviewers.map(one).join(", ")}` : ""}${r.pr_url ? `, ${one(r.pr_url)}` : ""}`,
     `  ${r.path}`,
   ];
+  if (r.summary) out.push(`  ${one(r.summary)}`);
   for (const d of r.decisions ?? [])
-    out.push(`  ${one(d.login)}: ${d.decision.replace("_", " ")}`);
+    out.push(
+      `  ${one(d.login)}: ${d.decision.replace("_", " ")}${d.note ? `: ${one(d.note)}` : ""}`,
+    );
   for (const v of r.revisions ?? [])
     out.push(
       `  revision ${v.n}: ${one(v.base)}..${shortSha(v.head)}, ${v.files.length} file(s), +${v.added} -${v.removed}`,
@@ -462,7 +471,7 @@ export type Output = Pick<NodeJS.WritableStream, "write">;
 
 /**
  * Runs `board review <sub>` with its options and positionals as src/commands/table.ts read them (`values`:
- * repo, base, title, pr, reviewer, state, mine, needs-me, json). Resolves to the exit code.
+ * repo, base, title, summary, pr, reviewer, state, mine, needs-me, json). Resolves to the exit code.
  */
 export async function runReview(
   sub: string,
@@ -489,6 +498,7 @@ export async function runReview(
           repo: repo ?? "",
           base,
           title: textOption(values, "title"),
+          summary: textOption(values, "summary"),
           pr: textOption(values, "pr"),
           reviewers: textOptions(values, "reviewer").map((r) =>
             r.replace(/^@/, ""),
@@ -504,6 +514,7 @@ export async function runReview(
           id,
           repo,
           base,
+          summary: textOption(values, "summary"),
           dir: repo ? repoDir(root, repo) : undefined,
         }),
         (r) => described(r, "revised"),

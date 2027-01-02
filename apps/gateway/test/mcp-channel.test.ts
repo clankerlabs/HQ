@@ -327,6 +327,7 @@ test("--channel after initialize: declared, said to be no instruction, and each 
         repo: "demo",
         base: c0,
         title: "adds a.txt",
+        summary: "A new file says hello.",
       })
     ).structured;
 

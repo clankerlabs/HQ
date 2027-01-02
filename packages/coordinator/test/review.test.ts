@@ -279,6 +279,7 @@ async function gateway() {
         id: unknown;
         repo: unknown;
         title: unknown;
+        summary: unknown;
         author: unknown;
         author_agent: unknown;
         reviewers: unknown;
@@ -297,6 +298,7 @@ async function gateway() {
           id: r.id,
           repo: r.repo,
           title: r.title,
+          summary: r.summary,
           author: r.author,
           author_agent: r.author_agent,
           reviewers: r.reviewers,
@@ -320,6 +322,7 @@ async function gateway() {
           id,
           repo: body.repo,
           title: body.title,
+          summary: body.summary ?? null,
           author: as.split(".")[0],
           author_agent: as.includes(".") ? as : null,
           reviewers: body.reviewers ?? [],
@@ -600,6 +603,8 @@ test("the CLI: board review parses its verbs, and opens and lists through the ga
       "demo",
       "--title",
       "first",
+      "--summary",
+      "Big orders ship free.",
       "--json",
     ]);
     assert.equal(r.code, 0, r.stderr);
@@ -613,6 +618,7 @@ test("the CLI: board review parses its verbs, and opens and lists through the ga
       new RegExp(`^${opened.id}  open {13}  demo  r1  \\+1 -0  first\\n$`),
     );
     r = await run(["board", "review", "show", opened.id]);
+    assert.match(r.stdout, /\n {2}Big orders ship free\.\n/);
     assert.match(r.stdout, /revision 1: main\.\.[0-9a-f]{10}, 1 file\(s\)/);
     // Refused here (exit 1, nothing sent), a conflict there (exit 3), a bad line (exit 2).
     const before = gw.seen.length;

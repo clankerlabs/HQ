@@ -158,6 +158,8 @@ export interface ReviewSummary {
   state: string;
   repo: string;
   title: string;
+  /** What the change does, in plain words. */
+  summary?: string | null;
   base: string;
   head: string;
   revision: number;
@@ -169,7 +171,7 @@ export interface ReviewSummary {
   author_agent?: string;
   reviewers?: string[];
   /** What each person decided on the latest revision. */
-  decisions?: { login: string; decision: string }[];
+  decisions?: { login: string; decision: string; note?: string | null }[];
   pr_url?: string;
   needs_me?: boolean;
 }

@@ -80,7 +80,7 @@ test("tasks: ada adds one, bob sees it at once and takes it, ada sees who has it
   await brow.locator('[data-testid^="task-take-"]').click();
   await until(
     async () =>
-      /Being done by bob/.test(
+      /bob is on it/.test(
         await taskRow(a.page, "Write the release notes").innerText(),
       ),
     "ada to see the task taken",
@@ -91,7 +91,7 @@ test("tasks: ada adds one, bob sees it at once and takes it, ada sees who has it
       .count(),
     0,
   );
-  assert.match(await brow.innerText(), /Yours for/);
+  assert.match(await brow.innerText(), /You are on it/);
 
   // bob finishes it with a note: it leaves the list, and is there with the note once what is done is asked for.
   await taskRow(b.page, "Write the release notes")
@@ -141,7 +141,7 @@ test("tasks: one that someone else took first says so, and offers nothing", asyn
     200,
   );
   await until(
-    async () => /Being done by ada/.test(await row.innerText()),
+    async () => /ada is on it/.test(await row.innerText()),
     "bob to see ada has it",
   );
   assert.equal(await row.locator('[data-testid^="task-take-"]').count(), 0);

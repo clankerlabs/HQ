@@ -50,6 +50,7 @@ export type Decision = "approved" | "changes_requested";
 interface PersonDecision {
   login: string;
   decision: Decision;
+  note: string | null;
 }
 
 /** Who has the review open, and the file they look at. */
@@ -69,6 +70,8 @@ export interface ReviewSummary {
   id: string;
   repo: string;
   title: string;
+  /** What the change does in plain words, as its author wrote it. */
+  summary: string | null;
   author: string;
   author_agent: string | null;
   /** Who was asked by name: it is approved once all of them approved. */
@@ -107,7 +110,7 @@ export interface ReviewDetail extends ReviewSummary {
   comments: ReviewComment[];
 }
 
-/** A comment kept in this browser until "Finish review". */
+/** A comment kept in this browser until the person decides or sends them. */
 export interface ReviewDraft extends Anchor {
   key: string;
   body: string;
@@ -121,10 +124,4 @@ export interface ReviewFile {
   removed: number;
   diff: PatchFile | null;
   withheld: boolean;
-}
-
-/** A line that holds the words searched for: its file and its place among that file's lines. */
-export interface FindHit {
-  path: string;
-  index: number;
 }

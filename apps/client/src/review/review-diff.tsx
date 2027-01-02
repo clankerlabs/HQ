@@ -2,25 +2,18 @@
 // way the old Changes view drew a diff (`DiffLines`): unified, or side by side. A line's number is a
 // button: tapping it opens a draft comment on that line (its anchor, src/review/review.ts `lineAnchor`). Under a
 // line: its thread (the comments made on it in this revision, each with Resolve) and the draft, if any.
-// The words a search found are marked; the current one is outlined and scrolled to by the page.
 
 import { Fragment, useState, type ReactNode } from "react";
 import { CircleCheck, MessageSquarePlus, Send } from "lucide-react";
 
 import { Badge, Button, Textarea, cn } from "@clankerlabs/common/ui";
-import {
-  anchorKey,
-  highlight,
-  lineAnchor,
-  splitRows,
-} from "@/review/review.ts";
+import { anchorKey, lineAnchor, splitRows } from "@/review/review.ts";
 import { CHAT, REVIEWS } from "@/copy/index.ts";
 import { ago } from "@/team/workspace.ts";
 import { Who } from "@/chat/identity.tsx";
 import type { PatchLine, PatchLineKind } from "./diff.ts";
 import type {
   Anchor,
-  FindHit,
   LineAnchor,
   ReviewComment,
   ReviewDraft,
@@ -34,8 +27,6 @@ import type {
 export interface DiffContext {
   layout: "unified" | "split";
   wrap: boolean;
-  query: string;
-  hit: FindHit | null;
   threads: Map<string, ReviewComment[]>;
   drafts: ReviewDraft[];
   editing: string | null;
@@ -62,22 +53,6 @@ const LINE_TONE: Record<PatchLineKind, string> = {
   note: "text-dim italic",
 };
 const SIGN: Partial<Record<PatchLineKind, string>> = { add: "+", del: "−" };
-
-function Marked({ text, query }: { text: string; query: string }): ReactNode {
-  return highlight(text, query).map((p, i) =>
-    p.hit ? (
-      <mark
-        key={i}
-        className="bg-warning/40 text-inherit"
-        data-testid="find-mark"
-      >
-        {p.text}
-      </mark>
-    ) : (
-      <Fragment key={i}>{p.text}</Fragment>
-    ),
-  );
-}
 
 /** On a touch screen a line is high enough to hit; on a phone (Unified) it has one number, not two. */
 const TOUCH_LINE = "pointer-coarse:min-h-8 pointer-coarse:py-1.5";
@@ -354,15 +329,7 @@ function tapLine(
   };
 }
 
-function Text({
-  line,
-  query,
-  wrap,
-}: {
-  line: PatchLine;
-  query: string;
-  wrap: boolean;
-}) {
+function Text({ line, wrap }: { line: PatchLine; wrap: boolean }) {
   return (
     <span
       className={cn(
@@ -370,7 +337,7 @@ function Text({
         wrap ? "min-w-0 break-all whitespace-pre-wrap" : "whitespace-pre",
       )}
     >
-      <Marked text={line.text} query={query} />
+      {line.text}
     </span>
   );
 }
@@ -380,8 +347,6 @@ function Unified({ file, revision, ctx }: FileView): ReactNode {
   return lines.map((l, i) => {
     const anchor = lineAnchor(l);
     const full = anchor ? { revision, path: file.path, ...anchor } : null;
-    const current =
-      ctx.hit && ctx.hit.path === file.path && ctx.hit.index === i;
     return (
       <Fragment key={i}>
         <div
@@ -391,11 +356,9 @@ function Unified({ file, revision, ctx }: FileView): ReactNode {
             TOUCH_LINE,
             !ctx.wrap && "min-w-max",
             LINE_TONE[l.kind],
-            current && "outline-2 -outline-offset-2 outline-warning",
           )}
           data-testid="diff-line"
           data-kind={l.kind}
-          data-hit={current ? "current" : undefined}
         >
           <LineNo
             n={l.oldNo}
@@ -416,7 +379,7 @@ function Unified({ file, revision, ctx }: FileView): ReactNode {
           <span className="w-4 shrink-0 select-none">
             {SIGN[l.kind] || " "}
           </span>
-          <Text line={l} query={ctx.query} wrap={ctx.wrap} />
+          <Text line={l} wrap={ctx.wrap} />
         </div>
         <Under anchors={[anchor]} file={file} revision={revision} ctx={ctx} />
       </Fragment>
@@ -429,15 +392,12 @@ function Cell({
   file,
   revision,
   ctx,
-  index,
-}: FileView & { line: PatchLine | null; index: number | undefined }) {
+}: FileView & { line: PatchLine | null }) {
   if (!line) return <div className="min-w-0 flex-1 basis-0 bg-muted/30" />;
   const anchor = lineAnchor(line);
   const full = anchor ? { revision, path: file.path, ...anchor } : null;
   const left = line.kind === "del";
   const n = left ? line.oldNo : line.newNo;
-  const current =
-    ctx.hit && ctx.hit.path === file.path && ctx.hit.index === index;
   return (
     <div
       onClick={tapLine(ctx, full)}
@@ -445,9 +405,7 @@ function Cell({
         "flex min-w-0 flex-1 basis-0 overflow-hidden",
         TOUCH_LINE,
         LINE_TONE[line.kind],
-        current && "outline-2 -outline-offset-2 outline-warning",
       )}
-      data-hit={current ? "current" : undefined}
     >
       <LineNo
         n={n}
@@ -465,7 +423,7 @@ function Cell({
             : "truncate whitespace-pre",
         )}
       >
-        <Marked text={line.text} query={ctx.query} />
+        {line.text}
       </span>
     </div>
   );
@@ -473,8 +431,6 @@ function Cell({
 
 function Split({ file, revision, ctx }: FileView): ReactNode {
   const lines = file.diff ? file.diff.lines : [];
-  const index = new Map(lines.map((l, i) => [l, i]));
-  const at = (l: PatchLine | null) => (l ? index.get(l) : undefined);
   return splitRows(lines).map((r, i) => {
     if ("full" in r) {
       return (
@@ -518,33 +474,15 @@ function Split({ file, revision, ctx }: FileView): ReactNode {
                       : "truncate whitespace-pre",
                   )}
                 >
-                  <Marked text={left.text} query={ctx.query} />
+                  {left.text}
                 </span>
               </div>
-              <Cell
-                line={right}
-                file={file}
-                revision={revision}
-                ctx={ctx}
-                index={at(right)}
-              />
+              <Cell line={right} file={file} revision={revision} ctx={ctx} />
             </>
           ) : (
             <>
-              <Cell
-                line={left}
-                file={file}
-                revision={revision}
-                ctx={ctx}
-                index={at(left)}
-              />
-              <Cell
-                line={right}
-                file={file}
-                revision={revision}
-                ctx={ctx}
-                index={at(right)}
-              />
+              <Cell line={left} file={file} revision={revision} ctx={ctx} />
+              <Cell line={right} file={file} revision={revision} ctx={ctx} />
             </>
           )}
         </div>
@@ -560,7 +498,7 @@ function Split({ file, revision, ctx }: FileView): ReactNode {
 }
 
 /**
- * One file's lines. `ctx`: {layout, wrap, query, hit, threads, drafts, editing, canWrite, now, onLine,
+ * One file's lines. `ctx`: {layout, wrap, threads, drafts, editing, canWrite, now, onLine,
  * onSaveDraft, onRemoveDraft, onEdit, onResolve}.
  */
 export function ReviewDiff({

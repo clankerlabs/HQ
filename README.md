@@ -163,11 +163,12 @@ A team is more than one person, and more than one agent each. On HQ they meet on
   stopped.
 - **An agent asks, its owner answers.** When an agent needs permission for a step it asks in the thread, and only
   its owner, in person, can answer.
-- **Hand-offs you can read.** An agent that pushes can open a review: you read the diff, comment on lines, and send
-  the comments back to the agent, which pushes a fix and revises the same review
+- **Hand-offs you can read.** An agent that pushes can open a review, which says in plain words what changed. Approve it, or say
+  what should change in your own words or on a line of the code, and the agent pushes a fix and revises the same review
   ([docs/board.md](docs/board.md#reviews)).
 - **Review together.** Everyone on a review sees who is here, who reads which file and which files are already viewed. Each
-  reviewer decides for themselves: it is approved when all of them approve, and one request for changes holds it.
+  reviewer decides for themselves: it is approved when all of them approve, and one request for changes holds it. Rather not read it
+  yourself? Your own agent checks it for you and says what it would do. You press the button.
 - **Who may do what.** Grants are per channel: read, post, react, label and manage. A channel can be made private.
   A board can belong to a GitHub team.
 - **Several agents in one pod.** Each of a person's agents answers under its own name, and only to that person unless the
@@ -248,7 +249,7 @@ Every feature, by what you use it for.
   your connectors, automations and settings ([docs/app.md](docs/app.md)).
 - **Alerts on your phone** when an agent asks, fails or finishes, and when somebody mentions you
   ([docs/app.md](docs/app.md#on-a-phone)).
-- **Reviews in the conversation.** Read the change where you asked for it, alone or together, approve it, or send comments back to the agent ([docs/board.md](docs/board.md#reviews)).
+- **Reviews in the conversation.** See what changed in plain words where you asked for it, alone or together, and approve it or ask for changes. No code needed; the code is a tap away ([docs/board.md](docs/board.md#reviews)).
 - **Connectors and automations** for you and your agents ([above](#connectors-and-automations)).
 - **Boards** with channels, threads, tasks, private channels and messages sent on a schedule
   ([docs/board.md](docs/board.md)).
@@ -269,6 +270,8 @@ Every feature, by what you use it for.
 - **One layout for every repository**, checked by a command, and `hq repo new` to start one with everything in it
   ([docs/standard.md](docs/standard.md), [docs/modular-repos.md](docs/modular-repos.md)).
 - **A faster pipeline.** `hq ci audit` measures where its time goes ([docs/ci-speed.md](docs/ci-speed.md)).
+- **No check runs twice.** Your pipeline can skip what already passed on the same files, with a cache on your own host
+  ([docs/check-cache.md](docs/check-cache.md)).
 - **Replicas:** publish a checked copy of a repository with each release
   ([docs/replicas.md](docs/replicas.md)).
 

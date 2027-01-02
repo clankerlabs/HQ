@@ -8,6 +8,8 @@ import { useCallback } from "react";
 import * as store from "@/chat/chat-store.ts";
 import type { Message } from "@/api/answers.ts";
 import { replyDraft } from "@/chat/ask.ts";
+import { checkDraft, checkKey } from "@/review/agent-check.ts";
+import type { ReviewSummary } from "@/review/review-shape.ts";
 import { boardPath } from "@/team/workspace.ts";
 import { useChat } from "@/chat/chat-provider.tsx";
 import { useApp } from "../app/app-context.tsx";
@@ -19,6 +21,8 @@ export interface Ask {
   tell: (text: string, agent?: string) => void;
   /** Have my agent draft my reply to the message `m`, which tagged me, from what I `typed` of it. It is written to me alone, into the box of that thread (src/chat/reply-draft-view.tsx). */
   draftReply: (m: Message, typed?: string) => void;
+  /** Have my `agent` check a change for me. Its answer stands on the review (src/review/agent-check-view.tsx). */
+  checkReview: (review: ReviewSummary, agent: string) => void;
   /** Is this agent mine (its owner is the person)? */
   mine: (agent: string | null | undefined) => boolean;
   available: boolean;
@@ -113,5 +117,23 @@ export function useAsk(): Ask {
     },
     [actions, first],
   );
-  return { ask, tell, draftReply, mine, available: !!first && !!board };
+  const checkReview = useCallback(
+    (review: ReviewSummary, agent: string) => {
+      if (actions && mine(agent))
+        void actions.send({
+          channel: store.agentChannel(agent),
+          text: checkDraft(review),
+          labels: { [store.CHECK_OF]: checkKey(review) },
+        });
+    },
+    [actions, mine],
+  );
+  return {
+    ask,
+    tell,
+    draftReply,
+    checkReview,
+    mine,
+    available: !!first && !!board,
+  };
 }

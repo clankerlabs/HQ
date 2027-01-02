@@ -156,7 +156,7 @@ export function HomeList({ thread }: { thread: string | null }) {
   const list = homeList(
     here,
     recentOf(state, mine, now).filter(
-      (r) => !state.messages[r.root]?.labels?.[store.REPLY_TO],
+      (r) => !store.isErrand(state.messages[r.root]),
     ),
   );
   const several = mine.length > 1;

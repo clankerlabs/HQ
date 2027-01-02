@@ -1753,10 +1753,11 @@ const REVIEW_FILES = [
   { path: "config/.env", status: "M", added: 1, removed: 1 },
 ];
 
-test("a review: my agent opens one, it waits on me; I comment on a line, and one Finish sends the comment to my agent with my decision; bob sees it live", async () => {
+test("a review: my agent opens one, it waits on me; it says in plain words what it does, its code is a tap away; my comment and my words go to my agent; bob sees it live", async () => {
   const opened = await h.as("ada.pod")("POST", "/reviews", {
     repo: "web",
     title: "Faster start",
+    summary: "The first screen shows **at once**. I tried it ten times.",
     base: "main",
     head: "a".repeat(40),
     patch: REVIEW_PATCH,
@@ -1786,9 +1787,16 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
   // The page: its range, its link, its files; the secret-looking file is listed and withheld.
   await ada.page.waitForURL((u) => u.pathname === `/reviews/${rv.id}`);
   await ada.page.locator(id(`review-${rv.id}`)).waitFor({ timeout: 15000 });
+  // What it does, in words; no line of code until she asks for it, and then it stays open.
+  assert.equal(
+    await ada.page.locator(id("review-summary")).innerText(),
+    "The first screen shows at once. I tried it ten times.",
+  );
+  assert.equal(await ada.page.locator(id("review-code")).count(), 0);
+  await ada.page.locator(id("review-see-code")).click();
   assert.equal(
     await ada.page.locator(id("review-range")).innerText(),
-    `main…${"a".repeat(7)}`,
+    `web main…${"a".repeat(7)}`,
   );
   assert.equal(
     await ada.page.locator(id("review-link")).getAttribute("href"),
@@ -1808,21 +1816,13 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
     .getByText("-- not a header")
     .waitFor();
 
-  // Unified or side by side; find marks the words and counts them.
-  await ada.page.locator(id("review-layout-unified")).click();
+  // Two columns on a wide screen.
   assert.equal(
     await ada.page
       .locator(id("review-diff-src/a.js"))
       .getAttribute("data-layout"),
-    "unified",
+    "split",
   );
-  await ada.page.locator(id("review-find")).fill("three");
-  assert.equal(
-    await ada.page.locator(id("review-find-count")).innerText(),
-    "1 of 1",
-  );
-  assert.equal(await ada.page.locator(id("find-mark")).count(), 1);
-  await ada.page.locator(id("review-find")).fill("");
 
   // A file marked viewed folds away, and stays marked on a reload.
   await ada.page.locator(id("review-viewed-README.md")).check();
@@ -1835,23 +1835,20 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
   );
 
   // Nothing said yet: the agent cannot be asked for changes without being told what.
-  await ada.page.locator(id("review-finish")).click();
-  await ada.page.locator(id("review-say-what")).waitFor();
+  await ada.page.locator(id("review-decide-changes_requested")).click();
   assert.equal(
-    await ada.page.locator(id("review-decide-changes_requested")).isDisabled(),
+    await ada.page.locator(id("review-ask-send")).isDisabled(),
     true,
   );
+  await ada.page.keyboard.press("Escape");
+  await ada.page.locator(id("review-note")).waitFor({ state: "detached" });
   assert.equal(
     await ada.page.locator(id("review-comment-only")).count(),
     0,
-    "nothing to comment",
+    "nothing to send",
   );
-  await ada.page.keyboard.press("Escape");
-  await ada.page
-    .locator(id("review-finish-sheet"))
-    .waitFor({ state: "detached" });
 
-  // A tap on a line's number opens a draft there; the draft stays in this browser until the review is finished.
+  // A tap on a line's number opens a draft there; the draft stays in this browser until she sends it.
   await ada.page.locator(id("line-src/a.js-new-3")).click();
   await ada.page.locator(id("review-draft-input")).fill("why three?");
   await ada.page.locator(id("review-draft-save")).click();
@@ -1873,9 +1870,18 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
     await ada.page.locator(id("review-viewed-README.md")).isChecked(),
     true,
   );
-  // Comment only, and not to the agent: a comment for the team.
-  await ada.page.locator(id("review-finish")).click();
-  await ada.page.locator(id("review-to-agent")).uncheck();
+  // The messages of the agent's channel about this review:
+  const aboutIt = async () =>
+    (
+      (
+        await h.board("ada")(
+          "GET",
+          `/messages?channel=${encodeURIComponent(HOME)}&limit=200`,
+        )
+      ).data.messages || []
+    ).filter((m) => m.labels && m.labels.review === rv.id);
+  assert.equal((await aboutIt()).length, 0);
+  // Only the comment: it stands on the line, and the agent that wrote the change is told.
   await ada.page.locator(id("review-comment-only")).click();
   const thread = ada.page
     .locator(id("review-thread"))
@@ -1887,58 +1893,39 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
     posted.map((c) => [c.revision, c.path, c.side, c.line, c.body, c.author]),
     [[1, "src/a.js", "new", 3, "why three?", "ada"]],
   );
-  const [comment] = posted;
-  assert.ok(comment, "the comment is on the review");
+  await thread.locator(id("review-comment-sent")).waitFor({ timeout: 15000 });
+  const [told] = await aboutIt();
+  assert.ok(told, "the agent was told");
+  assert.match(told.text, /src\/a\.js:3[^]*> why three\?/);
   // bob, on the same review, sees the comment arrive.
   await bob.page.goto(`${h.appUrl}/reviews/${rv.id}`);
+  await bob.page.locator(id("review-see-code")).click();
   await bob.page
     .locator(id("review-thread"))
     .filter({ hasText: "why three?" })
     .waitFor({ timeout: 15000 });
 
-  // One press: the open comment, picked already, goes to ada's agent as ONE message in its own channel, and
-  // the decision is taken. The agent's channel's newest messages, the ones about this review:
-  const aboutIt = async () =>
-    (
-      (
-        await h.board("ada")(
-          "GET",
-          `/messages?channel=${encodeURIComponent(HOME)}&limit=200`,
-        )
-      ).data.messages || []
-    ).filter((m) => m.labels && m.labels.review === rv.id);
-  assert.equal((await aboutIt()).length, 0);
-  await ada.page.locator(id("review-finish")).click();
-  await ada.page.locator(id(`review-send-pick-${comment.id}`)).waitFor();
-  assert.equal(
-    await ada.page.locator(id(`review-send-pick-${comment.id}`)).isChecked(),
-    true,
-  );
+  // Changes are asked for in her own words, and what the agent was sent before is not sent again.
   await ada.page.locator(id("review-decide-changes_requested")).click();
+  await ada.page.locator(id("review-note")).fill("Show a picture first.");
+  await ada.page.locator(id("review-ask-send")).click();
   await ada.page
     .locator(id("review-state"))
     .and(ada.page.locator('[data-state="changes_requested"]'))
     .waitFor({ timeout: 15000 });
-  await thread.locator(id("review-comment-sent")).waitFor({ timeout: 15000 });
-  const inAgent = await aboutIt();
-  assert.equal(inAgent.length, 1, "one message");
-  const [sentToAgent] = inAgent;
-  assert.ok(sentToAgent, "the agent was told");
-  assert.ok(
-    /src\/a\.js:3/.test(sentToAgent.text) &&
-      /why three\?/.test(sentToAgent.text),
-    sentToAgent.text,
-  );
+  await bob.page
+    .locator(id("review-person-ada"))
+    .filter({ hasText: "Show a picture first." })
+    .waitFor({ timeout: 15000 });
+  const words = (await aboutIt()).filter((m) => m.id !== told.id);
+  assert.equal(words.length, 1, "one more message");
+  assert.match(words[0]?.text ?? "", /> Show a picture first\./);
+  assert.doesNotMatch(words[0]?.text ?? "", /why three/);
 
   // It waits on her agent now: gone from what needs her.
   await waits.waitFor({ state: "detached", timeout: 15000 });
 
-  // Approve: a person's decision; what the agent was sent before is not sent again; bob's list hears of it.
-  await ada.page.locator(id("review-finish")).click();
-  assert.equal(
-    await ada.page.locator(id(`review-send-pick-${comment.id}`)).isChecked(),
-    false,
-  );
+  // Approve: one press, and the agent is told nothing more.
   await ada.page.locator(id("review-decide-approved")).click();
   await ada.page
     .locator(id("review-state"))
@@ -1948,7 +1935,7 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
     (await h.as("ada")("GET", `/reviews/${rv.id}`)).data.state,
     "approved",
   );
-  assert.equal((await aboutIt()).length, 1, "still one message");
+  assert.equal((await aboutIt()).length, 2, "no message more");
   // Ada's page says what happened to it, and a line opens the review.
   await bob.page.goto(`${h.appUrl}/team/ada`);
   const opened_ = bob.page
@@ -1963,14 +1950,16 @@ test("a review: my agent opens one, it waits on me; I comment on a line, and one
   await opened_.locator(id("activity-link")).click();
   await bob.page.waitForURL((u) => u.pathname === `/reviews/${rv.id}`);
 
-  // On a phone: the file tree is folded behind one button, and the page still works.
+  // On a phone: the words first, the code in one column with no tree beside it.
   const phone = await signIn("bob", { width: 390, height: 844 });
   await phone.page.goto(`${h.appUrl}/reviews/${rv.id}`);
-  await phone.page.locator(id(`review-${rv.id}`)).waitFor({ timeout: 15000 });
+  await phone.page.locator(id("review-summary")).waitFor({ timeout: 15000 });
+  await phone.page.locator(id("review-see-code")).click();
+  await phone.page
+    .locator(id("review-diff-src/a.js"))
+    .and(phone.page.locator('[data-layout="unified"]'))
+    .waitFor({ timeout: 15000 });
   assert.equal(await phone.page.locator(id("review-tree")).count(), 0);
-  await phone.page.locator(id("review-tree-toggle")).click();
-  await phone.page.locator(id("review-tree-src/a.js")).click();
-  await phone.page.locator(id("review-tree")).waitFor({ state: "detached" });
   const width = await phone.page.evaluate(
     () => document.documentElement.scrollWidth,
   );
@@ -1996,7 +1985,7 @@ test("two people on one review: each sees the other here and what they viewed, a
   const bob = await signIn("bob");
   for (const { page } of [ada, bob]) {
     await page.goto(`${h.appUrl}/reviews/${rv.id}`);
-    await page.locator(id(`review-${rv.id}`)).waitFor({ timeout: 15000 });
+    await page.locator(id("review-see-code")).click({ timeout: 15000 });
   }
   const person = (page: typeof ada.page, login: string) =>
     page.locator(id(`review-person-${login}`));
@@ -2027,7 +2016,6 @@ test("two people on one review: each sees the other here and what they viewed, a
   );
 
   // One of the two approves: it is still open, and says who it waits for.
-  await bob.page.locator(id("review-finish")).click();
   await bob.page.locator(id("review-decide-approved")).click();
   await person(ada.page, "bob")
     .and(ada.page.locator('[data-decision="approved"]'))
@@ -2037,7 +2025,6 @@ test("two people on one review: each sees the other here and what they viewed, a
     .locator(id("review-state"))
     .and(ada.page.locator('[data-state="open"]'))
     .waitFor();
-  await ada.page.locator(id("review-finish")).click();
   await ada.page.locator(id("review-decide-approved")).click();
   await bob.page
     .locator(id("review-state"))

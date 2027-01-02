@@ -32,6 +32,11 @@ import {
 /** On a message that asks my agent for a draft of a reply: the channel and the thread the reply goes to. */
 export const REPLY_IN = "reply.in";
 export const REPLY_TO = "reply.to";
+/** On a message that asks my agent to check a change for me: the review and its revision (src/review/agent-check.ts). */
+export const CHECK_OF = "review.check";
+/** Was this conversation begun from a place that shows its answer itself? Then no list shows it too. */
+export const isErrand = (m: Pick<Message, "labels"> | undefined): boolean =>
+  !!(m?.labels?.[REPLY_TO] || m?.labels?.[CHECK_OF]);
 /** What a run's message says before the answer has a first word (the runner's own constant). */
 export const WORKING = "_working…_";
 

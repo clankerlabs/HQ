@@ -780,9 +780,14 @@ export function createApi({ fetch: f }: { fetch?: FetchLike } = {}) {
         resolved: !!resolved,
       }),
     // open | changes_requested | approved | closed: a person's, never an agent's.
-    setReviewState: (ws: string, id: string, state: string) =>
-      patch(w(ws, `/reviews/${enc(id)}`), { state }),
-    // The chosen unresolved comments (their ids), as ONE message to the agent that opened the review.
+    // `note`: what the person says with their decision.
+    setReviewState: (
+      ws: string,
+      id: string,
+      state: string,
+      note: string | null = null,
+    ) => patch(w(ws, `/reviews/${enc(id)}`), { state, note }),
+    // These unresolved comments (their ids) and the words of my decision, as ONE message to the agent that opened the review.
     sendReviewToAgent: (
       ws: string,
       id: string,

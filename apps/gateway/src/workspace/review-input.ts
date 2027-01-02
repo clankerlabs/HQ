@@ -17,6 +17,8 @@ export const REVIEW_MAX = {
   files: 2000,
   path: 1000,
   title: 300,
+  summary: 4000,
+  note: 4000,
   body: TEXT_MAX,
   reviewers: 20,
   revisions: 50,
@@ -148,6 +150,13 @@ export function revisionOf(body: JsonObject, previousBase?: string): Revision {
     );
   return { base, head, patch, files: filesOf(body.files) };
 }
+
+export const optionalText = (
+  value: unknown,
+  name: string,
+  max: number,
+): string | null =>
+  isEmpty(value) || value === "" ? null : requiredText(value, name, max);
 
 export function prUrlOf(value: unknown): string | null {
   if (isEmpty(value)) return null;

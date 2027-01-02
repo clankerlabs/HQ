@@ -119,7 +119,7 @@ const ORDER = [
   "home-review",
   "conversation-review",
   "review-page",
-  "review-finish",
+  "review-ask",
   "team-tasks",
   "person",
   "f12-search-results",
@@ -772,6 +772,8 @@ async function board(browser: Browser) {
     const made = await h.as("ada.pod")("POST", "/reviews", {
       repo: "web",
       title: "Open the board faster",
+      summary:
+        "The board shows at once, and the rest loads after it. I opened it ten times to be sure.",
       base: "main",
       head: "a".repeat(40),
       patch,
@@ -795,6 +797,7 @@ async function board(browser: Browser) {
     });
     await shot(page, "review-page", async () => {
       await page.goto(`${h.appUrl}/reviews/${made.data.id}`);
+      await page.locator(id("review-see-code")).tap();
       await page.locator(id("line-src/start.js-new-3")).tap();
       await page
         .locator(id("review-draft-input"))
@@ -802,9 +805,9 @@ async function board(browser: Browser) {
       await page.locator(id("review-draft-save")).tap();
       await page.locator(id("review-draft")).waitFor();
     });
-    await shot(page, "review-finish", async () => {
-      await page.locator(id("review-finish")).tap();
-      await page.locator(id("review-finish-sheet")).waitFor();
+    await shot(page, "review-ask", async () => {
+      await page.locator(id("review-decide-changes_requested")).tap();
+      await page.locator(id("review-note")).waitFor();
     });
     await page.keyboard.press("Escape");
     await h.board("ada")("POST", "/tasks", {

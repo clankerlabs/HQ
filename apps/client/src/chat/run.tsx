@@ -34,6 +34,8 @@ import { askSubject, askWords, signInWords } from "@/chat/ask-text.ts";
 import { proposedIn } from "@/connectors/automation.ts";
 import { CHAT } from "@/copy/index.ts";
 import { progressOf } from "@/home/recent.ts";
+import { reviewOf, suggestedIn } from "@/review/agent-check.ts";
+import { reviewPath } from "@/review/review.ts";
 import { boardPath, duration } from "@/team/workspace.ts";
 import { useApp } from "@/app/app-context.tsx";
 import { useNow } from "@/app/hooks.ts";
@@ -388,6 +390,23 @@ function ToReply({ m }: { m: Message }) {
   );
 }
 
+/** Under what my agent said of a change: the way back to the review, where I decide (src/review/agent-check-view.tsx). */
+function ToReview({ m, checked }: { m: Message; checked: string }) {
+  const { state } = useChat();
+  const { navigate } = useApp();
+  if (store.latestRun(state, m.re ?? m.id)?.id !== m.id) return null;
+  return (
+    <Button
+      size="sm"
+      className="self-start pointer-coarse:h-11"
+      onClick={() => navigate(reviewPath(reviewOf(checked)))}
+      data-testid="to-review"
+    >
+      {CHAT.toReview}
+    </Button>
+  );
+}
+
 /** `m` is a message labelled `run`. */
 export function Run({ m }: { m: Message }) {
   const { actions, state } = useChat();
@@ -402,7 +421,9 @@ export function Run({ m }: { m: Message }) {
     ? progressOf(run.text)
     : { said: run.text, doing: null };
   const { said: words, proposal } = proposedIn(all, going);
-  const { said, proposal: split } = splitIn(words, going);
+  const { said: rest, proposal: split } = splitIn(words, going);
+  const checked = state.messages[m.re ?? m.id]?.labels?.[store.CHECK_OF];
+  const said = checked ? suggestedIn(rest, going).said : rest;
   const mineHere =
     run.mine && !going && store.channelAgent(m.channel) === run.agent;
   const waits = run.asks.some((a) => a.card === "pending");
@@ -438,6 +459,9 @@ export function Run({ m }: { m: Message }) {
         </p>
       ) : null}
       {run.mine && run.state === "done" ? <ToReply m={m} /> : null}
+      {run.mine && !going && checked ? (
+        <ToReview m={m} checked={checked} />
+      ) : null}
       {run.mine && !going ? (
         <ConnectAsk m={m} agent={name} text={run.text} />
       ) : null}

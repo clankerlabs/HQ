@@ -1,7 +1,7 @@
-// src/review/review-finish-lifecycle.ts -- "Finish review" as ONE lifecycle: a person's drafts, their decision and
-// what the agent is sent go with one press, in this order, each step only when there is something to do.
+// src/review/review-finish-lifecycle.ts -- what a person says of a change as ONE lifecycle: their drafts, their
+// decision with its words and what the agent is sent go with one press, in this order, each step only when there is something to do.
 //
-//   choosing  the sheet is open: comment, approve or request changes
+//   choosing  nothing is pressed yet: comment, approve or ask for changes
 //   posting   the drafts are being posted as comments
 //   deciding  the decision is being set
 //   sending   the open comments are on their way to the agent that asked
@@ -12,7 +12,7 @@
 // The decision goes before the message to the agent: an agent that answers at once with a new revision
 // puts the review back to open, and a decision taken after that would be about work nobody has read.
 //
-// `createFinish` runs it; the sheet is src/review/finish-review.tsx; both are decided in
+// `createFinish` runs it; the buttons are src/review/finish-review.tsx; both are decided in
 // review-finish-lifecycle.test.ts.
 
 import {
@@ -56,10 +56,11 @@ export const finishing = defineLifecycle({
 export type FinishState = (typeof finishing.stateNames)[number];
 type Step = "post" | "decide" | "send";
 
-/** What one press asks for. `decision` null is "comment only"; `send` holds the comments already there to send. */
+/** What one press asks for. `decision` null is only the comments; `note` is what is said with the decision; `send` holds the comments already there to send. */
 export interface FinishPlan {
   drafts: readonly DraftComment[];
   decision: ReviewState | null;
+  note: string | null;
   toAgent: boolean;
   send: readonly number[];
 }
@@ -70,7 +71,7 @@ export interface FinishCalls {
   post(drafts: readonly DraftComment[]): Promise<readonly ReviewComment[]>;
   /** The drafts are comments now: the browser's copies go. */
   posted(): void;
-  decide(state: ReviewState): Promise<unknown>;
+  decide(state: ReviewState, note: string | null): Promise<unknown>;
   send(ids: readonly number[]): Promise<unknown>;
 }
 
@@ -132,7 +133,8 @@ export function createFinish({
       if (!move(at)) return false;
       try {
         if (at === "post") await post(p, first);
-        else if (at === "decide" && p.decision) await calls.decide(p.decision);
+        else if (at === "decide" && p.decision)
+          await calls.decide(p.decision, p.note);
         else if (at === "send")
           await calls.send([...new Set([...p.send, ...posted])]);
       } catch (e) {
@@ -154,7 +156,7 @@ export function createFinish({
       left = [
         ...(p.drafts.length ? (["post"] as const) : []),
         ...(p.decision ? (["decide"] as const) : []),
-        ...(p.toAgent && (p.send.length || p.drafts.length)
+        ...(p.toAgent && (p.send.length || p.drafts.length || p.note)
           ? (["send"] as const)
           : []),
       ];

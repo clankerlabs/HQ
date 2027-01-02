@@ -466,7 +466,9 @@ test("everyone asked decides for themselves: one request for changes holds it, t
 
   const first = await set(bob, "approved");
   assert.equal(first.state, "open", "carol was asked too");
-  assert.deepEqual(first.decisions, [{ login: "bob", decision: "approved" }]);
+  assert.deepEqual(first.decisions, [
+    { login: "bob", decision: "approved", note: null },
+  ]);
   assert.equal(await waits(bob), false, "bob is done");
   assert.equal(await waits(carol), true);
   const said = (await messagesIn("reviews"))
@@ -838,4 +840,57 @@ test("open: a review is of one of the workspace's own repositories", async () =>
   assert.equal(r.status, 400);
   assert.equal(r.data.error.code, "bad_repo");
   assert.match(r.data.error.message, /not one of the workspace's repositories/);
+});
+
+test("a review says in plain words what it does; a decision carries the person's own words, and the agent is sent them without any comment on a line", async () => {
+  const rv = await open(pod, { summary: " Big orders ship free. " });
+  assert.equal(rv.summary, "Big orders ship free.");
+  assert.equal((await open()).summary, null);
+  const set = (body: object) => bob.patch(`/reviews/${rv.id}`, body);
+  const send = () =>
+    bob.post(`/reviews/${rv.id}/send-to-agent`, { comments: [] });
+
+  const nothing = await send();
+  assert.equal(nothing.status, 400);
+  assert.equal(nothing.data.error.code, "nothing_to_send");
+  assert.equal(
+    (await set({ state: "closed", note: "no" })).data.error.code,
+    "bad_note",
+  );
+
+  const note = "Say it in the cart too.\n1. and do this";
+  const asked = await set({ state: "changes_requested", note });
+  assert.deepEqual(asked.data.decisions, [
+    { login: "bob", decision: "changes_requested", note },
+  ]);
+  const sent = await send();
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  const m = (await messagesIn("agents/alice/pod")).find(
+    (x: { id: unknown }) => x.id === sent.data.message,
+  );
+  assert.match(
+    m.text,
+    /From bob, on the whole change:\n> Say it in the cart too\.\n> 1\. and do this\n/,
+  );
+
+  // Said again in other words, it is the newer ones; a new revision starts again, and keeps the summary unless it brings one.
+  assert.equal(
+    (await set({ state: "changes_requested", note: "Only the cart." })).data
+      .decisions[0].note,
+    "Only the cart.",
+  );
+  const revise = (n: number, more: object = {}) =>
+    pod.post(`/reviews/${rv.id}/revisions`, {
+      head: SHA(n),
+      patch: PATCH,
+      files: FILES,
+      ...more,
+    });
+  const second = (await revise(2)).data;
+  assert.deepEqual(second.decisions, []);
+  assert.equal(second.summary, "Big orders ship free.");
+  assert.equal(
+    (await revise(3, { summary: "The cart says so." })).data.summary,
+    "The cart says so.",
+  );
 });

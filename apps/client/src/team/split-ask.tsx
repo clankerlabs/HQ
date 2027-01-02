@@ -120,7 +120,8 @@ function Proposed({ taskKey, proposal }: { taskKey: string; proposal: Split }) {
         {tasks.map(({ key, text }, i) => (
           <li key={key} className="flex items-start gap-2">
             <Textarea
-              rows={2}
+              rows={1}
+              className="min-h-11"
               aria-label={TASKS.taskLabel(i + 1)}
               value={text}
               onChange={(e) =>

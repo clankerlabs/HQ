@@ -11,7 +11,8 @@ import type { Message } from "@/api/answers.ts";
 import { askSubject } from "@/chat/ask-text.ts";
 import { CHAT } from "@/copy/index.ts";
 import { getDraft, setDraft } from "@/composer/drafts.ts";
-import { draftOf, type ReplyDraft } from "@/chat/reply-draft.ts";
+import type { Errand } from "@/chat/errand.ts";
+import { draftOf } from "@/chat/reply-draft.ts";
 import { boardPath } from "@/team/workspace.ts";
 import { useApp } from "@/app/app-context.tsx";
 import { Decide } from "@/home/decide.tsx";
@@ -75,7 +76,7 @@ export function useReplyDraft(
     setTook(t);
   };
   const fresh = d?.state === "ready" && took?.root !== d.root ? d : null;
-  const take = (r: ReplyDraft) => {
+  const take = (r: Errand) => {
     keep({ root: r.root, before: text });
     put(r.text);
   };

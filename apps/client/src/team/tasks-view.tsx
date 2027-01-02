@@ -277,7 +277,7 @@ function Row({ row, now, onOpen, onFinish, onRefused }: RowProps) {
           {row.actions.includes("take") ? (
             <Button
               size="sm"
-              variant={row.actions.includes("ask") ? "ghost" : "default"}
+              variant={row.actions.includes("ask") ? "ghost" : "outline"}
               disabled={busy}
               onClick={() => call((a) => a.takeTask(row.id))}
               data-testid={`task-take-${row.id}`}

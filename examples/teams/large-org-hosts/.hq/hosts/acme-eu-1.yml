@@ -69,7 +69,7 @@ pods:
 # carry this block, the same on each.
 gateway:
   host: api.example.dev
-  imageTag: "v5.1.0"
+  imageTag: "v5.2.0"
   appFrom: {}
   githubOrg: acme
   # One board for each team. The board is for the team: nobody outside it sees

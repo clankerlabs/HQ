@@ -184,4 +184,9 @@ export const WORKSPACE_MIGRATIONS: readonly Migration[] = [
   (sql) => {
     sql.exec(REVIEW_TOGETHER);
   },
+  // What a change does in plain words, and what a person said with their decision.
+  (sql) => {
+    addColumn(sql, "reviews", "summary", "TEXT");
+    addColumn(sql, "review_decisions", "note", "TEXT");
+  },
 ];

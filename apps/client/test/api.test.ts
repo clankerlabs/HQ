@@ -520,7 +520,10 @@ test("reviews stay on the workspace: list, one, a revision, open, revise, a batc
     comments: [{ revision: 2, path: "a", side: "new", line: 3, body: "why?" }],
   });
   assert.deepEqual(body(8), { resolved: true });
-  assert.deepEqual(body(9), { state: "approved" });
+  assert.deepEqual(body(9), {
+    state: "approved",
+    note: null,
+  });
   assert.deepEqual(body(10), { comments: [7, 8] });
   // Nothing names who is acting: the session does.
   for (const c of calls)

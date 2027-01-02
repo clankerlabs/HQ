@@ -10,7 +10,7 @@
   "portsAttributes": { "3000": { "label": "web" } },
   "customizations": {
     "orchestrator": {
-      "engine": ">=5.1.0 <6.0.0",
+      "engine": ">=5.2.0 <6.0.0",
       "repo": { "name": "acme-api" },
       "ports": { "web": { "public": true, "health": "/" } },
       "coordination": { "actorLabel": "dev" },

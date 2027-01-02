@@ -183,6 +183,7 @@ export interface BoardData {
   task: { id: string };
   tasks: { message: BoardMessage }[];
   comments: ReviewComment[];
+  decisions: { login: string; decision: string; note: string | null }[];
 }
 
 export interface ServerAnswer {

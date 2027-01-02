@@ -439,6 +439,7 @@ for (const revision of PROTOCOL_VERSIONS) {
           repo: "demo",
           base: c0,
           title: "adds a.txt",
+          summary: "A new file says hello.",
           reviewers: ["bob"],
         })
       ).structuredContent;
@@ -454,8 +455,12 @@ for (const revision of PROTOCOL_VERSIONS) {
         "adds b.txt",
       );
       assert.equal(
-        (await call(mcp, "review_revise", { id: opened.id })).structuredContent
-          .revision,
+        (
+          await call(mcp, "review_revise", {
+            id: opened.id,
+            summary: "Two new files.",
+          })
+        ).structuredContent.revision,
         2,
       );
       assert.ok(
@@ -628,9 +633,10 @@ for (const revision of PROTOCOL_VERSIONS) {
         ["board_task_claim", { id: task.id, lease: 3601 }],
         ["board_task_claim", { id: task.id, lease: "15m" }],
         ["board_task_complete", { id: task.id, epoch: "1", token: "t" }],
-        ["review_open", { title: "no repo" }],
-        ["review_open", { repo: "demo", reviewers: "bob" }],
-        ["review_revise", { repo: "demo" }],
+        ["review_open", { title: "no repo", summary: "s" }],
+        ["review_open", { repo: "demo", summary: "s", reviewers: "bob" }],
+        ["review_open", { repo: "demo" }],
+        ["review_revise", { repo: "demo", summary: "s" }],
         ["pod_run", { host: "h", user: "alice", command: "pnpm test" }],
         ["pod_run", { host: "h", command: ["pnpm", "test"] }],
         [
@@ -681,7 +687,7 @@ for (const revision of PROTOCOL_VERSIONS) {
       await call(
         mcp,
         "review_revise",
-        { id: "rv_0000000000000000" },
+        { id: "rv_0000000000000000", summary: "s" },
         { ok: false },
       );
       // The pod refuses a range that is not pushed, before anything is sent.
@@ -692,7 +698,7 @@ for (const revision of PROTOCOL_VERSIONS) {
       const unpushed = await call(
         mcp,
         "review_open",
-        { repo: "demo", base: c0 },
+        { repo: "demo", base: c0, summary: "s" },
         { ok: false },
       );
       assert.match(

@@ -199,8 +199,8 @@ test("the MCP server runs no tool under a person, by a token or by a name, and s
         board_task_claim: { channel: "dev" },
         board_task_complete: { id: "1", epoch: 1, token: "t" },
         board_task_release: { id: "1", epoch: 1, token: "t" },
-        review_open: { repo: "x" },
-        review_revise: { id: "rv_0000000000000000" },
+        review_open: { repo: "x", summary: "s" },
+        review_revise: { id: "rv_0000000000000000", summary: "s" },
         pod_run: { host: "h", user: "u", command: ["true"] },
       };
       for (const t of tools) {

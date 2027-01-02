@@ -336,6 +336,7 @@ test("a review that needs me in another team is one row of that team, not one fo
     id: "rv_1",
     repo: "web",
     title: "Add a button",
+    summary: null,
     author: "bob",
     author_agent: "bob/pod",
     reviewers: ["ada"],

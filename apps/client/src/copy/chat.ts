@@ -67,6 +67,7 @@ export const CHAT = {
   draftRead: "Read the draft",
   draftGoing: "Writing…",
   toReply: "Back to my reply",
+  toReview: "Back to the review",
   undo: "Undo",
   replyPlaceholder: "Reply",
   send: "Send",
@@ -316,8 +317,8 @@ export const TASKS = {
   askRelease: (agent: string) =>
     `@${agent} please look at this release. If it is worth taking, make the upgrade and finish this task. If not, tell me why.`,
   notNow: "Not now",
-  yoursFor: (left: string) => `Yours for ${left} more`,
-  takenBy: (name: string) => `Being done by ${name}`,
+  yoursFor: (left: string) => `You are on it, ${left} left`,
+  takenBy: (name: string) => `${name} is on it`,
   lost: "You took this in another browser. It frees itself when the time is up.",
   waitsFor: (n: number) => `Waits for ${n} other ${n === 1 ? "task" : "tasks"}`,
   newTask: "New task",
@@ -337,8 +338,7 @@ export const TASKS = {
   result: (text: string) => `Result: ${text}`,
   reason: (text: string) => `Reason: ${text}`,
   split: "Have my agent split it",
-  splitMessage: (goal: string) =>
-    `Split this goal into tasks that my teammates and I can each take one of: ${goal}`,
+  splitMessage: (goal: string) => `Split for my team: ${goal}`,
   goalLabel: "Goal",
   taskLabel: (n: number) => `Task ${n}`,
   removeTask: (n: number) => `Remove task ${n}`,

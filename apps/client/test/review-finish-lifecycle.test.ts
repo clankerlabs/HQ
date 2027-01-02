@@ -82,6 +82,7 @@ const comment = (
 const PLAN: FinishPlan = {
   drafts: [DRAFT],
   decision: "changes_requested",
+  note: "Shorter.",
   toAgent: true,
   send: [7],
 };
@@ -107,7 +108,7 @@ function flow(
       drafts.map((d, i) => comment(20 + i, d))
     ),
     posted: () => void said.push("drafts gone"),
-    decide: async (s) => go("decide", `decide ${s}`),
+    decide: async (s, note) => go("decide", `decide ${s} ${note ?? "-"}`),
     send: async (ids) => go("send", `send ${ids.join(",")}`),
   };
   return {
@@ -127,7 +128,7 @@ test("one press posts the drafts, decides, then sends the agent the comments pic
   assert.deepEqual(f.said, [
     "post 1",
     "drafts gone",
-    "decide changes_requested",
+    "decide changes_requested Shorter.",
     "send 7,20",
   ]);
   assert.deepEqual(f.states, ["posting", "deciding", "sending", "done"]);
@@ -138,19 +139,34 @@ test("a step with nothing to do is left out, and a press with nothing at all doe
   await approve.finish.start({
     drafts: [],
     decision: "approved",
+    note: null,
     toAgent: false,
     send: [7],
   });
-  assert.deepEqual(approve.said, ["decide approved"]);
+  assert.deepEqual(approve.said, ["decide approved -"]);
+  const said = flow();
+  await said.finish.start({ ...PLAN, drafts: [], send: [] });
+  assert.deepEqual(
+    said.said,
+    ["decide changes_requested Shorter.", "send "],
+    "words alone are sent to the agent too",
+  );
   const only = flow();
   await only.finish.start({
     drafts: [],
     decision: null,
+    note: null,
     toAgent: true,
     send: [7],
   });
   assert.deepEqual(only.said, ["send 7"]);
-  const none = { drafts: [], decision: null, toAgent: true, send: [] };
+  const none = {
+    drafts: [],
+    decision: null,
+    note: null,
+    toAgent: true,
+    send: [],
+  };
   assert.equal(planned(none), false);
   const nothing = flow();
   assert.equal(await nothing.finish.start(none), false);
@@ -166,7 +182,7 @@ test("a step that fails keeps what went before it; Try again goes on from that s
   assert.deepEqual(f.said, [
     "post 1",
     "drafts gone",
-    "decide changes_requested",
+    "decide changes_requested Shorter.",
     "send 7,20",
     "send 7,20",
   ]);
@@ -179,7 +195,7 @@ test("a post whose answer was lost is not posted twice: what landed is found and
   assert.deepEqual(f.said, [
     "post 1",
     "drafts gone",
-    "decide changes_requested",
+    "decide changes_requested Shorter.",
     "send 7,31",
   ]);
 });

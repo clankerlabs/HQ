@@ -1,6 +1,6 @@
 // src/review/review.ts -- a review as the app shows it (gateway's src/workspace/reviews.ts): the list in its three
 // sections, a revision's files and lines, where a comment is anchored, the drafts a person keeps until
-// "Finish review", what each person decided, who has it open and which files they viewed. Pure: no React, no DOM (review.test.ts).
+// they decide or send them, what each person decided, who has it open and which files they viewed. Pure: no React, no DOM (review.test.ts).
 //
 // An ANCHOR is what the gateway checks a comment against: {revision, path, side, line}, where `side`
 // is `old` (the line as it was, a removed line) or `new` (as it is now: an added line, and a line of
@@ -12,8 +12,8 @@ import { parsePatch, type PatchFile, type PatchLine } from "./diff.ts";
 import type {
   Anchor,
   Decision,
-  FindHit,
   LineAnchor,
+  ReviewComment,
   ReviewDraft,
   ReviewFile,
   ReviewReader,
@@ -32,19 +32,13 @@ export type SplitRow =
   | { full: PatchLine }
   | { left: PatchLine | null; right: PatchLine | null };
 
-/** A text cut for marking: the parts, and which of them is the match. */
-export interface TextPart {
-  text: string;
-  hit: boolean;
-}
-
 /** A comment as the thread helpers read it. */
 export interface Anchored extends Anchor {
   id?: number;
   resolved?: boolean;
 }
 
-/** What "Finish review" posts for one draft. */
+/** What is posted for one draft. */
 export interface DraftComment extends Anchor {
   body: string;
 }
@@ -56,28 +50,23 @@ export const reviewPath = (id?: unknown): string =>
 /** Who may decide on a review and write on it: a person, never an agent signed in as one. */
 export const canDecide = (me?: string | null): boolean => !!me && !isAgent(me);
 
+const saidBy = (
+  review: Pick<ReviewSummary, "decisions">,
+  login?: string | null,
+) => review.decisions.find((d) => isSameName(d.login, login ?? ""));
+
 /** What this person decided on the latest revision, if anything. */
 export const decisionOf = (
   review: Pick<ReviewSummary, "decisions">,
   me?: string | null,
-): Decision | null =>
-  review.decisions.find((d) => isSameName(d.login, me ?? ""))?.decision ?? null;
-
-const DECISIONS: readonly Decision[] = ["approved", "changes_requested"];
-
-/** The decisions a person is offered: each but the one they made. A closed review takes none. */
-export const offered = (
-  review: Pick<ReviewSummary, "state" | "decisions">,
-  me?: string | null,
-): Decision[] =>
-  review.state === "closed"
-    ? []
-    : DECISIONS.filter((d) => d !== decisionOf(review, me));
+): Decision | null => saidBy(review, me)?.decision ?? null;
 
 /** One person of a review: what they decided, whether they were asked, whether they have it open. */
 export interface ReviewPerson {
   login: string;
   decision: Decision | null;
+  /** What they said with it. */
+  note: string | null;
   asked: boolean;
   here: boolean;
 }
@@ -101,6 +90,7 @@ export function peopleOf(
   return logins.map((login) => ({
     login,
     decision: decisionOf(review, login),
+    note: saidBy(review, login)?.note ?? null,
     asked: has(review.reviewers, login),
     here: has(here, login),
   }));
@@ -167,12 +157,6 @@ export function reviewFiles(
   return out;
 }
 
-const SHORT = { files: 3, lines: 80 };
-/** Is a change short enough to be read whole in the conversation it was asked for in? */
-export const isShort = (files: readonly ReviewFile[]): boolean =>
-  files.length <= SHORT.files &&
-  files.reduce((n, f) => n + (f.diff?.lines.length ?? 0), 0) <= SHORT.lines;
-
 /**
  * The files as a tree a phone can read: a row per folder (its whole path, once) and its files under it,
  * folders in order, the files at the top level first. `[{kind: 'dir', path} | {kind: 'file', file, name, depth}]`.
@@ -234,54 +218,6 @@ export function splitRows(lines?: readonly PatchLine[] | null): SplitRow[] {
   return rows;
 }
 
-/** Every line that holds `query` (any case): `[{path, index}]`, in the order the page shows them. */
-export function findHits(
-  files:
-    | readonly { path: string; diff?: { lines: readonly PatchLine[] } | null }[]
-    | null
-    | undefined,
-  query?: unknown,
-  limit = 1000,
-): FindHit[] {
-  const q = String(query || "")
-    .trim()
-    .toLowerCase();
-  if (!q) return [];
-  const out: FindHit[] = [];
-  for (const f of files || []) {
-    if (!f.diff) continue;
-    f.diff.lines.forEach((l, index) => {
-      if (
-        out.length < limit &&
-        l.kind !== "hunk" &&
-        l.kind !== "note" &&
-        l.text.toLowerCase().includes(q)
-      )
-        out.push({ path: f.path, index });
-    });
-  }
-  return out;
-}
-
-/** `text` cut where `query` is found (any case): `[{text, hit}]`, for marking it. */
-export function highlight(text?: unknown, query?: unknown): TextPart[] {
-  const s = String(text ?? "");
-  const q = String(query || "")
-    .trim()
-    .toLowerCase();
-  if (!q) return [{ text: s, hit: false }];
-  const out: TextPart[] = [];
-  const low = s.toLowerCase();
-  let at = 0;
-  for (let i = low.indexOf(q); i !== -1; i = low.indexOf(q, at)) {
-    if (i > at) out.push({ text: s.slice(at, i), hit: false });
-    out.push({ text: s.slice(i, i + q.length), hit: true });
-    at = i + q.length;
-  }
-  if (at < s.length || !out.length) out.push({ text: s.slice(at), hit: false });
-  return out;
-}
-
 // ---- anchors and threads --------------------------------------------------------------------
 
 /** Where a comment on this parsed line is anchored ({side, line}), or null for a line that takes none. */
@@ -323,10 +259,10 @@ export const otherRevisions = <C extends { revision: number }>(
   revision: number,
 ): C[] => (comments || []).filter((c) => c.revision !== revision);
 
-/** The comments a person may still send to the agent: the unresolved ones. */
-export const sendable = <C extends { resolved?: boolean }>(
-  comments?: readonly C[] | null,
-): C[] => (comments || []).filter((c) => !c.resolved);
+/** The comments the agent was not sent yet and that nobody resolved. */
+export const unsent = <C extends Pick<ReviewComment, "resolved" | "sent_at">>(
+  comments: readonly C[],
+): C[] => comments.filter((c) => !c.resolved && !c.sent_at);
 
 /** How many comments a file of this revision has that nobody resolved. */
 export function unresolvedIn(
@@ -339,7 +275,7 @@ export function unresolvedIn(
   ).length;
 }
 
-// ---- drafts: kept in this browser until "Finish review" ----------------------------------
+// ---- drafts: kept in this browser until they are sent ----------------------------------
 
 /** A draft as it was stored: an anchor and a body (the key is worked out again on reading). */
 const isStoredDraft = (d: unknown): d is DraftComment =>
@@ -413,7 +349,7 @@ export const dropDraft = (
   key: string,
 ): ReviewDraft[] => (drafts || []).filter((d) => d.key !== key);
 
-/** What "Finish review" posts: one batch, the drafts with something written, as the gateway takes them. */
+/** What is posted: one batch, the drafts with something written, as the gateway takes them. */
 export function draftBatch(
   drafts?: readonly DraftComment[] | null,
 ): DraftComment[] {

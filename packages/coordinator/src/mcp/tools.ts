@@ -92,6 +92,10 @@ const REVIEWED = shape({
   withheld: { type: "array", items: { type: "string" } },
 });
 
+// What the people who decide read first, most of them without opening the code.
+const SUMMARY =
+  "The whole change in plain words, for somebody who reads no code: what is different for the people who use it, how you checked that it works, and what to look out for. Two to five short sentences, no file names";
+
 // What each tool does to the world, as the hints a client shows its user and decides prompts on. Every
 // hint is written out, because a missing one reads as the risky default. All are open world: what comes
 // back was written by other people and agents, and sync and publish talk to git remotes.
@@ -342,6 +346,7 @@ const TOOLS: readonly Tool[] = [
   // ---- reviews (src/board/review.ts; the gateway's apps/gateway/src/workspace/reviews.ts) ---------------------
   tool<{
     repo: string;
+    summary: string;
     base?: string;
     title?: string;
     pr_url?: string;
@@ -355,6 +360,7 @@ const TOOLS: readonly Tool[] = [
     inputSchema: obj(
       {
         repo: str("The repo's name in the workspace (its checkout directory)"),
+        summary: str(SUMMARY),
         base: str(
           "Where the range starts: a branch or commit (default: the remote's default branch)",
         ),
@@ -366,7 +372,7 @@ const TOOLS: readonly Tool[] = [
           description: "The people asked to review, by GitHub login",
         },
       },
-      ["repo"],
+      ["repo", "summary"],
     ),
     outputSchema: REVIEWED,
     run: ({ client }, a) =>
@@ -376,12 +382,13 @@ const TOOLS: readonly Tool[] = [
         repo: a.repo,
         base: a.base,
         title: a.title,
+        summary: a.summary,
         pr: a.pr_url,
         reviewers: a.reviewers,
         askedIn: process.env.GATEWAY_THREAD,
       }),
   }),
-  tool<{ id: string; repo?: string; base?: string }>({
+  tool<{ id: string; summary: string; repo?: string; base?: string }>({
     name: "review_revise",
     title: "Revise a review",
     description:
@@ -390,10 +397,11 @@ const TOOLS: readonly Tool[] = [
     inputSchema: obj(
       {
         id: str("The review's id (rv_...)"),
+        summary: str(SUMMARY),
         repo: str("The repo (default: the review's)"),
         base: str("Another base for this revision"),
       },
-      ["id"],
+      ["id", "summary"],
     ),
     outputSchema: REVIEWED,
     run: ({ client }, a) =>
@@ -402,6 +410,7 @@ const TOOLS: readonly Tool[] = [
         id: a.id,
         repo: a.repo,
         base: a.base,
+        summary: a.summary,
         root: client.options.root,
       }),
   }),

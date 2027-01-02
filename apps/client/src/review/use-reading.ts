@@ -17,19 +17,21 @@ const REST_MS = 250;
 /** How far below the top of the page a file's head may still be for the file to be the one that is read. */
 const HEAD_PX = 80;
 
-/** The file at the top of the scrolled column. */
+/** The file at the top of the scrolled column, else the first one in sight under what stands above the code. */
 function fileAt(column: HTMLElement): string | null {
-  const line = column.getBoundingClientRect().top + HEAD_PX;
+  const { top, bottom } = column.getBoundingClientRect();
   const files = [...column.querySelectorAll("[data-review-file]")];
   const at =
-    files.findLast((f) => f.getBoundingClientRect().top <= line) ?? files[0];
+    files.findLast((f) => f.getBoundingClientRect().top <= top + HEAD_PX) ??
+    files.find((f) => f.getBoundingClientRect().top < bottom);
   return at?.getAttribute("data-review-file") ?? null;
 }
 
-/** `review` null: nothing is open yet. The answer is the column to read and what its scrolling calls. */
+/** `review` null: nothing is open yet. The answer is the column to read, what its scrolling calls, and `look` for when its files came or went. */
 export function useReading(review: string | null): {
   column: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
+  look: () => void;
 } {
   const { readReview } = useChat();
   const column = useRef<HTMLDivElement>(null);
@@ -43,10 +45,7 @@ export function useReading(review: string | null): {
     timer.current = setTimeout(look, REST_MS);
   }, [look]);
 
-  useEffect(() => {
-    if (review) look();
-    return () => clearTimeout(timer.current);
-  }, [review, look]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (!review) return undefined;
     const say = () =>
@@ -58,5 +57,5 @@ export function useReading(review: string | null): {
     return () => document.removeEventListener("visibilitychange", say);
   }, [review, path, readReview]);
   useEffect(() => () => readReview(null), [review, readReview]);
-  return { column, onScroll };
+  return { column, onScroll, look };
 }

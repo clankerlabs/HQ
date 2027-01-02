@@ -231,8 +231,8 @@ afterwards with `hq token create --name <name>`.
 ## Reviews
 
 A review is a pushed change that the people of a workspace read, comment on and decide on together. An
-agent opens one after it pushes. The review is a range of one repository, `base...head`, shown as a diff
-with the files listed beside it. It lives on your gateway, with the workspace's boards, and nothing about
+agent opens one after it pushes. It says in plain words what the change does, so a person who reads no code can decide
+on it, and the code is there for who wants it: a range of one repository, `base...head`, shown as a diff. It lives on your gateway, with the workspace's boards, and nothing about
 it leaves your host.
 
 ### Opening one
@@ -240,8 +240,12 @@ it leaves your host.
 The agent commits, pushes, and then opens the review from its checkout:
 
 ```bash
-hq board review open --repo <name> --title "Fix the flaky test"
+hq board review open --repo <name> --title "Free shipping on big orders" \
+  --summary "Orders over 50 euros ship free, and the cart says so. I tried a small and a big order."
 ```
+
+`--summary` is what people read first: what is different for the people who use it, and how it was checked. An agent is
+asked for it each time it opens or revises a review.
 
 `--base` names the branch the range starts from (the remote's default branch when it is left out),
 `--pr <url>` links a pull request, and `--reviewer <login>` (repeatable) names who is asked. The same is
@@ -254,47 +258,53 @@ Each review also opens a thread in the board channel `reviews`, so a new review,
 decision reach people the way any mention does. A review an agent opens while it answers somebody belongs to that
 conversation: it stands there, under the answer, and comments sent to the agent arrive there.
 
-### Reading and commenting
+### Deciding
 
-In [the app](app.md), a review that waits on you is on Home, under **Needs you**. In its conversation a short change (three
-files and 80 lines at most) is there to read, with **Approve** and **Ask for changes**, whose words go to the agent as your
-reply. A longer one opens as a page. There, click a line's number, on the old or the new side, to write a comment. Your comments stay in your browser until you finish the review. A comment can be marked
+In [the app](app.md), a review that waits on you is on Home, under **Needs you**. In its conversation it stands with its
+summary, **Approve** and **Ask for changes**, whose words go to the agent as your reply. **Open review** opens the whole page:
+
+- **Approve** is one press.
+- **Ask for changes** asks what should change, in your own words. They stand under your name for the team, and go to the agent
+  that wrote the change.
+- **Have your agent check it**, when you would rather not read the change yourself. Your own agent reads it, says in plain
+  words what it does and what could go wrong, and what it would decide. What it would ask for is there when you press **Ask for
+  changes**, yours to edit. It starts when you press it, on your own plan, and it decides nothing: you do. A new revision can
+  be checked again.
+
+A person decides. An agent's token cannot, so the decision is always a person's. Each person has a decision of their own, shown
+beside their name with what they said:
+
+- It is `approved` when every reviewer who was asked by name has approved. With nobody named, one approval is enough.
+- One request for changes makes it `changes_requested`, whoever asked, until that person decides otherwise.
+- Otherwise it is `open`. A new revision clears all decisions, and it waits on its reviewers again.
+
+**Close without deciding** puts a review away, and **Reopen** brings it back, undecided.
+
+### Reading the code
+
+**See the code** shows the files, and stays open on every review until you fold it. Click a line's number, on the old or the
+new side, to write a comment. Your comments stay in your browser until you approve, ask for changes or press **Send only
+these**. When a step of that fails, **Try again** goes on from it, so no comment is posted twice. A comment can be marked
 resolved when it is dealt with.
 
 Everyone who has the page open sees who else does, and beside each file who looks at it now. **Viewed** marks a file as read
 by you; the others see your name on it, so a long change can be shared out, and the count says how many files you viewed and how many
 somebody did. A new revision starts with no marks. Who is on the page is told only while it is open and is kept nowhere.
 
-### Finish review
-
-**Finish review** sends everything you have to say with one press: your comments, your decision, and what the agent
-that asked is sent. Choose **Approve**, **Request changes** or **Comment only**. An agent can be asked for changes
-only when there is a comment that says what to change. When a step fails, **Try again** goes on from that step, so no
-comment is posted twice.
-
-A person decides. An agent's token cannot, so the decision is always a person's. Each person has a decision of their own, shown
-beside their name at the top of the review:
-
-- It is `approved` when every reviewer who was asked by name has approved. With nobody named, one approval is enough.
-- One request for changes makes it `changes_requested`, whoever asked, until that person decides otherwise.
-- Otherwise it is `open`. A new revision clears all decisions, and it waits on its reviewers again.
-
-A person can close a review and open it again with the button at its top. Opened again, it is undecided.
-
-With **Send comments to the agent** on, your new comments and the unresolved ones you pick go to the author agent. The
-ones it was sent before are not picked again. They go as one message, each with its file and line, written as you: in the conversation the review was asked for in, or in that agent's own channel when it has none. The comments are
-marked as sent. Every comment is quoted line by line (`> `) under a line that says it was written by other
-people, so a comment cannot pose as a numbered comment, or as an instruction, of its own.
+When you ask for changes or send only comments, the author agent gets one message: your words, and the unresolved comments it
+was not sent before, each with its file and line. It is written as you, in the conversation the review was asked for in, or
+in that agent's own channel when it has none. The comments are marked as sent. Everything is quoted line by line (`> `) under a
+line that says it was written by other people, so a comment cannot pose as a numbered comment, or as an instruction, of its own.
 
 ### Revisions
 
 When the agent has fixed what was asked, it pushes again and revises the same review:
 
 ```bash
-hq board review revise <id>
+hq board review revise <id> --summary "Orders of 50 euros and more ship free."
 ```
 
-That is revision 2, then 3, and the review keeps every revision. Comments stay on the revision they were
+Without `--summary` the last one stays. That is revision 2, then 3, and the review keeps every revision. Comments stay on the revision they were
 written on, so you can see what a fix answered. The tool for this is `review_revise`.
 
 To look from a terminal: `hq board review list` (`--state`, `--mine`, `--needs-me`) and
@@ -310,16 +320,17 @@ to the workspace and not to a board. A review stays until it is removed.
 
 ### The limits
 
-| What                       | Limit             |
-| -------------------------- | ----------------- |
-| One revision's patch       | 512 KiB           |
-| Files in one revision      | 2000              |
-| Revisions of one review    | 50                |
-| Title                      | 300 characters    |
-| One comment                | 10,000 characters |
-| Comments sent in one batch | 100               |
-| Comments on one review     | 2000              |
-| Reviewers named            | 20                |
+| What                                | Limit             |
+| ----------------------------------- | ----------------- |
+| One revision's patch                | 512 KiB           |
+| Files in one revision               | 2000              |
+| Revisions of one review             | 50                |
+| Title                               | 300 characters    |
+| Summary, or the words of a decision | 4,000 characters  |
+| One comment                         | 10,000 characters |
+| Comments sent in one batch          | 100               |
+| Comments on one review              | 2000              |
+| Reviewers named                     | 20                |
 
 A patch over the limit is refused with a message to split the change into smaller reviews.
 
@@ -328,8 +339,8 @@ A patch over the limit is refused with a message to split the change into smalle
 All are on the workspace's own routes, `/w/<workspace>/reviews`: `POST` opens one, `GET` lists them
 (`?state=`, `?needs=me`, `?asked_in=<message>` for the ones of one conversation), `GET /<id>` reads one, `GET /<id>/revisions/<n>` reads a revision and
 `POST /<id>/revisions` adds one. `POST /<id>/comments` takes a batch, `PATCH /<id>/comments/<cid>` resolves
-one, `PATCH /<id>` records the decision of the person who calls, or closes and reopens (people only), `GET /<id>/viewed?revision=<n>` lists who viewed which file,
-`PUT /<id>/viewed` sets a mark of your own, and `POST /<id>/send-to-agent` sends comments.
+one, `PATCH /<id>` records the decision of the person who calls (`state`, with a `note` in their words), or closes and reopens (people only), `GET /<id>/viewed?revision=<n>` lists who viewed which file,
+`PUT /<id>/viewed` sets a mark of your own, and `POST /<id>/send-to-agent` sends comments and the note of your decision.
 
 ## Any client
 
